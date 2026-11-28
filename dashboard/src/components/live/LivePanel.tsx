@@ -14,6 +14,7 @@ import {
 import { useEffect, useState } from "react";
 import type { Check, CheckBucket, GithubLive, LivePr, Reviewer } from "shared/live";
 import { AskClaude } from "src/components/chat/AskClaude";
+import { plural } from "src/components/guide/visible";
 import { GithubAvatar } from "src/components/links/Github";
 import { IssueSummary } from "src/components/links/Issue";
 import { Badge, type Tone } from "src/components/ui/badge";
@@ -146,11 +147,14 @@ function mergeText(pr: LivePr): { text: string; tone: string } | null {
   }
   switch (pr.mergeState) {
     case "BEHIND":
-      return { text: `No conflicts, but behind ${pr.base}`, tone: "text-warning" };
+      return {
+        text: pr.behindBy ? `${plural(pr.behindBy, "commit")} behind ${pr.base}` : `Behind ${pr.base}`,
+        tone: "text-warning",
+      };
     case "BLOCKED":
-      return { text: "No conflicts; blocked until the required reviews or checks pass", tone: "text-warning" };
+      return { text: "Blocked until the required reviews or checks pass", tone: "text-warning" };
     case "UNSTABLE":
-      return { text: "No conflicts; some checks aren't passing", tone: "text-warning" };
+      return { text: "Some checks aren't passing", tone: "text-warning" };
     case "CLEAN":
     case "HAS_HOOKS":
       return { text: `No conflicts with ${pr.base}`, tone: "text-success" };

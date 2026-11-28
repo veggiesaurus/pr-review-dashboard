@@ -130,6 +130,18 @@ describe("the CI poller", () => {
     ]);
   });
 
+  test("a PR GitHub calls behind its base says by how many commits", async () => {
+    const behind = answer([]);
+    behind.data.repository.pullRequest.mergeStateStatus = "BEHIND";
+    const runner: Runner = async cmd => ({ code: 0, stdout: cmd.includes("graphql") ? JSON.stringify(behind) : "3\n", stderr: "" });
+    const [layer] = loaded().response.layers;
+    if (!layer) {
+      throw new Error("the fixture has no layer");
+    }
+    const live = await githubLive(runner, "/nowhere", layer, new Map());
+    expect(live.pr?.behindBy).toBe(3);
+  });
+
   test("asks only while a page is open, often while checks run and rarely once they settle, and reports each change once", async () => {
     const states = [running, running, buildFailed, settled, settled];
     const r = rig(call => ({ stdout: answer(states[call - 1] ?? settled) }));

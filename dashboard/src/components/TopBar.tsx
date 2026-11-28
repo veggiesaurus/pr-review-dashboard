@@ -100,7 +100,7 @@ export function TopBar({ layer }: { layer: number }) {
             { value: "changes", label: "Changes", title: "Changes (2 by section, 3 by file)" },
           ]}
         />
-        <ReadyPill layer={layer} />
+        <ReadyPill layer={layer} icon />
         <Progress layer={shown} />
         {tab !== "overview" && (
           <span className="flex shrink-0 items-center gap-3 max-xl:hidden">

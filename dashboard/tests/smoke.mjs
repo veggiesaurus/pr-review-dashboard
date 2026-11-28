@@ -700,7 +700,7 @@ try {
   await tab("Overview");
   await check(
     "the review button stays an outline until the reader's own pass",
-    () => page.getByRole("button", { name: "Ask Claude for a review" }).getAttribute("class"),
+    () => page.getByRole("button", { name: "Claude Review" }).getAttribute("class"),
     classes => !classes.includes("bg-primary "),
   );
   await page.getByRole("button", { name: "Review effort" }).click();
@@ -744,9 +744,7 @@ try {
     () => found.textContent(),
     text => ["Act on this", "The prefix is hard-coded.", "An empty title", "Act on the first"].every(part => text?.includes(part)),
   );
-  await check("the button is free again once Claude has answered", () =>
-    page.getByRole("button", { name: "Ask Claude for a review" }).isEnabled(),
-  );
+  await check("the button is free again once Claude has answered", () => page.getByRole("button", { name: "Claude Review" }).isEnabled());
   await claude("Threads");
   await allThreads();
   const newest = panel().getByRole("button", { name: /^Claude: Act on the first/ });

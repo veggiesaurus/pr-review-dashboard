@@ -407,6 +407,7 @@ export function parseLive(stdout: string, builtSha: string | null, avatars: Avat
       head: raw.headRefName,
       mergeable: raw.mergeable,
       mergeState: raw.mergeStateStatus ?? null,
+      behindBy: null,
       openedAt: raw.createdAt ?? null,
       author,
       reviewers,
@@ -442,6 +443,17 @@ export async function requiredChecks(runner: Runner, cwd: string, repo: string, 
   }
 }
 
+// Commits on the base that the head doesn't have yet. Unknown is null, and the panel then just says it's behind.
+async function behindBy(runner: Runner, cwd: string, repo: string, base: string, head: string): Promise<number | null> {
+  try {
+    const result = await runner(["gh", "api", `repos/${repo}/compare/${encodeURIComponent(base)}...${head}`, "--jq", ".behind_by"], cwd);
+    const n = Number(result.stdout.trim());
+    return result.stdout.trim() && Number.isInteger(n) ? n : null;
+  } catch {
+    return null;
+  }
+}
+
 const expected = (name: string): Check => ({
   name,
   bucket: "expected",
@@ -469,6 +481,9 @@ export async function githubLive(
   const live = parseLive(result.stdout, headSha || null, avatars);
   if (!live) {
     return empty(failure(result, "gh couldn't read the pull request").message);
+  }
+  if (live.pr?.mergeState === "BEHIND") {
+    live.pr.behindBy = await behindBy(runner, cwd, repo, live.pr.base, live.pr.headSha);
   }
   if (live.pr?.state === "OPEN") {
     const reported = new Set(live.checks.map(check => check.name));
