@@ -18,6 +18,7 @@ import { useOthersTicks } from "src/queries/ticks.query";
 import { namesOf, reviewedBy, sectionTickKeys, tickKey } from "src/store/ticks.store";
 import { useViewStore } from "src/store/view.store";
 import { sectionElementId } from "src/utils/anchors";
+import { cn } from "src/utils/cn";
 import { indexLayer } from "src/utils/payload";
 
 // The template's words for the two closing sections, which have none of their own.
@@ -131,10 +132,22 @@ function SectionView({ layer, shown, count, diagrams }: { layer: number; shown: 
   const wide = useWide();
   const { index, section, parts } = shown;
   return (
-    <section id={sectionElementId(layer, index)} data-section={index} className="grid scroll-mt-16 gap-4 border-b py-6 first:pt-2">
-      <h2 className="flex items-baseline gap-3 text-balance font-serif text-xl leading-tight tracking-tight">
+    <section
+      id={sectionElementId(layer, index)}
+      data-section={index}
+      className={cn("grid scroll-mt-16 gap-4 py-6 first:pt-2", !wide && "border-b")}
+    >
+      {/* Beside the outline, which already titles the section, the heading is only a divider. */}
+      <h2
+        className={
+          wide
+            ? "flex items-center gap-3 text-muted-foreground text-sm"
+            : "flex items-baseline gap-3 text-balance font-serif text-xl leading-tight tracking-tight"
+        }
+      >
         <span className="font-mono text-muted-foreground text-xs">{section.kind === "guide" ? pad2(index + 1) : "·"}</span>
-        {section.title}
+        {wide ? <span className="min-w-0 truncate">{section.title}</span> : section.title}
+        {wide && <span className="h-px flex-1 bg-border" />}
       </h2>
       {!wide && <SectionText layer={layer} shown={shown} count={count} />}
       {diagrams.map(at => (

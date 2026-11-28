@@ -214,11 +214,7 @@ export function DiagramCard({ layer, index }: { layer: number; index: number }) 
   };
 
   return (
-    <article
-      id={diagramElementId(layer, index)}
-      data-diagram={index}
-      className="flex min-w-0 scroll-mt-16 flex-col gap-3 rounded-lg border bg-card p-4"
-    >
+    <article id={diagramElementId(layer, index)} data-diagram={index} className="flex min-w-0 scroll-mt-16 flex-col gap-3">
       <h3 className="flex items-baseline gap-2">
         <Heading index={index} diagram={diagram} />
       </h3>

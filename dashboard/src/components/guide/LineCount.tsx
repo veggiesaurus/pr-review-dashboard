@@ -44,7 +44,8 @@ export function LineCountTable({ layer }: { layer: number }) {
       <table className="w-full border-collapse text-sm">
         <tbody>
           {rows.map(([category, count]) => (
-            <tr key={category}>
+            // Implementation is the count that matters; the rest are context.
+            <tr key={category} className={category === "implementation" ? "font-semibold" : "text-muted-foreground"}>
               <td className="py-0.5">{NAMES[category] ?? category}</td>
               <td className={files}>{plural(count.files, "file")}</td>
               <td className="py-0.5 pl-4 text-right">
@@ -53,7 +54,7 @@ export function LineCountTable({ layer }: { layer: number }) {
             </tr>
           ))}
           {(stats.noise.add > 0 || stats.noise.del > 0) && (
-            <tr>
+            <tr className="text-muted-foreground">
               <td className="py-0.5" colSpan={2}>
                 Formatting only
               </td>
@@ -62,9 +63,9 @@ export function LineCountTable({ layer }: { layer: number }) {
               </td>
             </tr>
           )}
-          <tr className="border-t font-semibold">
+          <tr className="border-t text-muted-foreground">
             <td className="pt-1.5">Total</td>
-            <td className={cn(files, "pt-1.5 font-normal")}>{plural(stats.total.files, "file")}</td>
+            <td className={cn(files, "pt-1.5")}>{plural(stats.total.files, "file")}</td>
             <td className="pt-1.5 pl-4 text-right">
               <Counts add={stats.total.add} del={stats.total.del} />
             </td>

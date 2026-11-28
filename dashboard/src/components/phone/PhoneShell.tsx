@@ -463,19 +463,23 @@ export function PhoneShell({ layer }: { layer: number }) {
       {/* The title would only ever show cut short here, and the Overview leads with it in full. */}
       <header className="sticky top-0 z-30 flex items-center gap-0.5 border-b bg-background/95 py-0.5 pr-2 pl-4 backdrop-blur">
         {stacked ? (
-          <LayerNav />
+          // The picker takes what the icons leave, so a long title is cut short rather than squeezing them.
+          <div className="flex min-w-0 flex-1">
+            <LayerNav />
+          </div>
         ) : (
           <h1 className="min-w-0 flex-1">
             {shown.meta.number ? <span className="font-mono text-muted-foreground text-xs">#{shown.meta.number}</span> : null}
             <span className="sr-only"> {shown.meta.title}</span>
           </h1>
         )}
-        {stacked && <span className="flex-1" />}
-        <ReadyPill layer={layer} icon />
-        {owner && <ShareButton />}
-        {owner && <RebuildButton />}
-        <ThemeButton />
-        {owner && <ShutdownButton />}
+        <div className="flex shrink-0 items-center gap-0.5">
+          <ReadyPill layer={layer} icon />
+          {owner && <ShareButton />}
+          {owner && <RebuildButton />}
+          <ThemeButton />
+          {owner && <ShutdownButton />}
+        </div>
       </header>
       <main className="min-w-0 flex-1 overflow-x-clip px-4 pt-3">
         {place === "claude" ? <ClaudePanel page /> : place === "overview" ? <Overview layer={layer} /> : <PhoneChanges layer={layer} />}

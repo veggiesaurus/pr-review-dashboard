@@ -15,7 +15,7 @@ export function Overview({ layer }: { layer: number }) {
     return null;
   }
   return (
-    <div className="mt-6 grid max-w-[84rem] items-start gap-x-12 gap-y-8 lg:grid-cols-[minmax(0,46rem)_minmax(20rem,22rem)] lg:justify-between">
+    <div className="mt-6 grid items-start gap-x-12 gap-y-8 lg:grid-cols-[minmax(0,46rem)_minmax(20rem,22rem)] lg:justify-between">
       <div className="grid min-w-0 gap-8">
         {/* In full here, since the top bar cuts it to fit. */}
         <h2 className="text-balance font-serif text-3xl leading-tight tracking-tight">
@@ -36,11 +36,7 @@ export function Overview({ layer }: { layer: number }) {
         </section>
         <ReadyCheck layer={layer} />
       </div>
-      {/* Stays in view below the top bar, scrolling on its own when taller than the window. */}
-      <aside
-        aria-label="Status"
-        className="grid min-w-0 gap-4 lg:sticky lg:top-16 lg:-m-1 lg:max-h-[calc(100dvh-5rem)] lg:overflow-y-auto lg:overscroll-contain lg:p-1"
-      >
+      <aside aria-label="Status" className="grid min-w-0 gap-4">
         <PrDetails layer={shown} />
         <LivePanel layer={layer} />
       </aside>

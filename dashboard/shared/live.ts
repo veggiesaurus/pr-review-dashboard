@@ -40,6 +40,8 @@ export type LivePr = {
   // MERGEABLE, CONFLICTING or UNKNOWN, and GitHub's mergeStateStatus (CLEAN, BEHIND, BLOCKED, DIRTY, UNSTABLE...).
   mergeable: string;
   mergeState: string | null;
+  // How many commits the base has that the head lacks, looked up only when GitHub says the PR is behind.
+  behindBy: number | null;
   openedAt: string | null;
   author: GithubPerson | null;
   reviewers: Reviewer[];

@@ -59,7 +59,7 @@ export function ReviewButton({ layer }: { layer: number }) {
           onClick={() => ask.mutate({ layer, effort: DEFAULT_EFFORT })}
         >
           <ScanSearch />
-          {running === undefined ? "Ask Claude for a review" : `Review ${running} running…`}
+          {running === undefined ? "Claude Review" : `Review ${running} running…`}
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

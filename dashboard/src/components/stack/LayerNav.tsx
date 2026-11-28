@@ -17,11 +17,15 @@ export function LayerNav() {
   const summaries = new Map((stack.check?.layers ?? []).map(item => [item.number, item.summary]));
   return (
     <Select value={String(layer ?? "")} onValueChange={value => setLayer(Number(value))}>
-      <SelectTrigger aria-label="Layer of the stack" className="max-w-[26rem] text-sm">
+      <SelectTrigger aria-label="Layer of the stack" className="max-w-[26rem] text-sm min-[1360px]:max-w-[30rem]">
         <SelectValue>
           <span className="flex min-w-0 items-baseline gap-1.5">
             <span className="shrink-0 font-mono text-muted-foreground text-xs">#{layer}</span>
             <span className="truncate">{shown?.meta.title}</span>
+            {/* Where it sits in the stack, only where the top bar has room to spare. */}
+            <span className="hidden shrink-0 text-muted-foreground text-xs min-[1360px]:inline">
+              {layers.findIndex(item => item.id === layer) + 1} of {layers.length}
+            </span>
           </span>
         </SelectValue>
       </SelectTrigger>

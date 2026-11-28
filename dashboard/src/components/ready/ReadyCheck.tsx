@@ -237,7 +237,7 @@ export function ReadyCheck({ layer }: { layer: number }) {
         key="risky"
         tone="warn"
         // A guest is here for a second look, so the block says where one counts and what the owner has already read.
-        title={role === "guest" ? "Where a second look matters" : "Needs a careful read"}
+        title={role === "guest" ? "Where a second look matters" : "Read these closely"}
         note={
           role === "guest" && (
             <p className="mt-1.5 text-sm text-muted-foreground">
