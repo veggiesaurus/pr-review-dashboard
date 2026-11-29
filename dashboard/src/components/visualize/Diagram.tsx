@@ -4,7 +4,7 @@ import { compile, type DiagramModel, partsOf } from "shared/diagram";
 import { type Flow, FlowNodes, takeNodes } from "src/components/visualize/flow";
 import { decorate, type Folds, foldedLines, parse, type Toggle } from "src/components/visualize/fold";
 import { type DiagramTheme, renderDiagram } from "src/components/visualize/mermaid";
-import { makeButtons, markParts, tagSequence } from "src/components/visualize/parts";
+import { makeButtons, markParts, tagSequence, tagShapes } from "src/components/visualize/parts";
 import { diagramKind, prepare } from "src/components/visualize/source";
 import "src/components/visualize/visualize.css";
 
@@ -122,6 +122,9 @@ export function DiagramView({
             tagSequence(root, lines, compiled.ids, headings);
           }
         }
+        if (root && (data?.type === "class" || data?.type === "er")) {
+          tagShapes(root, data);
+        }
         if (root && compiled) {
           // One listener for every part: a click or Enter on a part picks it, and on the picked one lets it go.
           const act = (event: Event) => {
@@ -155,7 +158,7 @@ export function DiagramView({
     return () => {
       stale = true;
     };
-  }, [source, model, compiled, folds, theme, interactive]);
+  }, [source, model, compiled, data, folds, theme, interactive]);
 
   // After each drawing and each pick, once a flowchart's own parts are in place: drawn changes when they are.
   // biome-ignore lint/correctness/useExhaustiveDependencies: drawn and flow say when there is something new to mark

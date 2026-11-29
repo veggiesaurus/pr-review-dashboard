@@ -75,6 +75,41 @@ describe("a diagram written as data", () => {
     expect(source).toContain("class n_shut added");
   });
 
+  test("a class or ER diagram's lines carry their parts' ids in order, which is how a clicked line finds its part", () => {
+    const classes = compile(
+      diagramModelSchema.parse({
+        type: "class",
+        classes: [
+          { id: "shape", label: "Shape" },
+          { id: "square", label: "Square", mark: "added", members: [{ name: "area", kind: "method", type: "Map<string, number>" }] },
+        ],
+        relations: [
+          { id: "is_shape", from: "square", to: "shape", kind: "inherits" },
+          { id: "uses", from: "shape", to: "square", kind: "dependency", label: "draws" },
+          { id: "holds", from: "square", to: "shape", kind: "association", multiplicity: { from: "1", to: "0..1" } },
+        ],
+      }),
+    );
+    const lines = classes.source.split("\n");
+    const relationIds = lines.flatMap((line, at) => (/<\|--|\.\.>/.test(line) ? [classes.ids[at]] : []));
+    expect(relationIds).toEqual(["is_shape", "uses"]);
+    expect(lines).toContain("  n_shape <|-- n_square");
+    // Mermaid refuses a count written after the class it belongs to.
+    expect(lines).toContain('  n_square "1" --> "0..1" n_shape');
+    expect(classes.source).toContain("area() Map~string, number~");
+    const er = compile(
+      diagramModelSchema.parse({
+        type: "er",
+        entities: [
+          { id: "org", label: "org" },
+          { id: "member", label: "member" },
+        ],
+        relationships: [{ id: "has", from: "org", to: "member", fromHas: "zero-or-many", toHas: "one", label: "has" }],
+      }),
+    );
+    expect(er.source).toContain('n_org ||--o{ n_member : "has"');
+  });
+
   test("is refused when two parts share an id, a step names an actor that isn't there, or an id reads as a hunk's", () => {
     const bad = (items: unknown[]) =>
       diagramModelSchema.safeParse({
@@ -354,6 +389,38 @@ function repos() {
       "",
     ].join("\n"),
   );
+  // Each declaration far enough from the next that a link to one doesn't take in the other.
+  const gap = (mark: string) => Array.from({ length: 5 }, (_, at) => `${mark} ${at}`);
+  writeFileSync(
+    join(main, "models.ts"),
+    [
+      "export interface Shape {",
+      "  area(): number;",
+      "}",
+      ...gap("//"),
+      "export class Square implements Shape {",
+      "  side = 1;",
+      "  area() { return this.side ** 2; }",
+      "}",
+      ...gap("//"),
+      "export const useShapeStore = () => null;",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(
+    join(main, "schema.sql"),
+    [
+      "create table org (",
+      "  id serial primary key",
+      ");",
+      ...gap("--"),
+      "create table member (",
+      "  id serial primary key,",
+      "  org_id int references org(id)",
+      ");",
+      "",
+    ].join("\n"),
+  );
   git(main, "add", ".");
   git(main, "commit", "-qm", "one");
   writeFileSync(join(upstream, "lib.ts"), "export const insert = (row) => rows.push(row);\n");
@@ -485,6 +552,70 @@ describe("what the script checks without reading the diagram's meaning", () => {
     const astray = await run(chart([loads, { ...lands, code: loads.code }]));
     expect(astray.warnings).toEqual([
       'WARN transition "lands" goes to "ready", but its linked code doesn\'t mention "ready": check where it lands',
+    ]);
+  });
+
+  test("a class diagram shows only members its classes' code has, and an inheritance line runs from the class that extends", async () => {
+    const at2 = (path: string, from: number, to: number, quote: string) => ({ sha, path, lines: [from, to], quote });
+    const shape = { id: "shape", label: "Shape", stereotype: "interface", members: [{ name: "area", kind: "method", type: "number" }] };
+    const square = { id: "square", label: "Square", members: [{ name: "side", type: "number" }] };
+    const shapeCode = [at2("models.ts", 1, 3, "export interface Shape {")];
+    const squareCode = [at2("models.ts", 9, 12, "export class Square implements Shape {")];
+    const chart = (classes: unknown[], relations: unknown[]) => ({ model: { type: "class", classes, relations } });
+    const both = (extra: object = {}) => [
+      { ...shape, code: shapeCode },
+      { ...square, code: squareCode, ...extra },
+    ];
+    const implementsShape = { id: "is_shape", from: "square", to: "shape", kind: "implements" };
+    expect(await run(chart(both(), [implementsShape]))).toEqual({ problems: [], warnings: [] });
+    const invented = await run(chart(both({ members: [{ name: "perimeter", kind: "method" }] }), [implementsShape]));
+    expect(invented.problems).toEqual([
+      'class "square" shows the member or parameter "perimeter", which the code it links doesn\'t have: link its whole declaration, or drop or rename it',
+    ]);
+    const wrongParam = await run(chart(both({ members: [{ name: "area", kind: "method", args: "scale: number" }] }), [implementsShape]));
+    expect(wrongParam.problems.join("\n")).toContain('shows the member or parameter "scale"');
+    const backwards = await run(chart(both(), [{ ...implementsShape, from: "shape", to: "square" }]));
+    expect(backwards.warnings.join("\n")).toContain('only "square"\'s code names the other: check the direction');
+    // A type reached through a hook is named in it: "ShapeStore" is in useShapeStore.
+    const store = { id: "store", label: "ShapeStore", code: [at2("models.ts", 18, 18, "export const useShapeStore = () => null;")] };
+    const hooked = await run(
+      chart([{ ...shape, code: shapeCode }, store], [{ id: "via", from: "store", to: "shape", kind: "dependency" }]),
+    );
+    expect(hooked.warnings.filter(warning => warning.includes("labelled"))).toEqual([]);
+    const newSquare = (relationMark?: string) =>
+      chart(both({ mark: "added", code: [{ hunk: "f1h1" }, ...squareCode] }), [
+        { ...implementsShape, mark: relationMark, code: [{ hunk: "f1h1" }] },
+      ]);
+    const added = [["+", null, 9, "export class Square implements Shape {"]];
+    expect((await run(newSquare(), [{ id: "f1h1", lines: added }])).problems).toEqual([
+      'relation "is_shape" joins "square", which is new in this change, so it is new too: mark it added',
+    ]);
+    expect((await run(newSquare("added"), [{ id: "f1h1", lines: added }])).problems).toEqual([]);
+    const misnamed = await run(chart(both({ label: "Rectangle" }), [implementsShape]));
+    expect(misnamed.warnings.join("\n")).toContain('class "square" is labelled "Rectangle", but the code it links doesn\'t name it');
+  });
+
+  test("an ER diagram shows only columns its tables' code has", async () => {
+    const entity = (id: string, from: number, to: number, quote: string, columns: unknown[]) => ({
+      id,
+      label: id,
+      columns,
+      code: [{ sha, path: "schema.sql", lines: [from, to], quote }],
+    });
+    const chart = (memberColumns: unknown[]) => ({
+      model: {
+        type: "er",
+        entities: [
+          entity("org", 1, 3, "create table org (", [{ name: "id", type: "serial", keys: ["PK"] }]),
+          entity("member", 9, 12, "create table member (", memberColumns),
+        ],
+        relationships: [{ id: "has", from: "org", to: "member", fromHas: "zero-or-many", toHas: "one", label: "has" }],
+      },
+    });
+    const kept = [{ name: "org_id", type: "int", keys: ["FK"] }];
+    expect(await run(chart(kept))).toEqual({ problems: [], warnings: [] });
+    expect((await run(chart([...kept, { name: "email", type: "text" }]))).problems).toEqual([
+      'entity "member" shows the column "email", which the code it links doesn\'t have: link its whole declaration, or drop or rename it',
     ]);
   });
 

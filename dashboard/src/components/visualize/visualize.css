@@ -93,20 +93,54 @@
   text-underline-offset: 3px;
 }
 
-/* A flowchart's line carries its own mark, as its boxes do. */
-.prg-diagram .flowchart-link[data-mark="added"] {
-  /* biome-ignore lint/complexity/noImportantStyles: as above */
-  stroke: var(--success) !important;
-  stroke-width: 2px;
+/* An ER line's "zero" circle stands on the page as the line's other ends do, in either theme. */
+.prg-diagram marker circle {
+  /* biome-ignore lint/complexity/noImportantStyles: beats the fill mermaid writes on the marker */
+  fill: var(--background) !important;
 }
 
-.prg-diagram .flowchart-link[data-mark="changed"] {
+/* A class or table is mermaid's own drawing: its outline takes the pick, and its name the underlines. */
+.prg-diagram g.node[data-part]:is(:hover, [data-picked]) :is(.outer-path, .label-container) path {
   /* biome-ignore lint/complexity/noImportantStyles: as above */
   stroke: var(--primary) !important;
   stroke-width: 2px;
 }
 
-.prg-diagram .flowchart-link[data-mark="removed"] {
+.prg-diagram g.node[data-part][data-noted] :is(.label-group, .label.name) :is(text, tspan, span) {
+  text-decoration: underline dotted var(--primary);
+  text-underline-offset: 3px;
+}
+
+.prg-diagram g.node[data-part][data-stale] :is(.label-group, .label.name) :is(text, tspan, span) {
+  text-decoration: underline dashed var(--warning);
+  text-underline-offset: 3px;
+}
+
+.prg-diagram g.node[data-part][data-edited] :is(.label-group, .label.name) :is(text, tspan, span) {
+  text-decoration: underline wavy var(--warning);
+  text-underline-offset: 3px;
+}
+
+/* A flowchart's line carries its own mark, as its boxes do, and so does a class or ER diagram's. */
+.prg-diagram :is(.relation, .relationshipLine)[data-part]:is(:hover, [data-picked]) {
+  /* biome-ignore lint/complexity/noImportantStyles: as above */
+  stroke: var(--primary) !important;
+  stroke-width: 2px;
+}
+
+.prg-diagram :is(.flowchart-link, .relation, .relationshipLine)[data-mark="added"] {
+  /* biome-ignore lint/complexity/noImportantStyles: as above */
+  stroke: var(--success) !important;
+  stroke-width: 2px;
+}
+
+.prg-diagram :is(.flowchart-link, .relation, .relationshipLine)[data-mark="changed"] {
+  /* biome-ignore lint/complexity/noImportantStyles: as above */
+  stroke: var(--primary) !important;
+  stroke-width: 2px;
+}
+
+.prg-diagram :is(.flowchart-link, .relation, .relationshipLine)[data-mark="removed"] {
   /* biome-ignore lint/complexity/noImportantStyles: as above */
   stroke: var(--danger) !important;
   stroke-width: 2px;

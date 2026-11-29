@@ -1,7 +1,7 @@
 // What a script can tell about a diagram written as data without understanding it: marks against the diff, steps
 // against the order of the lines they link, labels against the code, every way out of a function accounted for.
 import type { DrawnFunction } from "../shared/diagram.schema.ts";
-import type { DiagramModel, Item, Part, Sequence, StateChart, Target } from "../shared/diagram.ts";
+import type { ClassChart, DiagramModel, ErChart, Item, Part, Sequence, StateChart, Target } from "../shared/diagram.ts";
 
 export type HunkLines = { path: string; status: string; lines: [string, number | null, number | null, string][] };
 type Lines = Exclude<Target, { hunk: string }>;
@@ -325,15 +325,17 @@ async function values(model: StateChart, context: Context): Promise<string[]> {
   ];
 }
 
-// The names a piece of code uses, as a value might be written there: its quoted strings, its identifiers and each word
-// of a camelCase one, all lower case with nothing between, so "totp_required" is found in TotpRequired.
+// The names a piece of code uses, as a value might be written there: its quoted strings, its identifiers and every run
+// of words in a camelCase or snake_case one, all lower case with nothing between, so "totp_required" is found in
+// TotpRequired and "AuthStore" in useAuthStore.
 const flat = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+const runs = (word: string) => {
+  const words = word.split(/(?<=[a-z0-9])(?=[A-Z])|_/).filter(Boolean);
+  return words.flatMap((_, from) => words.slice(from).map((__, at) => words.slice(from, from + at + 1).join("")));
+};
 const namesIn = (text: string) =>
   new Set(
-    [
-      ...[...text.matchAll(QUOTED)].map(match => match[2] ?? ""),
-      ...(text.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []).flatMap(word => [word, ...word.split(/(?<=[a-z0-9])(?=[A-Z])|_/)]),
-    ].map(flat),
+    [...[...text.matchAll(QUOTED)].map(match => match[2] ?? ""), ...(text.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []).flatMap(runs)].map(flat),
   );
 
 // A transition's code should set the state it goes to. One back to the same state need set nothing.
@@ -353,17 +355,108 @@ async function landings(model: StateChart, parts: Part[], context: Context): Pro
   return warnings;
 }
 
+// The name a class or table goes by in code: "auth.Session<T>" is Session.
+const nameOf = (label: string) => flat(label.replace(/<.*$/, "").split(".").at(-1) ?? label);
+
+// What a class or table shows is in the code it links: a member or column drawn that the code doesn't have was made up,
+// or kept after a rename. A box should be named in its own code, and a line joins two boxes the code connects.
+async function shapes(model: ClassChart | ErChart, parts: Part[], context: Context): Promise<Pick<Found, "problems" | "warnings">> {
+  const problems: string[] = [];
+  const warnings: string[] = [];
+  const kind = model.type === "class" ? "class" : "entity";
+  // A method's parameters count too: the name before any ":" or "?" of each.
+  const params = (args = "") => args.split(",").flatMap(arg => /^\s*\.{0,3}([A-Za-z_$][\w$]*)/.exec(arg)?.slice(1) ?? []);
+  const boxes = (model.type === "class" ? model.classes : model.entities).map(box => ({
+    ...box,
+    names: "members" in box ? box.members.flatMap(member => [member.name, ...params(member.args)]) : box.columns.map(column => column.name),
+  }));
+  const text = new Map<string, Set<string> | null>();
+  for (const part of parts) {
+    const found = await linkedText(part, context);
+    text.set(part.id, found === null ? null : namesIn(found));
+  }
+  const what = model.type === "class" ? "member" : "column";
+  for (const box of boxes) {
+    const used = text.get(box.id);
+    if (!used) {
+      if (box.names.length) {
+        problems.push(`${kind} "${box.id}" shows ${what}s but links no code to check them against: link its declaration`);
+      }
+      continue;
+    }
+    for (const name of box.names.filter(name => !used.has(flat(name)))) {
+      problems.push(
+        `${kind} "${box.id}" shows the ${model.type === "class" ? "member or parameter" : "column"} "${name}", which the code it links doesn't have: link its whole declaration, or drop or rename it`,
+      );
+    }
+    if (!used.has(nameOf(box.label))) {
+      warnings.push(`${kind} "${box.id}" is labelled "${box.label}", but the code it links doesn't name it: check the link and the label`);
+    }
+  }
+  const label = new Map(boxes.map(box => [box.id, box.label]));
+  const lines = model.type === "class" ? model.relations : model.relationships;
+  for (const line of lines) {
+    const own = text.get(line.id);
+    const [from, to] = [text.get(line.from), text.get(line.to)];
+    const names = (set: Set<string> | null | undefined, other: string) => Boolean(set?.has(nameOf(label.get(other) ?? "")));
+    const sayFrom = names(from, line.to) || names(own, line.to);
+    const sayTo = names(to, line.from) || names(own, line.from);
+    const at = `${model.type === "class" ? "relation" : "relationship"} "${line.id}"`;
+    if ("kind" in line && (line.kind === "inherits" || line.kind === "implements")) {
+      // The subclass names what it extends, never the other way round.
+      if (!names(from, line.to) && names(to, line.from)) {
+        warnings.push(
+          `${at} says "${line.from}" ${line.kind} "${line.to}", but only "${line.to}"'s code names the other: check the direction`,
+        );
+      } else if ((from || own) && !names(from, line.to) && !names(own, line.to)) {
+        warnings.push(
+          `${at} says "${line.from}" ${line.kind} "${line.to}", but "${line.from}"'s code doesn't name "${label.get(line.to)}": check the link`,
+        );
+      }
+    } else if ((from || to || own) && !sayFrom && !sayTo) {
+      warnings.push(`${at} joins "${line.from}" and "${line.to}", but neither's code nor its own names the other: check what joins them`);
+    }
+  }
+  return { problems, warnings };
+}
+
+// A line can't be older than the boxes it joins: one to a class, table, state or node the change adds is added too.
+function newEnds(model: DiagramModel): string[] {
+  const [boxes, lines, what] =
+    model.type === "class"
+      ? [model.classes, model.relations, "relation"]
+      : model.type === "er"
+        ? [model.entities, model.relationships, "relationship"]
+        : model.type === "state"
+          ? [model.states, model.transitions, "transition"]
+          : model.type === "flow"
+            ? [model.nodes, model.edges, "edge"]
+            : [[], [], ""];
+  const added = new Set(boxes.filter(box => box.mark === "added").map(box => box.id));
+  return lines.flatMap(line => {
+    const end = [line.from, line.to].find(one => added.has(one));
+    return end && line.mark !== "added"
+      ? [`${what} "${line.id}" joins "${end}", which is new in this change, so it is new too: mark it added`]
+      : [];
+  });
+}
+
 export async function mechanical(model: DiagramModel, parts: Part[], context: Context): Promise<Found> {
   const marked = marks(parts, context);
   const pinned = await provenance(parts, context);
   const found: Found = {
-    problems: [...marked.problems, ...pinned.problems],
+    problems: [...marked.problems, ...pinned.problems, ...newEnds(model)],
     warnings: [...marked.warnings, ...(await labels(parts, context))],
     moved: pinned.moved,
   };
   if (model.type === "sequence") {
     found.problems.push(...size(model), ...(await ledger(model, parts, context)));
     found.warnings.push(...order(model), ...arrows(model));
+  }
+  if (model.type === "class" || model.type === "er") {
+    const drawn = await shapes(model, parts, context);
+    found.problems.push(...drawn.problems);
+    found.warnings.push(...drawn.warnings);
   }
   if (model.type === "state") {
     found.problems.push(...(await values(model, context)));

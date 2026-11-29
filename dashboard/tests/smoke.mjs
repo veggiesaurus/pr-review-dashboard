@@ -442,15 +442,15 @@ try {
       await count("[data-diagram] .prg-diagram svg"),
       await count("[data-diagram='1'] [data-mark=changed]"),
     ],
-    ([there, drawn, marked]) => there && drawn === 4 && marked === 1,
+    ([there, drawn, marked]) => there && drawn === 5 && marked === 1,
   );
   const flowCard = page.locator("[data-diagram='1']");
   const lit = () => flowCard.locator("svg[data-focus] .flowchart-link[data-lit]").count();
-  await flowCard.getByRole("button", { name: "slug.ts slugify" }).click();
+  await flowCard.getByRole("button", { name: "slug.ts slugify", exact: true }).click();
   await check("clicking a flowchart's node lights the one line it has, and fades the rest", lit, n => n === 1);
   await page.keyboard.press("Escape");
   await check("Escape lets it go", lit, n => n === 0);
-  await flowCard.getByRole("button", { name: "posts.ts postPath" }).click();
+  await flowCard.getByRole("button", { name: "posts.ts postPath", exact: true }).click();
   const partPanel = flowCard.locator("[data-part-panel]");
   await check(
     "picking a part of a diagram written as data shows what it is and its code, the changed hunk and the lines the diff leaves alone",
@@ -483,7 +483,7 @@ try {
     "an edit to one part of a diagram is drawn at once, with the diagram saying it was edited",
     async () => [
       edited.status,
-      await flowCard.getByRole("button", { name: "util.ts leftovers" }).count(),
+      await flowCard.getByRole("button", { name: "util.ts leftovers", exact: true }).count(),
       await flowCard.locator("[data-edits='1']").count(),
     ],
     ([status, drawn, said]) => status === 0 && drawn === 1 && said === 1,
@@ -563,6 +563,28 @@ try {
     seen => seen.join() === "1,0",
   );
   await movePanel.getByRole("button", { name: "Close" }).click();
+  // Class and ER diagrams are mermaid's own drawings, with each box and line a part, a line with no words on it too.
+  const partsIn = card =>
+    card
+      .locator(".prg-diagram [role=button][data-part]")
+      .evaluateAll(parts => [...new Set(parts.map(part => part.getAttribute("data-part")))].sort().join());
+  const classCard = page.locator("[data-diagram='4']");
+  await classCard.scrollIntoViewIfNeeded();
+  await check(
+    "a class diagram written as data has each class and relation as a part, one with no label included",
+    async () => [await classCard.getByText("Class", { exact: true }).count(), await partsIn(classCard)],
+    ([named, parts]) => named === 1 && parts === "calls,posts,slug,used_util,util",
+  );
+  // A line has a wide unseen copy over it to take the mouse, so it is picked here from the keyboard.
+  await classCard.getByRole("button", { name: "posts uses util" }).focus();
+  await page.keyboard.press("Enter");
+  const classPanel = classCard.locator("[data-part-panel]");
+  await check(
+    "picking a relation shows it, with its mark",
+    async () => [await classPanel.getAttribute("aria-label"), await classPanel.getByText("Removed", { exact: true }).count()],
+    ([named, mark]) => named === "Relation: posts uses util" && mark === 1,
+  );
+  await classPanel.getByRole("button", { name: "Close" }).click();
   // And back from the code: a hunk's bar names the diagram parts that stand for it. No part is picked beforehand.
   const pickedBefore = await count("[data-part-panel]");
   const toDiagram = page.getByRole("button", { name: /^In (a diagram|diagrams)/ }).first();
@@ -612,7 +634,7 @@ try {
   await check(
     "→ steps to the next diagram",
     () => viewer.locator("[data-count]").textContent(),
-    text => text === "2 / 4",
+    text => text === "2 / 5",
   );
   const marked = () =>
     viewer.evaluate(dialog =>
@@ -626,13 +648,13 @@ try {
     marked,
     fills => fills.every(Boolean) && new Set(fills).size === 3,
   );
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("ArrowRight");
+  for (let at = 0; at < 4; at++) {
+    await page.keyboard.press("ArrowRight");
+  }
   await check(
     "and → past the last wraps round to the first",
     () => viewer.locator("[data-count]").textContent(),
-    text => text === "1 / 4",
+    text => text === "1 / 5",
   );
   await page.keyboard.press("Escape");
   await check(
@@ -1647,6 +1669,22 @@ try {
   await check("the stack opens on its top layer", h1, title => title === "layer 12");
   await tab("Sections");
   await page.waitForSelector(SECTION);
+  // The top layer draws its data as tables: an ER diagram written as data.
+  const erCard = page.locator("article[data-diagram]", { hasText: "Post tables" });
+  await erCard.scrollIntoViewIfNeeded();
+  await check(
+    "an ER diagram written as data has each table and relationship as a part",
+    async () => [await erCard.getByText("Data model", { exact: true }).count(), await partsIn(erCard)],
+    ([named, parts]) => named === 1 && parts === "post,post_tag,tagged",
+  );
+  await erCard.getByRole("button", { name: "post_tag", exact: true }).click();
+  const erPanel = erCard.locator("[data-part-panel]");
+  await check(
+    "picking a table shows it, with its mark",
+    async () => [await erPanel.getAttribute("aria-label"), await erPanel.getByText("New in this change", { exact: true }).count()],
+    ([named, mark]) => named === "Entity: post_tag" && mark === 1,
+  );
+  await erPanel.getByRole("button", { name: "Close" }).click();
   await check(
     "a hunk names what it shares with another layer",
     () => page.locator(".prg-diff tr", { hasText: /(Used further up|Defined further down) the stack:/ }).count(),

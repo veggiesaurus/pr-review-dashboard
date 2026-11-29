@@ -1,4 +1,4 @@
-import type { DiagramModel, Flow, FlowNode, Note, Sequence, StateChart, Step, Target } from "./diagram.schema";
+import type { ClassChart, DiagramModel, ErChart, Flow, FlowNode, Note, Sequence, StateChart, Step, Target } from "./diagram.schema";
 import type { LocalChanges } from "./local";
 import type { Layer } from "./payload";
 
@@ -7,7 +7,9 @@ import type { Layer } from "./payload";
 
 export type {
   Actor,
+  ClassChart,
   DiagramModel,
+  ErChart,
   Flow,
   FlowEdge,
   FlowNode,
@@ -30,7 +32,7 @@ export type Item = Step | Note | Block;
 // A part as the page shows it when picked, whatever kind of diagram it is in.
 export type Part = {
   id: string;
-  kind: "actor" | "step" | "note" | "branch" | "node" | "edge" | "state" | "transition";
+  kind: "actor" | "step" | "note" | "branch" | "node" | "edge" | "state" | "transition" | "class" | "relation" | "entity" | "relationship";
   // "Post API → Cache: look up slug" for a step, the label for the rest.
   title: string;
   mark?: Mark;
@@ -51,6 +53,15 @@ const walk = (items: Item[], visit: (item: Item, branch: Branch | null) => void,
   }
 };
 
+const RELATION_WORD: Record<ClassChart["relations"][number]["kind"], string> = {
+  inherits: "inherits",
+  implements: "implements",
+  composition: "owns",
+  aggregation: "holds",
+  association: "refers to",
+  dependency: "uses",
+};
+
 // Every part of a diagram, in the order it is drawn.
 export function partsOf(model: DiagramModel): Part[] {
   if (model.type === "flow") {
@@ -63,6 +74,30 @@ export function partsOf(model: DiagramModel): Part[] {
           kind: "edge",
           title: `${name.get(edge.from)} → ${name.get(edge.to)}${edge.label ? `: ${edge.label}` : ""}`,
         }),
+      ),
+    ];
+  }
+  if (model.type === "class") {
+    const name = new Map(model.classes.map(one => [one.id, one.label]));
+    return [
+      ...model.classes.map((one): Part => ({ ...one, kind: "class", title: one.label })),
+      ...model.relations.map(
+        (line): Part => ({
+          ...line,
+          kind: "relation",
+          title: line.label
+            ? `${name.get(line.from)} → ${name.get(line.to)}: ${line.label}`
+            : `${name.get(line.from)} ${RELATION_WORD[line.kind]} ${name.get(line.to)}`,
+        }),
+      ),
+    ];
+  }
+  if (model.type === "er") {
+    const name = new Map(model.entities.map(one => [one.id, one.label]));
+    return [
+      ...model.entities.map((one): Part => ({ ...one, kind: "entity", title: one.label })),
+      ...model.relationships.map(
+        (line): Part => ({ ...line, kind: "relationship", title: `${name.get(line.from)} → ${name.get(line.to)}: ${line.label}` }),
       ),
     ];
   }
@@ -115,6 +150,20 @@ export function problemsOf(model: DiagramModel): string[] {
         if (!nodes.has(end)) {
           problems.push(`edge "${edge.id}" joins "${end}", which isn't a node`);
         }
+      }
+    }
+    return problems;
+  }
+  if (model.type === "class" || model.type === "er") {
+    const boxes = model.type === "class" ? model.classes : model.entities;
+    const lines = model.type === "class" ? model.relations : model.relationships;
+    for (const one of [...boxes, ...lines]) {
+      own(one.id);
+    }
+    const ids = new Set(boxes.map(box => box.id));
+    for (const line of lines) {
+      for (const end of [line.from, line.to].filter(end => !ids.has(end))) {
+        problems.push(`${model.type === "class" ? "relation" : "relationship"} "${line.id}" joins "${end}", which isn't there`);
       }
     }
     return problems;
@@ -310,8 +359,112 @@ function compileState(model: StateChart): Compiled {
   return { source: lines.map(([text]) => text).join("\n"), ids: lines.map(([, part]) => part) };
 }
 
+const VISIBILITY = { public: "+", private: "-", protected: "#", package: "~" } as const;
+// Mermaid writes a generic's angle brackets as tildes.
+const generic = (text: string) => text.replace(/[<>]/g, "~");
+// Each kind's arrow as mermaid writes it, and whether the class it points from is written on the right.
+const RELATION: Record<ClassChart["relations"][number]["kind"], [string, boolean]> = {
+  inherits: ["<|--", true],
+  implements: ["<|..", true],
+  composition: ["*--", false],
+  aggregation: ["o--", false],
+  association: ["-->", false],
+  dependency: ["..>", false],
+};
+
+// A class diagram, drawn by mermaid as one, so its boxes keep their members. The relations come in their order, which
+// is the order mermaid draws their lines.
+function compileClass(model: ClassChart): Compiled {
+  const name = (one: string) => `${NODE_PREFIX}${one}`;
+  const lines: [string, string | null][] = [
+    ["classDiagram", null],
+    [`  direction ${model.direction}`, null],
+  ];
+  for (const one of model.classes) {
+    const head = `  class ${name(one.id)}["${generic(one.label)}"]`;
+    const inside = [
+      ...(one.stereotype ? [`<<${one.stereotype}>>`] : []),
+      ...one.members.map(member => {
+        const seen = member.visibility ? VISIBILITY[member.visibility] : "";
+        return member.kind === "method"
+          ? `${seen}${member.name}(${generic(member.args ?? "")})${member.type ? ` ${generic(member.type)}` : ""}`
+          : `${seen}${member.name}${member.type ? ` : ${generic(member.type)}` : ""}`;
+      }),
+    ];
+    if (!inside.length) {
+      lines.push([head, one.id]);
+      continue;
+    }
+    lines.push([`${head} {`, one.id], ...inside.map((text): [string, null] => [`    ${text}`, null]), ["  }", null]);
+  }
+  for (const line of model.relations) {
+    const [arrow, reversed] = RELATION[line.kind];
+    const ends = [
+      { end: name(line.from), count: line.multiplicity?.from },
+      { end: name(line.to), count: line.multiplicity?.to },
+    ];
+    // A count sits between its class and the arrow: `A "1" --> "0..1" B`.
+    const [left, right] = reversed ? [ends[1], ends[0]] : [ends[0], ends[1]];
+    const drawn = `${left?.end}${left?.count ? ` "${left.count}"` : ""} ${arrow} ${right?.count ? `"${right.count}" ` : ""}${right?.end}`;
+    lines.push([`  ${drawn}${line.label ? ` : ${line.label}` : ""}`, line.id]);
+  }
+  for (const mark of MARKS) {
+    const marked = model.classes.filter(one => one.mark === mark).map(one => name(one.id));
+    if (marked.length) {
+      // classDiagram reads `class A changed` as declaring a class.
+      lines.push([`  cssClass "${marked.join(",")}" ${mark}`, null]);
+    }
+  }
+  return { source: lines.map(([text]) => text).join("\n"), ids: lines.map(([, part]) => part) };
+}
+
+// Crow's foot ends, the left one as it is drawn beside the first table, the right beside the second.
+const END: Record<ErChart["relationships"][number]["fromHas"], [string, string]> = {
+  "zero-or-one": ["|o", "o|"],
+  one: ["||", "||"],
+  "zero-or-many": ["}o", "o{"],
+  "one-or-many": ["}|", "|{"],
+};
+
+function compileEr(model: ErChart): Compiled {
+  const name = (one: string) => `${NODE_PREFIX}${one}`;
+  const lines: [string, string | null][] = [
+    ["erDiagram", null],
+    [`  direction ${model.direction}`, null],
+  ];
+  for (const one of model.entities) {
+    const head = `  ${name(one.id)}["${one.label}"]`;
+    if (!one.columns.length) {
+      lines.push([head, one.id]);
+      continue;
+    }
+    lines.push([`${head} {`, one.id]);
+    for (const column of one.columns) {
+      const keys = column.keys.length ? ` ${column.keys.join(", ")}` : "";
+      lines.push([`    ${column.type} ${column.name}${keys}${column.comment ? ` "${column.comment}"` : ""}`, null]);
+    }
+    lines.push(["  }", null]);
+  }
+  for (const line of model.relationships) {
+    // The end beside a table says how many of it the other side's row has.
+    const [left] = END[line.toHas];
+    const [, right] = END[line.fromHas];
+    lines.push([`  ${name(line.from)} ${left}${line.identifying ? "--" : ".."}${right} ${name(line.to)} : "${line.label}"`, line.id]);
+  }
+  lines.push(...classes(model.entities));
+  return { source: lines.map(([text]) => text).join("\n"), ids: lines.map(([, part]) => part) };
+}
+
 export const compile = (model: DiagramModel): Compiled =>
-  model.type === "flow" ? compileFlow(model) : model.type === "state" ? compileState(model) : compileSequence(model);
+  model.type === "flow"
+    ? compileFlow(model)
+    : model.type === "state"
+      ? compileState(model)
+      : model.type === "class"
+        ? compileClass(model)
+        : model.type === "er"
+          ? compileEr(model)
+          : compileSequence(model);
 
 // The parts whose linked code the checkout has changed since the review's head: the diagram may no longer show what
 // that code does. A part edited since the build has been seen to, and code in another repo or layer can't be told.

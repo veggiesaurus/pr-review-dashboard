@@ -47,7 +47,7 @@ Show enough of the system around the change for a reader to see where it fits, a
 
 The page colours the marks and the rest from its own theme, light or dark, so never name a colour.
 
-## Sequence diagrams, flowcharts and state diagrams are written as data
+## Every diagram is written as data
 
 Not as mermaid text. Each part has an id, says what it is in a line and names the code it stands for. The reader clicks a part to see that code beside the diagram, leaves a note on it for the session, and the session changes one part when the code changes without drawing the rest again. So a part with no code linked is a part the reader can't check.
 
@@ -87,7 +87,19 @@ A state diagram is a `model` with `"type": "state"` and `"direction"` `TD` (the 
 - `transitions`: one to twenty, each `{"id", "from", "to", "label"}`. The label is what causes it, in a few words (`refresh answers 401`, `sign in`): the event, the call or the answer, never the name of the state it goes to. Every way the code moves between two states is a transition, each with its own cause; fold two into one, with both causes in its label, only when one line of code makes both. Draw a transition back to the same state only when the reader must know something happens there without the state changing. The check fails a state that no path of transitions reaches from `initial`, and warns when the code a transition links doesn't mention the value of the state it goes to.
 - Past ten states or twenty transitions it is two diagrams: the check refuses more.
 
-Every step, note, branch, actor, node, edge, state and transition also takes:
+A class diagram is a `model` with `"type": "class"` and `"direction"` `TD` (the default) or `LR`, which only suits two or three narrow classes: wider ones run off the page. Draw one when how types relate is the point: what extends what, what holds what. A class here is any type the code declares, a class, an interface, a type alias or an enum, and never a module or a service: those belong in a flowchart.
+
+- `classes`: two to ten, each `{"id", "label", "members"}`. The `label` is the type's name exactly as the code writes it (`AuthStore`, `Result<T>`), so the check can find it there. `"stereotype"` is `interface`, `abstract`, `enum` or `type` when it is one of those. `members` lists only what the reader needs to follow the change, at most twelve, each `{"name", "kind"}` with `kind` `field` (the default) or `method`, and optionally `"type"`, `"args"` for a method's parameters as the code lists them (`refusedToken?: string`), and `"visibility"` (`public`, `private`, `protected` or `package`). Write a generic's brackets as the code does; the page draws them.
+- `relations`: one to sixteen, each `{"id", "from", "to", "kind"}`, read as "from kind to": `inherits` (a `Square` extends `Shape`), `implements`, `composition` (the from side owns the to side, which goes when it does), `aggregation` (holds it, but it lives on its own), `association` (refers to it, as a field of its type does) or `dependency` (only uses it, as a parameter or a call). An optional `"label"` of a few words, and `"multiplicity"` `{"from", "to"}`, each `0..1`, `1`, `0..*`, `1..*` or `*`, when the count matters.
+- The check reads each class's linked code and fails a member or parameter name that isn't in it, so link a class to its whole declaration. It warns when a class's code doesn't name it, and when an inheritance runs the wrong way: the code of the class that extends must name the one it extends.
+
+An ER diagram is a `model` with `"type": "er"` and `"direction"` `LR` (the default) or `TD`, which suits four tables or more. Draw one when the change adds or reshapes stored data and how the pieces join is the point.
+
+- `entities`: two to eight, each `{"id", "label", "columns"}`. The `label` is the table, collection or key prefix exactly as the code or migration names it (`user_org_role`). `columns` lists the keys and the columns the change adds or reads, at most fourteen, each `{"name", "type"}` with `type` one word as the schema has it (`int`, `varchar(255)`, `text[]`), and optionally `"keys"`, a list of `PK`, `FK` and `UK`, and a short `"comment"`.
+- `relationships`: one to twelve, each `{"id", "from", "to", "label", "fromHas", "toHas"}`. `fromHas` is how many rows of the to side one row of the from side has, and `toHas` the other way, each `zero-or-one`, `one`, `zero-or-many` or `one-or-many`: a user has `zero-or-many` memberships and a membership has `one` user. Set `"identifying": false` when a to side row can exist without a from side one, as with a nullable foreign key. Read the constraint, never guess the counts from the names.
+- The check reads each entity's linked code and fails a column it doesn't have, so link an entity to its whole definition: the migration that creates it, with the one that alters it when that is what the change does, or the model that declares it.
+
+Every step, note, branch, actor, node, edge, state, transition, class, relation, entity and relationship also takes:
 
 - `mark`: `added`, `changed` or `removed`, as above. A branch takes no mark: mark the steps inside it, and say in the branch's `explain` when the condition itself is new. Before marking a part `added`, read the code before the change (`git -C {CLONE} show <base>:<path>`, the base being `meta.baseSha` in `hunks.json`): what the old code already did somewhere else, such as an old sign-out or an old error message, is `changed`, and what it did the same way is unmarked. Marks are for what this change does. Code that another repo's open pull request changes stays unmarked, with its `explain` saying which pull request it comes from.
 - `explain`: one sentence, at most 280 characters, on what this part is or does. Write it for the reader who clicked it and wants to know why it is in the picture. For a branch, say when it is taken. Say only what the linked code shows. Where something can't be settled from the code, such as timing, what is deployed or what another pull request will do, say that it can't and which way the code points, and never state it as fact.
@@ -101,21 +113,13 @@ What to link:
 - A branch links the `if`, the `catch` or the loop that decides it, wherever that is, changed or not. One the reader decides, by which button they press, links that control. Two branches of one check both link that check, not the code that runs after it. When another service decides the outcome and this one reacts to it, link the deciding condition first and the reacting code second.
 - An actor or node links where it is defined or wired up: the handler, the consumer, the table's migration. A database, cache or queue links where the service that uses it opens its connection.
 - A note links the code that makes it true.
+- A class links its whole declaration; an entity its whole definition, the `create table` or the model. A relation or relationship links the line that makes it: the `extends`, the field of that type, the foreign key.
 - A state links where its value is declared, and the code that acts on being in it when the change touches that. A transition links the line that sets the new state, with the condition that leads there when that is elsewhere.
 - An edge links the line where one side reaches the other.
 - A marked part must link the hunk that makes it so. The check fails one that doesn't. An unmarked part may link a hunk too, when the diff touches code beside what it shows.
 - Link everything you can find. Prefer a hunk when the code is in the diff, lines at a commit when it isn't. A person, or an outside system whose code you can't read, has nothing to link, and the count of linked parts the check prints will be short by those.
 
 Ids are lower case letters, digits and `_`, start with a letter, are unique in the diagram and say what the part is (`save_order`, `cache_miss`), since the session and the reader's notes name parts by them. An id can't look like a hunk's (`f3`, `f3h2`). Labels are a few words, with no line break, `;`, `#` or double quote. Use words a reviewer of the system already knows; a term the change introduces gets a clause in `why` or in the part's `explain`.
-
-## Class and ER diagrams are still mermaid text
-
-Give those a `source` in place of a `model`:
-
-- Start the source with its type: `classDiagram` or `erDiagram`.
-- Mark tables with `class A,B changed`, `class C added` or `class D removed`, or `A:::changed`. A class diagram reads `class A changed` as declaring a class, so mark classes with `cssClass "A,B" changed` or `class A:::changed`.
-- No `classDef`, `style`, `linkStyle`, `%%{init}` or front matter, and no `click` or links: links go in `why`.
-- Keep labels to a few words. A line break inside a label is `<br/>`.
 
 ## The file
 
@@ -155,7 +159,7 @@ Write `{WORKDIR}/diagrams.json`:
 - `why`: one sentence on what to look at in it, with one or two phrases linked to the hunk or file that does it, `[phrase](f4h2)`, as the guide's text links.
 - `sections`: the numbers, from 1, of the guide sections whose behaviour the diagram shows, the one it shows most first. A hunk of every section listed should be linked from some part.
 - `allNew`: true only when every step drawn is new in this change and nothing is marked; leave it out otherwise. It applies to a `source` diagram as well as a `model`.
-- `model` for a sequence diagram, flowchart or state diagram, `source` for the others, never both.
+- `model`, always. A `source` of mermaid text is only for a diagram drawn before the page took data.
 - Order the diagrams as a reader should look at them, the one that shows the whole change first.
 - If nothing warrants a diagram, write `{"diagrams": []}`.
 

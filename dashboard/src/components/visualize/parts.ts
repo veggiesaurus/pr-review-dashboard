@@ -1,4 +1,4 @@
-import { NODE_PREFIX } from "shared/diagram";
+import { type ClassChart, type ErChart, NODE_PREFIX } from "shared/diagram";
 import { type FoldedLine, isMessage, isNote, type Section } from "src/components/visualize/fold";
 import { create } from "zustand";
 
@@ -59,11 +59,53 @@ export function tagSequence(svg: SVGSVGElement, lines: FoldedLine[], ids: (strin
   });
 }
 
+const TAIL = /_(\d+)$/;
+const NODE = /-(?:classId|entity)-(.+)-\d+$/;
+
+// A line is a pixel wide, so it gets a wide unseen copy beside it to take the click.
+export function hitPath(line: SVGPathElement) {
+  const hit = line.cloneNode() as SVGPathElement;
+  for (const name of ["data-id", "id", "class", "style", "marker-end", "marker-start"]) {
+    hit.removeAttribute(name);
+  }
+  hit.setAttribute("class", "prg-hit");
+  line.after(hit);
+}
+
+// Puts on mermaid's own drawing of a class or ER diagram the id of each part: a box by the name compile() gave it, a
+// line by its place among the lines, which mermaid numbers in the order the source has them.
+export function tagShapes(svg: SVGSVGElement, model: ClassChart | ErChart) {
+  const boxes = new Map<string, { id: string }>(
+    (model.type === "class" ? model.classes : model.entities).map(box => [`${NODE_PREFIX}${box.id}`, box]),
+  );
+  for (const node of svg.querySelectorAll("g.node")) {
+    const box = boxes.get(NODE.exec(node.id)?.[1] ?? "");
+    tag(node, box?.id);
+  }
+  const lines = model.type === "class" ? model.relations : model.relationships;
+  const drawn = [...svg.querySelectorAll<SVGPathElement>("path.relation[data-id], path.relationshipLine[data-id]")].sort(
+    (a, b) => Number(TAIL.exec(a.dataset.id ?? "")?.[1]) - Number(TAIL.exec(b.dataset.id ?? "")?.[1]),
+  );
+  drawn.forEach((path, at) => {
+    const line = lines[at];
+    if (!line) {
+      return;
+    }
+    tag(path, line.id);
+    path.setAttribute("data-mark", line.mark ?? "");
+    tag(svg.querySelector(`g.label[data-id="${CSS.escape(path.dataset.id ?? "")}"]`)?.closest("g.edgeLabel"), line.id);
+    hitPath(path);
+  });
+}
+
 // One stop for the keyboard per part, named for a screen reader; a part drawn as several things is still one button.
 export function makeButtons(svg: SVGSVGElement, titles: Map<string, string>) {
   const seen = new Set<string>();
   // Its words first: they lie over the box they label, so the box can't take a click meant for the part.
-  const all = ["text[data-part], g[data-part]", "rect[data-part]"].flatMap(selector => [...svg.querySelectorAll(selector)]);
+  // A line with no words on it is its own button.
+  const all = ["text[data-part], g[data-part]", "rect[data-part]", "path[data-part]:not(.prg-hit)"].flatMap(selector => [
+    ...svg.querySelectorAll(selector),
+  ]);
   for (const element of all) {
     const id = element.getAttribute("data-part") ?? "";
     // A participant is drawn at the top and again at the bottom: the top one is the button.

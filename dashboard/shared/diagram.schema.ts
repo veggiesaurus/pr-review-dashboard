@@ -213,16 +213,108 @@ const stateChartSchema = z.strictObject({
   values: valuesSchema.optional(),
 });
 
+// A class, type or table as the code names it, so the check can find it there: "AuthStore", "Result<T>", "auth.users".
+const codeName = z
+  .string()
+  .max(40)
+  .regex(/^[A-Za-z_$][\w$.]*(<[\w$., ]+>)?$/, "the name the code gives it: letters, digits, _, . and one <T>");
+const memberName = z.string().regex(/^[A-Za-z_$][\w$]{0,59}$/, "a name as the code writes it");
+const typeText = z
+  .string()
+  .trim()
+  .min(1)
+  .max(60)
+  .regex(/^[\w$.[\]<>,| ?]+$/, "a type as the code writes it, with no quotes, brackets but [], ; or #");
+
+const memberSchema = z.strictObject({
+  name: memberName,
+  kind: z.enum(["field", "method"]).default("field"),
+  type: typeText.optional(),
+  // A method's parameters, as the code lists them.
+  args: z
+    .string()
+    .trim()
+    .max(60)
+    .regex(/^[\w$.[\]<>,| ?:]*$/, "parameters as the code lists them, with no quotes or brackets but []")
+    .optional(),
+  visibility: z.enum(["public", "private", "protected", "package"]).optional(),
+});
+const classSchema = z.strictObject({
+  ...part,
+  label: codeName,
+  stereotype: z.enum(["interface", "abstract", "enum", "type"]).optional(),
+  // Only those the reader needs to follow the change, never every one.
+  members: z.array(memberSchema).max(12).default([]),
+  repo: repo.optional(),
+});
+const multiplicity = z.enum(["0..1", "1", "0..*", "1..*", "*"]);
+const relationSchema = z.strictObject({
+  ...part,
+  from: id,
+  to: id,
+  // Read as "from <kind> to": a Square inherits Shape, an Order owns its lines (composition), a Cart holds Items
+  // (aggregation), a Session refers to a User (association), a Handler uses a Client (dependency).
+  kind: z.enum(["inherits", "implements", "composition", "aggregation", "association", "dependency"]),
+  label: label.max(30).optional(),
+  multiplicity: z.strictObject({ from: multiplicity.optional(), to: multiplicity.optional() }).optional(),
+});
+const classChartSchema = z.strictObject({
+  type: z.literal("class"),
+  direction: z.enum(["TD", "LR"]).default("TD"),
+  classes: z.array(classSchema).min(2).max(10),
+  relations: z.array(relationSchema).min(1).max(16),
+});
+
+const columnSchema = z.strictObject({
+  name: memberName,
+  type: z
+    .string()
+    .max(30)
+    .regex(/^[A-Za-z]\w*(\(\d+(,\d+)?\))?(\[\])?$/, "a column type in one word, such as int, varchar(255) or text[]"),
+  keys: z
+    .array(z.enum(["PK", "FK", "UK"]))
+    .max(3)
+    .default([]),
+  comment: label.max(40).optional(),
+});
+const entitySchema = z.strictObject({
+  ...part,
+  label: codeName,
+  // Only those the reader needs to follow the change: keys, and the columns it adds or reads.
+  columns: z.array(columnSchema).max(14).default([]),
+  repo: repo.optional(),
+});
+const count = z.enum(["zero-or-one", "one", "zero-or-many", "one-or-many"]);
+const relationshipSchema = z.strictObject({
+  ...part,
+  from: id,
+  to: id,
+  // What one row of each side has of the other: a user has zero-or-many memberships, a membership has one user.
+  fromHas: count,
+  toHas: count,
+  label: label.max(30),
+  // False when a row on the to side can exist without one on the from side, as with a nullable foreign key.
+  identifying: z.boolean().default(true),
+});
+const erChartSchema = z.strictObject({
+  type: z.literal("er"),
+  direction: z.enum(["TD", "LR"]).default("LR"),
+  entities: z.array(entitySchema).min(2).max(8),
+  relationships: z.array(relationshipSchema).min(1).max(12),
+});
+
 export type Sequence = z.infer<typeof sequenceSchema>;
 export type StateChart = z.infer<typeof stateChartSchema>;
+export type ClassChart = z.infer<typeof classChartSchema>;
+export type ErChart = z.infer<typeof erChartSchema>;
 export type Flow = z.infer<typeof flowSchema>;
 export type FlowNode = z.infer<typeof nodeSchema>;
 export type FlowEdge = z.infer<typeof edgeSchema>;
 export type Actor = z.infer<typeof actorSchema>;
-export type DiagramModel = Sequence | Flow | StateChart;
+export type DiagramModel = Sequence | Flow | StateChart | ClassChart | ErChart;
 
 export const diagramModelSchema = z
-  .discriminatedUnion("type", [sequenceSchema, flowSchema, stateChartSchema])
+  .discriminatedUnion("type", [sequenceSchema, flowSchema, stateChartSchema, classChartSchema, erChartSchema])
   .superRefine((model, context) => {
     for (const message of problemsOf(model)) {
       context.addIssue({ code: "custom", message });

@@ -142,7 +142,7 @@ Report in the session as the skill says, one line per note, as well as on the pa
 
 ## Diagrams
 
-A sequence diagram, flowchart or state diagram on the page is data, not a picture: `diagrams.json` holds its `model`, every part of which has an `id`, an `explain` and the `code` it stands for (the skill's `reference/diagram-prompt.md` has the format). The reader clicks a part to see that code, and can leave a note on it.
+A diagram on the page is data, not a picture: `diagrams.json` holds its `model`, every part of which has an `id`, an `explain` and the `code` it stands for (the skill's `reference/diagram-prompt.md` has the format). The reader clicks a part to see that code, and can leave a note on it.
 
 A note on a part arrives like any other, labelled `the diagram "Reading a post", the step "Post API → Cache: store for 5 min"`, with the part's explanation and where its code is underneath. Read that code before answering. The note is about one of three things, and your reply says which:
 
@@ -162,7 +162,7 @@ JSON
 ```
 
 - `diagram` is its title, or its number from 1. On a stack, `DATA` is that layer's folder.
-- `set` changes the fields you give on the part with that `id` and leaves the rest; it can't change an `id`. `add` puts a new part `after` or `before` another, or `into` a branch (by its id) or one of `actors`, `items`, `nodes`, `edges`, `groups`, `states`, `transitions`. `remove` takes one out.
+- `set` changes the fields you give on the part with that `id` and leaves the rest; it can't change an `id`. `add` puts a new part `after` or `before` another, or `into` a branch (by its id) or one of `actors`, `items`, `nodes`, `edges`, `groups`, `states`, `transitions`, `classes`, `relations`, `entities`, `relationships`. `remove` takes one out.
 - Every op needs a `why`: what changed, in a line. The page shows it on the part and in the diagram's list of edits until the next full build.
 - Keep the ids of parts that are still there, since notes are tied to them. A block keeps its id when its type changes, as when an `opt` becomes a `break`. A note on a part you remove is marked as no longer there.
 - A fix in the working tree isn't in the diff yet, so a part it changes keeps the links it had, or loses the ones that no longer say what it does. Don't add a mark for it: marks are for what the pull request changes, and the next build sets them.
@@ -179,7 +179,7 @@ Each diagram has a check button, which sends a chat on that diagram that starts 
 1. Say `working` on the thread.
 2. `bun scripts/diagrams.mjs DATA/diagrams.json --repo CLONE`, and keep every `FAIL` and `WARN` line for that diagram. A `WARN` is a question, not a finding: read the code it points at and decide.
 3. Have someone who didn't draw it read it. Spawn a fresh Agent (`model: "opus"`, `effort: "medium"`) with the skill's `reference/diagram-check-prompt.md`, its placeholders filled, told to check only that diagram, by its number, and to write `DATA/diagram-check.json` in place of `diagram-verify.json`. Don't read it against the code yourself in its place: you have drawn or edited it, or answered notes on it, and won't read it cold.
-4. Read the code behind each issue it raises and each thing it couldn't confirm. Fix what is wrong with `diagram-edit.mjs`, as under "Diagrams" above, one op per part with its `why`. A diagram that is still mermaid text has no parts: fix its `source` in `DATA/diagrams.json`, run the skill's `render.py DATA --check`, then `POST /api/reload`.
+4. Read the code behind each issue it raises and each thing it couldn't confirm. Fix what is wrong with `diagram-edit.mjs`, as under "Diagrams" above, one op per part with its `why`. A diagram from before the page took data is mermaid text with no parts: fix its `source` in `DATA/diagrams.json`, run the skill's `render.py DATA --check`, then `POST /api/reload`.
 5. Then bring it up to date with the checkout. A part whose linked code has changed since the review's head (the page underlines it with dashes; `git -C CLONE diff <head sha> -- <path>` shows the change) is edited to say what the code now does, or left as it is when it still does that.
 6. Answer the thread `done`: one line per part changed and why, each issue you looked into and rejected with the reason, and anything that still can't be told from the code. When nothing needed changing, say so and at which commit you read the code, so the reader knows what "checked" covers.
 

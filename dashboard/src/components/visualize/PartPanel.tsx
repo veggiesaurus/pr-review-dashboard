@@ -26,6 +26,10 @@ const KIND: Record<Part["kind"], string> = {
   edge: "Link",
   state: "State",
   transition: "Transition",
+  class: "Class",
+  relation: "Relation",
+  entity: "Entity",
+  relationship: "Relationship",
 };
 // A hunk is shown from its first changed line, this many lines of it.
 const HUNK_LINES = 16;
