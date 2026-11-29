@@ -73,6 +73,7 @@ const KINDS: AnchorKind[] = [
   "claim",
   "try",
   "summary",
+  "diagram",
   "stackIssue",
   "general",
 ];

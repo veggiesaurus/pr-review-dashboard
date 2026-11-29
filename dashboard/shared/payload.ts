@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { type DiagramModel, diagramModelSchema } from "./diagram.schema";
+
 // The payload is what render.py puts in the skill's page, one Layer per PR. The zod schemas pin down only what the
 // server relies on or what would break the page if it were wrong; the types below describe every field.
 
@@ -230,7 +232,17 @@ export type Layer = {
 // Mermaid source that marks parts as added, changed or removed, which the page colours from the theme. sections are
 // 1-based guide section numbers; why is prose like a section's.
 // allNew: every step drawn is new in this change, so nothing is marked and the page says so instead of a legend.
-export type Diagram = { title: string; why: string; sections: number[]; source: string; allNew: boolean };
+// model, when the diagram was written as data: source is then empty, and the page compiles the model to draw it.
+// edits: what was changed in it since its last full build, a line each, oldest first.
+export type Diagram = {
+  title: string;
+  why: string;
+  sections: number[];
+  source: string;
+  allNew: boolean;
+  model?: DiagramModel | null;
+  edits?: string[];
+};
 
 export type Summary = Record<string, string>;
 export type SummaryReader = string;
@@ -346,8 +358,10 @@ export const rawLayerSchema = z.looseObject({
         title: z.string(),
         why: z.string().default(""),
         sections: z.array(z.number().int()).default([]),
-        source: z.string(),
+        source: z.string().default(""),
         allNew: z.boolean().default(false),
+        model: diagramModelSchema.nullish(),
+        edits: z.array(z.string()).default([]),
       }),
     )
     .default([]),

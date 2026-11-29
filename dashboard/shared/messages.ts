@@ -49,6 +49,16 @@ export const anchorSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("try"), layer, index }),
   // One part of the summary written for a persona, by its id: index into summaryParts(layer.summary[reader]).
   z.object({ kind: z.literal("summary"), layer, reader: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/), index }),
+  // index into layer.diagrams, and the id of one part of a diagram written as data; without part, the whole diagram.
+  z.object({
+    kind: z.literal("diagram"),
+    layer,
+    index,
+    part: z
+      .string()
+      .regex(/^[a-z][a-z0-9_]{0,39}$/)
+      .optional(),
+  }),
   // index into stack.check.issues.
   z.object({ kind: z.literal("stackIssue"), index }),
   // Nothing in particular, optionally while looking at one layer.

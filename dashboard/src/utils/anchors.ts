@@ -70,6 +70,8 @@ export function anchorKey(anchor: Anchor): string {
       return `claim:${anchor.layer}:${anchor.list}:${anchor.index}`;
     case "summary":
       return `summary:${anchor.layer}:${anchor.reader}:${anchor.index}`;
+    case "diagram":
+      return `diagram:${anchor.layer}:${anchor.index}:${anchor.part ?? ""}`;
     case "stackIssue":
       return `stackIssue:${anchor.index}`;
     case "general":

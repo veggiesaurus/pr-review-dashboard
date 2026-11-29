@@ -168,13 +168,64 @@ def main():
         "    R-->>B: the post",
         "  else an old /posts link", "    R-->>B: not found", "  end",
         "  loop each post in the index", "    R->>P: postPath(title)", "    P-->>R: path", "  end"])
-    flow = "\n".join([
-        "flowchart LR", '  posts["posts.ts postPath"] --> slug["slug.ts slugify"]', '  posts -.-> util["util.ts helpers"]',
-        "  class posts changed", "  class slug added", "  class util removed"])
+    # The flowchart is written as data, each part linked to its code; the sequence diagram is still mermaid text.
+    part_hunk = lambda path: {"hunk": ids[path] + "h1"}  # noqa: E731
+    flow = {"type": "flow", "nodes": [
+        {"id": "posts", "label": "posts.ts postPath", "mark": "changed", "explain": "Builds a post's address.",
+         "code": [part_hunk("src/posts.ts"), {"sha": data["meta"]["headSha"], "path": "src/posts.ts", "lines": [3, 3],
+                                              "quote": "export function postPath(title: string): string {"}]},
+        {"id": "slug", "label": "slug.ts slugify", "mark": "added", "code": [part_hunk("src/slug.ts")]},
+        {"id": "util", "label": "util.ts helpers", "mark": "removed", "code": [part_hunk("src/util.ts")]}],
+        "edges": [{"id": "uses", "from": "posts", "to": "slug", "mark": "added", "explain": "postPath calls slugify.",
+                   "code": [part_hunk("src/slug.ts")]},
+                  {"id": "used", "from": "posts", "to": "util", "style": "dashed"}]}
+    # A sequence diagram as data, with two ways through it, for stepping.
+    steps = {"type": "sequence", "actors": [{"id": "reader", "label": "Reader", "kind": "person"}, {"id": "site", "label": "Blog"}],
+             "items": [
+                 {"id": "ask", "from": "reader", "to": "site", "label": "GET /blog/slug", "explain": "The address a post now has.",
+                  "code": [part_hunk("src/posts.ts")]},
+                 {"id": "lookup", "type": "alt", "branches": [
+                     {"id": "found", "label": "post exists", "items": [
+                         {"id": "ok", "from": "site", "to": "reader", "label": "200 the post", "style": "reply", "mark": "changed",
+                          "code": [part_hunk("src/posts.ts")]}]},
+                     {"id": "missing", "label": "no such post", "items": [
+                         {"id": "gone", "from": "site", "to": "reader", "label": "404", "style": "reply"}]}]}]}
+    # A state diagram as data: its states and transitions are parts, its start and end dots are not.
+    life = {"type": "state", "initial": "followed", "final": ["shown"], "states": [
+        {"id": "followed", "label": "Link followed", "explain": "A reader opens a post's address.", "code": [part_hunk("src/posts.ts")]},
+        {"id": "shown", "label": "Post shown", "mark": "changed",
+         "code": [{"sha": data["meta"]["headSha"], "path": "src/posts.ts", "lines": [4, 4], "quote": "return `/blog/${slugify(title)}`;"},
+                  part_hunk("src/posts.ts")]},
+        {"id": "lost", "label": "Not found"}],
+        "transitions": [
+            {"id": "resolves", "from": "followed", "to": "shown", "label": "starts with /blog", "mark": "changed",
+             "explain": "Only the new prefix resolves.", "code": [part_hunk("src/posts.ts")]},
+            {"id": "fails", "from": "followed", "to": "lost", "label": "an old /posts link"}]}
+    # Class and ER diagrams as data, drawn by mermaid's own renderers with each box and line a part.
+    modules = {"type": "class", "classes": [
+        {"id": "posts", "label": "posts", "mark": "changed", "explain": "Builds a post's address.",
+         "members": [{"name": "postPath", "kind": "method", "args": "title", "type": "string"}], "code": [part_hunk("src/posts.ts")]},
+        {"id": "slug", "label": "slug", "mark": "added",
+         "members": [{"name": "slugify", "kind": "method", "args": "text", "type": "string"}], "code": [part_hunk("src/slug.ts")]},
+        {"id": "util", "label": "util", "code": [part_hunk("src/util.ts")]}],
+        "relations": [
+            {"id": "calls", "from": "posts", "to": "slug", "kind": "dependency", "label": "calls", "mark": "added",
+             "explain": "postPath calls slugify.", "code": [part_hunk("src/slug.ts")]},
+            {"id": "used_util", "from": "posts", "to": "util", "kind": "dependency", "mark": "removed"}]}
+    tables = {"type": "er", "entities": [
+        {"id": "post", "label": "post", "explain": "A post, found by its slug.",
+         "columns": [{"name": "slug", "type": "text", "keys": ["PK"]}, {"name": "title", "type": "text"}]},
+        {"id": "post_tag", "label": "post_tag", "mark": "added",
+         "columns": [{"name": "slug", "type": "text", "keys": ["FK"]}, {"name": "tag", "type": "text"}]}],
+        "relationships": [{"id": "tagged", "from": "post", "to": "post_tag", "fromHas": "zero-or-many", "toHas": "one",
+                           "label": "is tagged"}]}
     json.dump({"diagrams": [
         {"title": "Opening a post", "why": "Only [the path](%s) changes; old links stop resolving." % ids["src/posts.ts"],
          "sections": [1], "source": sequence},
-        {"title": "Where slugs come from", "why": "Slugs move into a module of their own.", "sections": [1, 2], "source": flow},
+        {"title": "Where slugs come from", "why": "Slugs move into a module of their own.", "sections": [1, 2], "model": flow},
+        {"title": "Asking for a post", "why": "A post is found under /blog, or not at all.", "sections": [1], "model": steps},
+        {"title": "A post link's life", "why": "A link ends at the post or at nothing.", "sections": [1], "model": life},
+        {"title": "Post modules", "why": "Slugs come from a module of their own.", "sections": [1], "model": modules},
     ]}, open(os.path.join(work, "diagrams.json"), "w"))
     render(work)
     # A stack page from two copies of the same layer, numbered as PRs, for the stack's own code paths.
@@ -182,6 +233,12 @@ def main():
     layers = []
     for n in (11, 12):
         shutil.copytree(work, os.path.join(stack, str(n)))
+        if n == 12:
+            # The top layer draws its data as tables in place of modules, which keeps it to five diagrams.
+            drawn = json.load(open(os.path.join(stack, "12", "diagrams.json")))
+            drawn["diagrams"][-1] = {"title": "Post tables", "why": "A post's tags hang off its slug.", "sections": [1],
+                                     "model": tables}
+            json.dump(drawn, open(os.path.join(stack, "12", "diagrams.json"), "w"))
         d = json.load(open(os.path.join(stack, str(n), "hunks.json")))
         d["meta"].update(number=n, repo="o/r", title=f"layer {n}")
         json.dump(d, open(os.path.join(stack, str(n), "hunks.json"), "w"))

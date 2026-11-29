@@ -1,46 +1,59 @@
-// Draws every diagram in a diagrams.json with the page's own mermaid, marks applied as the page applies them, and
-// fails on any it can't draw. Usage: bun scripts/diagrams.mjs WORK/diagrams.json
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+// Checks and draws every diagram in a diagrams.json: for one written as data, its shape and that every link is real.
+// Usage: bun scripts/diagrams.mjs WORK/diagrams.json [--repo CLONE] [--fix]
+import { readFileSync, writeFileSync } from "node:fs";
 
-import { chromium } from "playwright";
+import { checker, draw, sourceOf, workOf } from "./diagram-tools.ts";
 
-import { MARKS, prepare } from "../src/components/visualize/source.ts";
-
-const file = process.argv[2];
+const args = process.argv.slice(2);
+const file = args.find(arg => !arg.startsWith("--") && args[args.indexOf(arg) - 1] !== "--repo");
+const repo = args.includes("--repo") ? args[args.indexOf("--repo") + 1] : null;
+const fix = args.includes("--fix");
 if (!file) {
-  console.error("usage: bun scripts/diagrams.mjs DIAGRAMS.json");
+  console.error("usage: bun scripts/diagrams.mjs DIAGRAMS.json [--repo CLONE] [--fix]");
   process.exit(2);
 }
-const { diagrams = [] } = JSON.parse(readFileSync(file, "utf8"));
-const grey = Object.fromEntries(MARKS.map(mark => [mark, { fill: [220, 220, 220], stroke: [90, 90, 90] }]));
+const data = JSON.parse(readFileSync(file, "utf8"));
+const diagrams = data.diagrams ?? [];
+const check = checker(workOf(file), repo ?? null);
 
-// Playwright's own Chromium when it has been installed, else the machine's Chrome.
-const browser = await chromium.launch().catch(() => chromium.launch({ channel: "chrome" }));
 let failed = 0;
-try {
-  const page = await browser.newPage();
-  await page.setContent("<!doctype html><html><body></body></html>");
-  await page.addScriptTag({ path: join(import.meta.dirname, "..", "node_modules", "mermaid", "dist", "mermaid.min.js") });
-  for (const [index, diagram] of diagrams.entries()) {
-    const problem = await page.evaluate(
-      async ({ text, id }) => {
-        const { mermaid } = window;
-        mermaid.initialize({ startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true, theme: "base" });
-        try {
-          const { svg } = await mermaid.render(id, text);
-          return svg.includes("NaN") ? "drawn with NaN coordinates" : null;
-        } catch (error) {
-          return String(error?.message ?? error);
-        }
-      },
-      { text: prepare(String(diagram.source ?? ""), grey), id: `d${index}` },
-    );
-    failed += problem ? 1 : 0;
-    console.log(problem ? `FAIL diagram ${index + 1} (${diagram.title}): ${problem}` : `ok   diagram ${index + 1} (${diagram.title})`);
+let moved = 0;
+const sources = [];
+for (const [index, diagram] of diagrams.entries()) {
+  const name = `diagram ${index + 1} (${diagram.title})`;
+  if (!diagram.model) {
+    sources.push(sourceOf(diagram, null));
+    continue;
   }
-} finally {
-  await browser.close();
+  const result = await check(diagram, fix);
+  moved += result.moved;
+  for (const note of result.notes) {
+    console.log(note.startsWith("WARN ") ? `WARN ${name}: ${note.slice(5)}` : `     ${name}: ${note}`);
+  }
+  for (const problem of result.problems) {
+    console.log(`FAIL ${name}: ${problem}`);
+  }
+  failed += result.problems.length ? 1 : 0;
+  if (result.model) {
+    diagram.model = result.model;
+  }
+  sources.push(result.model ? sourceOf(diagram, result.model) : null);
 }
-console.log(`${diagrams.length} diagrams, ${failed ? `${failed} failed` : "all drawn"}`);
+if (moved) {
+  writeFileSync(file, `${JSON.stringify(data, null, 1)}\n`);
+  console.log(`rewrote ${file}: ${moved} ${moved === 1 ? "link" : "links"} moved to where the quote is`);
+}
+const drawn = await draw(sources.map(source => source ?? "flowchart LR\n  a"));
+for (const [index, diagram] of diagrams.entries()) {
+  const problem = sources[index] === null ? null : drawn[index];
+  if (problem) {
+    failed++;
+  }
+  if (sources[index] !== null) {
+    console.log(
+      problem ? `FAIL diagram ${index + 1} (${diagram.title}): ${problem}` : `ok   diagram ${index + 1} (${diagram.title}) draws`,
+    );
+  }
+}
+console.log(`${diagrams.length} diagrams, ${failed ? `${failed} failed` : "all good"}`);
 process.exit(failed ? 1 : 0);

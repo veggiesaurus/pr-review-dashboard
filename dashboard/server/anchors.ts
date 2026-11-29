@@ -1,3 +1,4 @@
+import { partsOf } from "../shared/diagram";
 import type { Anchor, ResolvedAnchor } from "../shared/messages";
 import type { Hunk, HunkLine, Layer, ReviewFile } from "../shared/payload";
 import { summaryParts } from "../shared/summary";
@@ -323,6 +324,32 @@ export function resolveAnchor(review: Review, anchor: Anchor): ResolvedAnchor | 
         match: step,
       });
     }
+    case "diagram": {
+      const diagram = layer.diagrams[anchor.index];
+      const part = anchor.part && diagram?.model ? partsOf(diagram.model).find(found => found.id === anchor.part) : undefined;
+      if (!diagram || (anchor.part && !part)) {
+        return null;
+      }
+      const whole = `${at}the diagram "${oneLine(diagram.title, 120)}"`;
+      if (!part) {
+        return found(whole, { detail: clip(diagram.why, 600) || null, match: diagram.title });
+      }
+      const where = part.code.map(target =>
+        "hunk" in target
+          ? (hunkLocations(review, layer, [target.hunk])[0] ?? target.hunk)
+          : `${target.repo ? `${target.repo} ` : ""}${target.path}:${target.lines[0]}-${target.lines[1]}@${target.sha.slice(0, 7)}`,
+      );
+      const detail = [
+        part.mark ? `Marked ${part.mark} by this change.` : "",
+        part.explain ?? "",
+        part.edited ? `Edited since the diagram was built: ${part.edited}` : "",
+        where.length ? `Its code: ${where.join(", ")}` : "No code is linked to it.",
+      ];
+      return found(`${whole}, the ${part.kind} "${oneLine(part.title, 160)}"`, {
+        detail: detail.filter(Boolean).join("\n"),
+        match: `${diagram.title}\n${part.id}`,
+      });
+    }
     case "summary": {
       const text = layer.summary?.[anchor.reader];
       const part = text ? summaryParts(text)[anchor.index] : undefined;
@@ -478,6 +505,12 @@ function findAgain(review: Review, old: ResolvedAnchor): Anchor | null {
     case "try": {
       const index = layer.try.indexOf(old.match ?? "");
       return index >= 0 ? { kind: "try", ...base, index } : null;
+    }
+    case "diagram": {
+      // A part keeps its id across edits and rebuilds, and a diagram its title.
+      const [title, part] = (old.match ?? "").split("\n");
+      const index = layer.diagrams.findIndex(diagram => diagram.title === title);
+      return index >= 0 ? { kind: "diagram", ...base, index, ...(part && { part }) } : null;
     }
     case "summary": {
       const text = layer.summary?.[old.reader];

@@ -1,20 +1,28 @@
-import { ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Maximize2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Maximize2, Play, ShieldCheck, Square } from "lucide-react";
 import { Fragment, type KeyboardEvent, useMemo, useState } from "react";
 
+import { changedLocally, compile, marksOf, type Part, partsOf, type Walk, walkOf } from "shared/diagram";
 import type { Diagram, Layer } from "shared/payload";
+import { AskClaude } from "src/components/chat/AskClaude";
+import { useChatStore } from "src/components/chat/chat.store";
+import { useThreadsAbout } from "src/components/chat/useThreads";
 import { LINK, Prose } from "src/components/links/Prose";
 import { Badge } from "src/components/ui/badge";
 import { Dialog, DialogContent, DialogTitle } from "src/components/ui/dialog";
 import { DiagramView } from "src/components/visualize/Diagram";
 import { type Folds, NONE, outermost, parse, type Toggle } from "src/components/visualize/fold";
 import { type DiagramTheme, useDiagramTheme } from "src/components/visualize/mermaid";
+import { PartPanel } from "src/components/visualize/PartPanel";
+import { usePartStore } from "src/components/visualize/parts";
 import { diagramKind, KINDS, type Mark, marksIn } from "src/components/visualize/source";
-import { useLayer } from "src/queries/review.query";
+import { useLocalChanges } from "src/queries/local.query";
+import { useIsOwner } from "src/queries/me.query";
+import { useAddMessage } from "src/queries/messages.mutation";
+import { useMessages } from "src/queries/messages.query";
+import { useLayer, useReview } from "src/queries/review.query";
 import { useViewStore } from "src/store/view.store";
 import { diagramElementId } from "src/utils/anchors";
 import { cn } from "src/utils/cn";
-
-const pad = (n: number) => String(n).padStart(2, "0");
 
 const LEGEND: Record<Mark, { label: string; swatch: string }> = {
   added: { label: "New", swatch: "bg-diff-add border-success" },
@@ -26,11 +34,14 @@ const LEGEND: Record<Mark, { label: string; swatch: string }> = {
 const ICON =
   "grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:size-11";
 
+// A diagram written as data is drawn from the mermaid its data compiles to.
+const sourceOf = (diagram: Diagram) => (diagram.model ? compile(diagram.model).source : diagram.source);
+
 function Legend({ diagram }: { diagram: Diagram }) {
   if (diagram.allNew) {
     return <Badge tone="success">All new in this PR</Badge>;
   }
-  const marks = marksIn(diagram.source);
+  const marks = diagram.model ? marksOf(diagram.model) : marksIn(diagram.source);
   if (!marks.length) {
     return null;
   }
@@ -70,13 +81,37 @@ function SectionLinks({ layer, diagram }: { layer: Layer; diagram: Diagram }) {
   );
 }
 
-function Heading({ index, diagram }: { index: number; diagram: Diagram }) {
-  const kind = diagramKind(diagram.source);
+// What changed in the diagram since it was last built in full and checked against the code, newest last.
+function Edits({ diagram }: { diagram: Diagram }) {
+  const edits = diagram.edits ?? [];
+  if (!edits.length) {
+    return null;
+  }
+  return (
+    <details className="text-muted-foreground text-xs" data-edits={edits.length}>
+      <summary className="cursor-pointer">
+        Edited {edits.length === 1 ? "once" : `${edits.length} times`} since it was last built in full. Rebuild the guide to have it checked
+        again.
+      </summary>
+      <ul className="mt-1 list-disc pl-5">
+        {edits.map((edit, at) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the list only grows at its end
+          <li key={at}>{edit}</li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+// No number of its own: it sits under a section's, and the viewer counts the diagrams.
+function Heading({ diagram }: { diagram: Diagram }) {
+  const kind = diagramKind(sourceOf(diagram));
+  // A state diagram written as data is laid out as a flowchart, but is still a state diagram to its reader.
+  const name = diagram.model?.type === "state" ? KINDS.stateDiagram : kind && KINDS[kind];
   return (
     <>
-      <span className="font-mono text-muted-foreground text-xs">{pad(index + 1)}</span>
       <span className="min-w-0 flex-1 font-medium">{diagram.title}</span>
-      {kind && <Badge tone="outline">{KINDS[kind]}</Badge>}
+      {name && <Badge tone="outline">{name}</Badge>}
     </>
   );
 }
@@ -106,6 +141,7 @@ function FoldButtons({ source, onFolds }: { source: string; onFolds: (folds: Fol
 
 type Shared = {
   layer: Layer;
+  layers: Layer[];
   diagrams: Diagram[];
   theme: DiagramTheme;
   foldsOf: (index: number) => Folds;
@@ -113,13 +149,276 @@ type Shared = {
   setFolds: (index: number, folds: Folds) => void;
 };
 
+const NO_NOTES = new Set<string>();
+
+// One diagram drawn with its parts to pick, and under or beside it the picked part's panel. A diagram written as
+// mermaid text is only drawn.
+// Starts and stops stepping through a sequence diagram written as data; nothing for any other diagram.
+function StepButton({ layer, index, diagram, onStart }: { layer: number; index: number; diagram: Diagram; onStart: () => void }) {
+  const stepping = usePartStore(state => state.stepping);
+  const step = usePartStore(state => state.step);
+  if (diagram.model?.type !== "sequence") {
+    return null;
+  }
+  const on = stepping?.layer === layer && stepping.index === index;
+  return (
+    <button
+      type="button"
+      className={cn(ICON, on && "bg-muted text-foreground")}
+      aria-pressed={on}
+      aria-label={on ? "Stop stepping through" : "Step through"}
+      title={on ? "Stop stepping through" : "Step through it, one step at a time"}
+      onClick={() => {
+        step(on ? null : { layer, index });
+        if (!on) {
+          onStart();
+        }
+      }}
+    >
+      {on ? <Square className="size-4" /> : <Play className="size-4" />}
+    </button>
+  );
+}
+
+// Stepping starts at the first step with every block open, since a folded step can't be shown.
+function startSteps(layer: number, index: number, diagram: Diagram, setFolds: Shared["setFolds"]) {
+  const [first] = diagram.model?.type === "sequence" ? walkOf(diagram.model, {}).path : [];
+  setFolds(index, NONE);
+  if (first) {
+    usePartStore.getState().pick({ layer, index, part: first });
+  }
+}
+
+const STEP =
+  "inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border px-2.5 text-sm hover:bg-muted disabled:cursor-default disabled:opacity-40";
+
+// Where the reader is on the way through, the way on and back, and at a fork the branches to take instead.
+function StepBar({
+  walk,
+  at,
+  onGo,
+  onChoose,
+  onStop,
+}: {
+  walk: Walk;
+  at: string | null;
+  onGo: (part: string) => void;
+  onChoose: (block: string, branch: string) => void;
+  onStop: () => void;
+}) {
+  const here = at ? walk.path.indexOf(at) : -1;
+  const fork = at ? walk.forks.get(at) : undefined;
+  const go = (by: number) => {
+    const next = walk.path[here < 0 ? 0 : here + by];
+    if (next) {
+      onGo(next);
+    }
+  };
+  // The arrows step while the bar has the focus; stopped here, they don't also switch the viewer's diagram.
+  const keys = (event: KeyboardEvent) => {
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      event.stopPropagation();
+      go(event.key === "ArrowRight" ? 1 : -1);
+    }
+  };
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: the keys belong to the buttons inside, handled once here
+    <div data-steps className="flex flex-wrap items-center gap-2 pb-3" onKeyDown={keys}>
+      <button type="button" className={STEP} disabled={here <= 0} onClick={() => go(-1)}>
+        <ChevronLeft className="size-4" />
+        Back
+      </button>
+      <button type="button" className={STEP} disabled={here >= walk.path.length - 1} onClick={() => go(1)}>
+        Next
+        <ChevronRight className="size-4" />
+      </button>
+      <span className="font-mono text-muted-foreground text-xs" data-step>
+        {here < 0 ? "off this path" : `${here + 1} / ${walk.path.length}`}
+      </span>
+      {fork && (
+        <fieldset className="flex flex-wrap items-center gap-1.5 text-xs">
+          <legend className="sr-only">Which branch to follow</legend>
+          <span className="text-muted-foreground">Follow:</span>
+          {fork.branches.map(branch => (
+            <button
+              key={branch.id}
+              type="button"
+              aria-pressed={branch.id === fork.taken}
+              className={cn(
+                "cursor-pointer rounded-full border px-2 py-0.5 hover:bg-muted",
+                branch.id === fork.taken && "border-primary bg-accent",
+              )}
+              onClick={() => {
+                onChoose(fork.block, branch.id);
+                onGo(branch.id);
+              }}
+            >
+              {branch.label}
+            </button>
+          ))}
+        </fieldset>
+      )}
+      <button type="button" className="ml-auto cursor-pointer text-muted-foreground text-xs hover:text-primary" onClick={onStop}>
+        Stop stepping
+      </button>
+    </div>
+  );
+}
+
+// SESSION.md's "Checking a diagram" starts from these words.
+const CHECK = "Check this diagram against the code, and fix what it gets wrong.";
+
+// Asks the session to check one diagram again, as a thread on the diagram so what it found shows there.
+function CheckButton({ layer, index }: { layer: number; index: number }) {
+  const anchor = useMemo(() => ({ kind: "diagram" as const, layer, index }), [layer, index]);
+  const threads = useThreadsAbout(anchor);
+  const add = useAddMessage();
+  const openThread = useChatStore(state => state.openThread);
+  const owner = useIsOwner();
+  const running = threads.find(t => t.root.text === CHECK && (t.root.state === "open" || t.root.state === "working"));
+  const busy = running?.root.state === "working";
+  if (!owner) {
+    return null;
+  }
+  const label = busy
+    ? "Claude is checking this diagram; open its thread"
+    : running
+      ? "A check is waiting; open its thread"
+      : "Check this diagram against the code";
+  return (
+    <button
+      type="button"
+      className={ICON}
+      aria-label={label}
+      title={label}
+      disabled={add.isPending}
+      onClick={() =>
+        running
+          ? openThread(running.root.id)
+          : add.mutate({ kind: "chat", text: CHECK, anchor }, { onSuccess: message => openThread(message.id) })
+      }
+    >
+      <ShieldCheck className={cn("size-4", busy && "animate-pulse text-primary")} />
+    </button>
+  );
+}
+
+function Drawing({
+  index,
+  fit,
+  side = false,
+  layer,
+  layers,
+  diagrams,
+  theme,
+  foldsOf,
+  toggle,
+}: Shared & { index: number; fit: "card" | "width"; side?: boolean }) {
+  const diagram = diagrams[index];
+  const model = diagram?.model ?? null;
+  const picked = usePartStore(state => state.picked);
+  const pick = usePartStore(state => state.pick);
+  const { data: messages } = useMessages();
+  const noted = useMemo(() => {
+    const ids = (messages ?? []).flatMap(({ anchor, replyTo, archived }) =>
+      !replyTo && !archived && anchor.kind === "diagram" && anchor.layer === layer.id && anchor.index === index && anchor.part
+        ? [anchor.part]
+        : [],
+    );
+    return ids.length ? new Set(ids) : NO_NOTES;
+  }, [messages, layer.id, index]);
+  const parts = useMemo(() => (model ? partsOf(model) : []), [model]);
+  const stepping = usePartStore(state => state.stepping);
+  const choices = usePartStore(state => state.choices);
+  const step = usePartStore(state => state.step);
+  const choose = usePartStore(state => state.choose);
+  const walk = useMemo(() => (model?.type === "sequence" ? walkOf(model, choices) : null), [model, choices]);
+  const local = useLocalChanges(layer.id).data;
+  const stale = useMemo(() => (model ? changedLocally(model, layer, local) : NO_NOTES), [model, layer, local]);
+  // The branch headings by part: a branch folds through the section of the compiled source that it is.
+  const sections = useMemo(() => {
+    if (model?.type !== "sequence") {
+      return new Map<string, { ordinal: number; body: boolean }>();
+    }
+    const { source, ids } = compile(model);
+    const all = parse(source).blocks.flatMap(block => block.sections);
+    return new Map(
+      all.flatMap(section =>
+        ids[section.start] ? [[ids[section.start] as string, { ordinal: section.ordinal, body: section.end > section.start }]] : [],
+      ),
+    );
+  }, [model]);
+  if (!diagram) {
+    return null;
+  }
+  const mine = picked && picked.layer === layer.id && picked.index === index ? picked.part : null;
+  const stepped = stepping?.layer === layer.id && stepping.index === index && walk ? walk : null;
+  const part: Part | undefined = mine ? parts.find(found => found.id === mine) : undefined;
+  const section = part ? sections.get(part.id) : undefined;
+  const folds = foldsOf(index);
+  return (
+    <div className={cn("grid gap-3", side && part && "xl:grid-cols-[minmax(0,1fr)_26rem]")}>
+      <div className="min-w-0">
+        {stepped && (
+          <StepBar
+            walk={stepped}
+            at={mine}
+            onGo={id => pick({ layer: layer.id, index, part: id })}
+            onChoose={choose}
+            onStop={() => step(null)}
+          />
+        )}
+        <DiagramView
+          source={diagram.source}
+          data={model}
+          theme={theme}
+          folds={folds}
+          onToggle={toggle(index)}
+          fit={fit}
+          picked={mine}
+          onPick={id => pick(id ? { layer: layer.id, index, part: id } : null)}
+          noted={noted}
+          stale={stale}
+          off={stepped?.off}
+          follow={Boolean(stepped)}
+        />
+        {stale.size > 0 && (
+          <p className="pt-2 text-center text-muted-foreground text-xs" data-stale-parts={stale.size}>
+            {stale.size === 1 ? "One part links" : `${stale.size} parts link`} to code the checkout has changed since this was drawn. They
+            are underlined with dashes.
+          </p>
+        )}
+        {model && !part && !stepped && (
+          <p className="pt-2 text-center text-muted-foreground text-xs">Click any part to see what it is and its code.</p>
+        )}
+      </div>
+      {part && (
+        <PartPanel
+          layer={layer}
+          layers={layers}
+          index={index}
+          part={part}
+          stale={stale.has(part.id)}
+          fold={
+            section?.body
+              ? { folded: folds.sections.includes(section.ordinal), toggle: () => toggle(index)("sections", section.ordinal) }
+              : undefined
+          }
+          onClose={() => pick(null)}
+        />
+      )}
+    </div>
+  );
+}
+
 function Viewer({
   index,
   onIndex,
   onClose,
   ...shared
 }: Shared & { index: number | null; onIndex: (index: number) => void; onClose: () => void }) {
-  const { layer, diagrams, theme, foldsOf, toggle, setFolds } = shared;
+  const { layer, diagrams, setFolds } = shared;
   const diagram = index === null ? undefined : diagrams[index];
   const many = diagrams.length > 1;
   const step = (by: number) => index !== null && onIndex((index + by + diagrams.length) % diagrams.length);
@@ -141,11 +440,17 @@ function Viewer({
           <>
             <div className="flex flex-wrap items-center gap-2 border-b py-2 pr-12 pl-4">
               <DialogTitle className="flex min-w-[min(100%,18rem)] flex-1 items-baseline gap-2 pr-0 font-sans text-base">
-                <Heading index={index} diagram={diagram} />
+                <Heading diagram={diagram} />
               </DialogTitle>
               {/* Fold on the left and the diagram switcher on the right, each icon lined up with the title and the close. */}
               <div className="-ml-2 -mr-10 pointer-coarse:-mr-11.5 pointer-coarse:-ml-3.5 flex grow basis-full items-center">
-                <FoldButtons source={diagram.source} onFolds={next => setFolds(index, next)} />
+                <FoldButtons source={sourceOf(diagram)} onFolds={next => setFolds(index, next)} />
+                <StepButton
+                  layer={layer.id}
+                  index={index}
+                  diagram={diagram}
+                  onStart={() => startSteps(layer.id, index, diagram, setFolds)}
+                />
                 {many && (
                   <div className="ml-auto flex items-center">
                     <span className="px-1 font-mono text-muted-foreground text-xs" data-count>
@@ -178,7 +483,7 @@ function Viewer({
                 <Legend diagram={diagram} />
               </div>
               <div className="pt-2">
-                <DiagramView source={diagram.source} theme={theme} folds={foldsOf(index)} onToggle={toggle(index)} fit="width" />
+                <Drawing {...shared} index={index} fit="width" side />
               </div>
             </div>
           </>
@@ -191,6 +496,7 @@ function Viewer({
 // One diagram as a card of its own, folding in place; its full-screen viewer steps through the layer's other diagrams.
 export function DiagramCard({ layer, index }: { layer: number; index: number }) {
   const shown = useLayer(layer);
+  const { data: review } = useReview();
   const theme = useDiagramTheme();
   const [folds, setFoldsState] = useState<Record<number, Folds>>({});
   const [viewing, setViewing] = useState<number | null>(null);
@@ -201,6 +507,7 @@ export function DiagramCard({ layer, index }: { layer: number; index: number }) 
 
   const shared: Shared = {
     layer: shown,
+    layers: review?.layers ?? [shown],
     diagrams: shown.diagrams,
     theme,
     foldsOf: at => folds[at] ?? NONE,
@@ -216,10 +523,11 @@ export function DiagramCard({ layer, index }: { layer: number; index: number }) 
   return (
     <article id={diagramElementId(layer, index)} data-diagram={index} className="flex min-w-0 scroll-mt-16 flex-col gap-3">
       <h3 className="flex items-baseline gap-2">
-        <Heading index={index} diagram={diagram} />
+        <Heading diagram={diagram} />
       </h3>
       <div className="flex flex-wrap items-center">
-        <FoldButtons source={diagram.source} onFolds={next => shared.setFolds(index, next)} />
+        <FoldButtons source={sourceOf(diagram)} onFolds={next => shared.setFolds(index, next)} />
+        <StepButton layer={layer} index={index} diagram={diagram} onStart={() => startSteps(layer, index, diagram, shared.setFolds)} />
         <button
           type="button"
           className={ICON}
@@ -229,6 +537,8 @@ export function DiagramCard({ layer, index }: { layer: number; index: number }) 
         >
           <Maximize2 className="size-4" />
         </button>
+        <AskClaude anchor={{ kind: "diagram", layer, index }} hint="Ask Claude about this diagram" className={ICON} />
+        <CheckButton layer={layer} index={index} />
         <div className="ml-auto">
           <Legend diagram={diagram} />
         </div>
@@ -239,8 +549,9 @@ export function DiagramCard({ layer, index }: { layer: number; index: number }) 
         </p>
       )}
       <SectionLinks layer={shown} diagram={diagram} />
+      <Edits diagram={diagram} />
       <div className="pt-2">
-        <DiagramView source={diagram.source} theme={theme} folds={shared.foldsOf(index)} onToggle={shared.toggle(index)} fit="card" />
+        <Drawing {...shared} index={index} fit="card" />
       </div>
       <Viewer {...shared} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} />
     </article>

@@ -106,10 +106,15 @@ function noteLine(model: Model, indent: string, actors: Set<string>, text: strin
   return `${indent}Note over ${span}: ${text}`;
 }
 
-export function foldedSource(model: Model, folds: Folds) {
+// The lines mermaid is given once the folds are applied, each with the line of the source it came from, or -1 for
+// one that only stands in for a folded body.
+export type FoldedLine = { text: string; from: number };
+
+export function foldedLines(model: Model, folds: Folds): FoldedLine[] {
   const blocks = new Set(folds.blocks);
   const sections = new Set(folds.sections);
-  const out: string[] = [];
+  const out: FoldedLine[] = [];
+  const stand = (text: string) => out.push({ text, from: -1 });
   let skipUntil = -1;
   model.lines.forEach((line, index) => {
     if (index <= skipUntil) {
@@ -118,23 +123,30 @@ export function foldedSource(model: Model, folds: Folds) {
     const indent = /^\s*/.exec(line)?.[0] ?? "";
     const block = model.blocks.find(candidate => candidate.start === index);
     if (block && blocks.has(block.ordinal)) {
-      out.push(
-        line,
-        noteLine(model, `${indent}  `, block.actors.size ? block.actors : new Set(model.order), placeholder(block.ordinal)),
-        `${indent}end`,
-      );
+      out.push({ text: line, from: index });
+      stand(noteLine(model, `${indent}  `, block.actors.size ? block.actors : new Set(model.order), placeholder(block.ordinal)));
+      stand(`${indent}end`);
       skipUntil = block.end;
       return;
     }
-    out.push(line);
+    out.push({ text: line, from: index });
     const part = model.blocks.flatMap(candidate => candidate.sections).find(candidate => candidate.start === index);
     if (part && sections.has(part.ordinal) && part.end > part.start) {
-      out.push(noteLine(model, `${indent}  `, part.actors.size ? part.actors : new Set(model.order), placeholder(part.ordinal)));
+      stand(noteLine(model, `${indent}  `, part.actors.size ? part.actors : new Set(model.order), placeholder(part.ordinal)));
       skipUntil = part.end;
     }
   });
-  return out.join("\n");
+  return out;
 }
+
+export const foldedSource = (model: Model, folds: Folds) =>
+  foldedLines(model, folds)
+    .map(line => line.text)
+    .join("\n");
+
+// What a line of a sequence diagram's source draws.
+export const isMessage = (line: string) => MESSAGE.test(line);
+export const isNote = (line: string) => NOTE.test(line);
 
 // The outermost blocks, which Fold all folds.
 export const outermost = (model: Model) =>
@@ -272,7 +284,9 @@ function headingsOf(svg: SVGSVGElement) {
 
 // After mermaid has drawn the folded source: cuts out the placeholders, puts each folded part's size on its heading
 // and, given toggle, makes the kind tags and headings fold on click.
-export function decorate(svg: SVGSVGElement, model: Model, folds: Folds, toggle?: Toggle) {
+// It returns each drawn section's heading lines. With headings false only the kind tags fold, which leaves the
+// headings free to be picked.
+export function decorate(svg: SVGSVGElement, model: Model, folds: Folds, toggle?: Toggle, headings = true) {
   // Headings pair with sections by label and top-to-bottom position, so a repeated label still maps to its own block.
   const byLabel = new Map<string, Heading[]>();
   for (const heading of headingsOf(svg)) {
@@ -290,7 +304,7 @@ export function decorate(svg: SVGSVGElement, model: Model, folds: Folds, toggle?
     headers.forEach(({ lines }, part) => {
       if (folds.blocks.includes(part.block.ordinal)) {
         clickable(lines, `Unfold ${part.block.kind} ${part.block.label}`, () => toggle("blocks", part.block.ordinal));
-      } else if (part.end > part.start) {
+      } else if (headings && part.end > part.start) {
         const folded = folds.sections.includes(part.ordinal);
         clickable(lines, `${folded ? "Unfold" : "Fold"} this section`, () => toggle("sections", part.ordinal));
       }
@@ -342,4 +356,5 @@ export function decorate(svg: SVGSVGElement, model: Model, folds: Folds, toggle?
     count.textContent = text;
     frame.appendChild(count);
   });
+  return new Map([...headers].map(([part, { lines }]) => [part, lines]));
 }

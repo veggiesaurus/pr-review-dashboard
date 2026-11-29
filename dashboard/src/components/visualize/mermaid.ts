@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import type { Edge } from "src/components/visualize/flow";
 import type { MarkColours, Rgb } from "src/components/visualize/source";
 
 type Mermaid = typeof import("mermaid")["default"];
@@ -83,6 +84,8 @@ function readTheme(): DiagramTheme {
     activationBkgColor: muted,
     activationBorderColor: quiet,
     sequenceNumberColor: token("primary-foreground"),
+    rowOdd: card,
+    rowEven: card,
   };
   const marks: MarkColours = {
     added: { fill: rgb("diff-add"), stroke: rgb("success") },
@@ -123,8 +126,11 @@ export function useDiagramTheme() {
 let queue: Promise<unknown> = Promise.resolve();
 let counter = 0;
 
-// One at a time: mermaid's configuration is global, so each drawing sets it and draws before the next starts.
-export function renderDiagram(text: string, theme: DiagramTheme): Promise<string> {
+type FlowDb = { getEdges?: () => { id?: string; start: string; end: string }[] };
+
+// One at a time: mermaid's configuration is global, so each drawing sets it and draws before the next starts. A
+// flowchart also gives its edges, from mermaid's own parse, since the drawing doesn't say which nodes a line joins.
+export function renderDiagram(text: string, theme: DiagramTheme): Promise<{ svg: string; edges: Edge[] | null }> {
   const next = queue.then(async () => {
     const mermaid = await load();
     await document.fonts.ready;
@@ -133,13 +139,19 @@ export function renderDiagram(text: string, theme: DiagramTheme): Promise<string
       securityLevel: "strict",
       suppressErrorRendering: true,
       theme: "base",
+      look: "classic",
       themeVariables: theme.variables,
       fontFamily: String(theme.variables.fontFamily),
       sequence: { useMaxWidth: true },
       flowchart: { useMaxWidth: true },
     });
     const { svg } = await mermaid.render(`prg-mmd-${++counter}`, text);
-    return svg;
+    if (!/^(flowchart|graph)\b/.test(text.trimStart())) {
+      return { svg, edges: null };
+    }
+    const { db } = await mermaid.mermaidAPI.getDiagramFromText(text);
+    const edges = ((db as FlowDb).getEdges?.() ?? []).flatMap(({ id, start, end }) => (id ? [{ id, start, end }] : []));
+    return { svg, edges };
   });
   queue = next.catch(() => undefined);
   return next;

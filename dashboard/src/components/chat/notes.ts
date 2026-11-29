@@ -1,3 +1,4 @@
+import { partsOf } from "shared/diagram";
 import type { Anchor, AnchorKind, Message, NoteState, ResolvedAnchor } from "shared/messages";
 import { noteOrder } from "shared/order";
 import type { ReviewResponse } from "shared/payload";
@@ -6,8 +7,9 @@ import { typedText } from "shared/typed";
 
 import { plain } from "src/components/guide/visible";
 import type { Tone } from "src/components/ui/badge";
+import { usePartStore } from "src/components/visualize/parts";
 import { useViewStore } from "src/store/view.store";
-import { anchorKey, reveal } from "src/utils/anchors";
+import { anchorKey, diagramElementId, reveal } from "src/utils/anchors";
 
 export const STATE_TEXT: Record<NoteState, string | null> = {
   open: null,
@@ -33,6 +35,7 @@ export const GROUPS: { name: string; kinds: AnchorKind[] }[] = [
   { name: "Guide sections", kinds: ["section"] },
   { name: "CI", kinds: ["annotation", "check"] },
   { name: "Description", kinds: ["claim"] },
+  { name: "Diagrams", kinds: ["diagram"] },
   { name: "Things to try", kinds: ["try"] },
   { name: "Stack", kinds: ["stackIssue"] },
   { name: "The review as a whole", kinds: ["general"] },
@@ -88,6 +91,11 @@ export function describe(anchor: Anchor, review: ReviewResponse | undefined): st
       const part = text ? summaryParts(text)[anchor.index] : undefined;
       const name = layer?.personas.find(p => p.id === anchor.reader)?.name ?? anchor.reader;
       return `${at}${part?.item ? "an item" : "a paragraph"} of the summary for ${name}: "${plain(part?.text ?? "")}"`;
+    }
+    case "diagram": {
+      const diagram = layer?.diagrams[anchor.index];
+      const part = anchor.part && diagram?.model ? partsOf(diagram.model).find(found => found.id === anchor.part) : undefined;
+      return `${at}the diagram "${diagram?.title ?? ""}"${part ? `, the ${part.kind} "${part.title}"` : ""}`;
     }
     case "stackIssue":
       return `the stack issue "${plain(review?.stack?.check?.issues[anchor.index]?.problem ?? "")}"`;
@@ -162,6 +170,13 @@ export function jumpTo(anchor: Anchor, review: ReviewResponse | undefined): bool
       return true;
     case "general":
       return false;
+  }
+  if (anchor.kind === "diagram") {
+    view.setLayer(anchor.layer);
+    view.setTab("guide");
+    usePartStore.getState().pick(anchor.part ? { layer: anchor.layer, index: anchor.index, part: anchor.part } : null);
+    revealSoon(() => document.getElementById(diagramElementId(anchor.layer, anchor.index)));
+    return true;
   }
   if (anchor.kind === "annotation") {
     const note = review?.layers.find(l => l.id === anchor.layer)?.annotations[anchor.index];

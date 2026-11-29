@@ -20,6 +20,7 @@ import { reviewRoutes } from "./routes/review";
 import { reviewsRoutes } from "./routes/reviews";
 import { shareRoutes } from "./routes/share";
 import { signinRoutes } from "./routes/signin";
+import { sourceRoutes } from "./routes/source";
 import { ticksRoutes } from "./routes/ticks";
 import { usagesRoutes } from "./routes/usages";
 import type { Share } from "./share";
@@ -51,6 +52,8 @@ export type AppDeps = {
   staticDir: string;
   // Where screenshots dropped into the chat are kept.
   attachments: string;
+  // Where the files diagrams link to are kept once read, so a link outlives its commit; nothing is kept without it.
+  sources?: string;
   linearKey?: string;
   fetcher?: typeof fetch;
   // gh and git go through this, so tests can stand in for them.
@@ -238,6 +241,7 @@ export function createApp(deps: AppDeps) {
   app.route("/api", ticksRoutes(deps));
   app.route("/api", reviewsRoutes(deps));
   app.route("/api", usagesRoutes(deps));
+  app.route("/api", sourceRoutes(deps));
   app.route("/api", commentsRoutes(deps));
   app.route("/api", fontsRoutes(deps));
   app.route("/api", attachmentsRoutes(deps));
