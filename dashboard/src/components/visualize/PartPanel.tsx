@@ -24,6 +24,8 @@ const KIND: Record<Part["kind"], string> = {
   branch: "Branch",
   node: "Part",
   edge: "Link",
+  state: "State",
+  transition: "Transition",
 };
 // A hunk is shown from its first changed line, this many lines of it.
 const HUNK_LINES = 16;
@@ -128,7 +130,15 @@ function LinesCode({ layer, target }: { layer: Layer; target: LinesTarget }) {
   const [from, to] = target.lines;
   const { data, error, isPending } = useSource(layer.id, { ...target, lines: [Math.max(1, from - AROUND), to + AROUND] });
   const where = from === to ? `${target.path}:${from}` : `${target.path}:${from}-${to}`;
-  const note = `${target.repo ? `in ${target.repo}, ` : ""}not changed here, at ${target.sha.slice(0, 7)}`;
+  // Lines linked at a commit can still be ones this change adds, as every line of a new file is.
+  const added =
+    !target.repo &&
+    layer.files.some(
+      file =>
+        file.path === target.path &&
+        file.hunks.some(hunk => hunk.lines.some(([sign, , line]) => sign === "+" && line !== null && line >= from && line <= to)),
+    );
+  const note = `${target.repo ? `in ${target.repo}, ` : ""}${added ? "changed here" : "not changed here"}, at ${target.sha.slice(0, 7)}`;
   const refused = error instanceof HTTPError && error.response.status === 403;
   const rows = useMemo(
     () => data?.lines.map((text, at): Row => ({ sign: " ", no: data.from + at, text, dim: data.from + at < from || data.from + at > to })),

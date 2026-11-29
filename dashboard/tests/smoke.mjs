@@ -442,7 +442,7 @@ try {
       await count("[data-diagram] .prg-diagram svg"),
       await count("[data-diagram='1'] [data-mark=changed]"),
     ],
-    ([there, drawn, marked]) => there && drawn === 3 && marked === 1,
+    ([there, drawn, marked]) => there && drawn === 4 && marked === 1,
   );
   const flowCard = page.locator("[data-diagram='1']");
   const lit = () => flowCard.locator("svg[data-focus] .flowchart-link[data-lit]").count();
@@ -526,8 +526,44 @@ try {
     n => n === 0,
   );
   await page.keyboard.press("Escape");
-  // And back from the code: a hunk's bar names the diagram parts that stand for it. No part is picked beforehand.
   await stepCard.locator("[data-part-panel]").getByRole("button", { name: "Close" }).click();
+  // The state diagram written as data: its states and transitions are parts, its start and end dots are not.
+  const stateCard = page.locator("[data-diagram='3']");
+  await stateCard.scrollIntoViewIfNeeded();
+  await check(
+    "a state diagram written as data is named as one, and its start and end dots are no part of it",
+    async () => [
+      await stateCard.getByText("State", { exact: true }).count(),
+      await stateCard
+        .locator(".prg-diagram [role=button][data-part]")
+        .evaluateAll(parts => [...new Set(parts.map(part => part.getAttribute("data-part")))].sort().join()),
+      await stateCard.locator(".prg-diagram g.node").count(),
+    ],
+    // Only the two dots are still mermaid's own nodes: the page has taken the three states over.
+    ([named, parts, nodes]) => named === 1 && parts === "fails,followed,lost,resolves,shown" && nodes === 2,
+  );
+  await stateCard.getByRole("button", { name: "Link followed → Post shown: starts with /blog" }).click();
+  const movePanel = stateCard.locator("[data-part-panel]");
+  await check(
+    "picking a transition shows what it is and the code that makes it",
+    async () => [
+      Number((await movePanel.getAttribute("aria-label"))?.startsWith("Transition: Link followed → Post shown")),
+      await movePanel.getByText("Only the new prefix resolves.").count(),
+      await movePanel.getByText("changed here", { exact: true }).count(),
+    ],
+    seen => seen.join() === "1,1,1",
+  );
+  await stateCard.getByRole("button", { name: "Post shown", exact: true }).click();
+  await check(
+    "lines linked at a commit that the diff adds are said to be changed here, not left alone",
+    async () => [
+      await movePanel.getByText(/^changed here, at [0-9a-f]{7}$/).count(),
+      await movePanel.getByText(/not changed here/).count(),
+    ],
+    seen => seen.join() === "1,0",
+  );
+  await movePanel.getByRole("button", { name: "Close" }).click();
+  // And back from the code: a hunk's bar names the diagram parts that stand for it. No part is picked beforehand.
   const pickedBefore = await count("[data-part-panel]");
   const toDiagram = page.getByRole("button", { name: /^In (a diagram|diagrams)/ }).first();
   await toDiagram.click();
@@ -576,7 +612,7 @@ try {
   await check(
     "→ steps to the next diagram",
     () => viewer.locator("[data-count]").textContent(),
-    text => text === "2 / 3",
+    text => text === "2 / 4",
   );
   const marked = () =>
     viewer.evaluate(dialog =>
@@ -592,10 +628,11 @@ try {
   );
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
   await check(
     "and → past the last wraps round to the first",
     () => viewer.locator("[data-count]").textContent(),
-    text => text === "1 / 3",
+    text => text === "1 / 4",
   );
   await page.keyboard.press("Escape");
   await check(
@@ -1056,6 +1093,22 @@ try {
   await page.keyboard.press("Escape");
   await tab("Sections");
   await page.waitForSelector(SECTION);
+  // A diagram's own check button asks the session about that diagram alone, as a thread on it.
+  const checkCard = page.locator("[data-diagram='3']");
+  await checkCard.getByRole("button", { name: "Check this diagram against the code" }).click();
+  const checking = async () => (await said()).find(m => m.text.startsWith("Check this diagram"));
+  await check(
+    "Check on a diagram asks the session to check that diagram, and the button then leads to the request",
+    async () => [(await checking())?.anchor, await checkCard.getByRole("button", { name: "A check is waiting; open its thread" }).count()],
+    ([anchor, waiting]) => anchor?.kind === "diagram" && anchor.index === 3 && waiting === 1,
+  );
+  await asSession("replies", { replyTo: (await checking()).id, state: "done", text: "Checked: nothing to fix." });
+  await check(
+    "and is the check button again once the session has answered",
+    () => checkCard.getByRole("button", { name: "Check this diagram against the code" }).count(),
+    n => n === 1,
+  );
+  await page.keyboard.press("Escape");
 
   // The checkout moves on from what was reviewed: one line changed, one added. Each place gets its own preview.
   const posts = join(fx, "repo", "src/posts.ts");

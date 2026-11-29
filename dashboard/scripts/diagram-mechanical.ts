@@ -1,7 +1,7 @@
 // What a script can tell about a diagram written as data without understanding it: marks against the diff, steps
 // against the order of the lines they link, labels against the code, every way out of a function accounted for.
 import type { DrawnFunction } from "../shared/diagram.schema.ts";
-import type { DiagramModel, Item, Part, Sequence, Target } from "../shared/diagram.ts";
+import type { DiagramModel, Item, Part, Sequence, StateChart, Target } from "../shared/diagram.ts";
 
 export type HunkLines = { path: string; status: string; lines: [string, number | null, number | null, string][] };
 type Lines = Exclude<Target, { hunk: string }>;
@@ -291,6 +291,68 @@ async function provenance(parts: Part[], context: Context): Promise<Found> {
   return found;
 }
 
+const QUOTED = /(["'`])((?:(?!\1)[^\\\n]){1,80})\1/g;
+
+// The values a state diagram's states are: every quoted value in the lines of the type is listed, and each listed
+// one is there. ponytail: only quoted values are seen, so a value missing from an enum of bare names isn't caught.
+async function values(model: StateChart, context: Context): Promise<string[]> {
+  const from = model.values;
+  if (!from) {
+    return [];
+  }
+  const lines = await context.read(from.repo, from.sha, from.path);
+  if (!lines) {
+    return [`values: ${from.path} can't be read at ${from.sha.slice(0, 7)}`];
+  }
+  const [first, last] = from.lines;
+  if (last > lines.length || lines[first - 1]?.trim() !== from.quote.trim()) {
+    return [
+      `values: line ${first} of ${from.path} isn't its quote: lines are the whole type, and quote its first line as it is at that commit`,
+    ];
+  }
+  const text = lines.slice(first - 1, last).join("\n");
+  const listed = new Set(from.is.map(one => one.value));
+  const quoted = new Set([...text.matchAll(QUOTED)].map(match => match[2] ?? ""));
+  return [
+    ...[...quoted]
+      .filter(value => !listed.has(value))
+      .map(
+        value => `values: "${value}" is in ${from.path} lines ${first}-${last} but isn't listed: give it a state, or say why it is skipped`,
+      ),
+    ...from.is
+      .filter(one => !text.includes(one.value))
+      .map(one => `values: "${one.value}" is listed, but isn't in ${from.path} lines ${first}-${last}`),
+  ];
+}
+
+// The names a piece of code uses, as a value might be written there: its quoted strings, its identifiers and each word
+// of a camelCase one, all lower case with nothing between, so "totp_required" is found in TotpRequired.
+const flat = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+const namesIn = (text: string) =>
+  new Set(
+    [
+      ...[...text.matchAll(QUOTED)].map(match => match[2] ?? ""),
+      ...(text.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []).flatMap(word => [word, ...word.split(/(?<=[a-z0-9])(?=[A-Z])|_/)]),
+    ].map(flat),
+  );
+
+// A transition's code should set the state it goes to. One back to the same state need set nothing.
+async function landings(model: StateChart, parts: Part[], context: Context): Promise<string[]> {
+  const warnings: string[] = [];
+  for (const move of model.transitions.filter(move => move.from !== move.to)) {
+    const names = (model.values?.is ?? []).flatMap(one => (one.state === move.to ? [one.value] : []));
+    const part = parts.find(found => found.id === move.id);
+    const text = part && names.length ? await linkedText(part, context) : null;
+    const used = text ? namesIn(text) : null;
+    if (used && !names.some(name => used.has(flat(name)))) {
+      warnings.push(
+        `transition "${move.id}" goes to "${move.to}", but its linked code doesn't mention ${names.map(name => `"${name}"`).join(" or ")}: check where it lands`,
+      );
+    }
+  }
+  return warnings;
+}
+
 export async function mechanical(model: DiagramModel, parts: Part[], context: Context): Promise<Found> {
   const marked = marks(parts, context);
   const pinned = await provenance(parts, context);
@@ -302,6 +364,13 @@ export async function mechanical(model: DiagramModel, parts: Part[], context: Co
   if (model.type === "sequence") {
     found.problems.push(...size(model), ...(await ledger(model, parts, context)));
     found.warnings.push(...order(model), ...arrows(model));
+  }
+  if (model.type === "state") {
+    found.problems.push(...(await values(model, context)));
+    found.warnings.push(...(await landings(model, parts, context)));
+    if (!model.values) {
+      found.warnings.push('no "values": nothing checks that a state is missing, so give the type its states come from when there is one');
+    }
   }
   return found;
 }

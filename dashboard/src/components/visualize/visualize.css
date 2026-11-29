@@ -27,6 +27,13 @@
   stroke-width: 2px;
 }
 
+/* A state diagram's start is a solid dot and its end a ringed one, as they are drawn by hand. */
+.prg-diagram .state-start,
+.prg-diagram .outer-path > g path {
+  /* biome-ignore lint/complexity/noImportantStyles: beats the id-scoped rules in mermaid's own style element */
+  fill: var(--muted-foreground) !important;
+}
+
 /* A diagram written as data: each part can be picked, and shows when it has notes or was edited after the build. */
 .prg-diagram [data-part] {
   cursor: pointer;

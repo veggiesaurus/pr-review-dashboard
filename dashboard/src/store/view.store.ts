@@ -106,6 +106,37 @@ function formattingHides(layer: Layer, target: Target, tab: Tab) {
 const smooth = (): ScrollBehavior => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
 
 // A section scrolls to its top, as the template's index links do; anything smaller is centred and flashed.
+let release: (() => void) | null = null;
+const HANDS = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+
+// A diagram above a section that is still being drawn pushes the section down the page as it arrives. Puts the section
+// back as the page grows, until the reader moves for themselves or a few seconds pass.
+function hold(element: HTMLElement) {
+  release?.();
+  // An observer reports once as it starts, which would cut the smooth scroll short.
+  let started = false;
+  const watch = new ResizeObserver(() => {
+    if (started) {
+      element.scrollIntoView({ behavior: "auto", block: "start" });
+    }
+    started = true;
+  });
+  const stop = () => {
+    watch.disconnect();
+    clearTimeout(timer);
+    for (const hand of HANDS) {
+      window.removeEventListener(hand, stop, true);
+    }
+    release = null;
+  };
+  const timer = setTimeout(stop, 4000);
+  for (const hand of HANDS) {
+    window.addEventListener(hand, stop, { capture: true, passive: true });
+  }
+  watch.observe(document.body);
+  release = stop;
+}
+
 function revealWhenDrawn(layer: number, target: Target, wait: boolean, section?: number) {
   const until = performance.now() + 3000;
   const look = () => {
@@ -116,6 +147,7 @@ function revealWhenDrawn(layer: number, target: Target, wait: boolean, section?:
       }
     } else if (target.section !== undefined) {
       element.scrollIntoView({ behavior: smooth(), block: "start" });
+      hold(element);
     } else {
       // A card folded by its tick opens, as the template's reveal does; a line or hunk opens the details it is in.
       const body = element.matches("[data-card]") ? element.querySelector(":scope > details") : null;

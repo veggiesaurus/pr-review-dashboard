@@ -47,7 +47,7 @@ Show enough of the system around the change for a reader to see where it fits, a
 
 The page colours the marks and the rest from its own theme, light or dark, so never name a colour.
 
-## Sequence diagrams and flowcharts are written as data
+## Sequence diagrams, flowcharts and state diagrams are written as data
 
 Not as mermaid text. Each part has an id, says what it is in a line and names the code it stands for. The reader clicks a part to see that code beside the diagram, leaves a note on it for the session, and the session changes one part when the code changes without drawing the rest again. So a part with no code linked is a part the reader can't check.
 
@@ -75,7 +75,19 @@ A flowchart is a `model` with `"type": "flow"` and `"direction"` `LR` or `TD`:
 - `edges`: each `{"id", "from", "to"}`, with an optional `label` of a few words and `"style": "dashed"` for a call nobody waits on.
 - `groups`: each `{"id", "label"}`, for the nodes one service or owner has; `"repo"` when it is another repo's.
 
-Every step, note, branch, actor, node and edge also takes:
+A state diagram is a `model` with `"type": "state"` and `"direction"` `TD` (the default) or `LR`:
+
+- `values`: the type, enum, list of constants or column the states are values of, whenever there is one. Write this first, from the code, and draw the states from it. It is `{"sha", "path", "lines": [first, last], "quote", "is"}`, with `"repo"` for another repo's: `lines` is the whole declaration and `quote` its first line as it is at that commit. `is` accounts for every value in it:
+  - `{"value", "state"}` for one a state draws. Two values may share a state when the reader can't tell them apart.
+  - `{"value", "skip": "why"}` for one the diagram leaves out, such as a status nothing in this flow sets, with the reason in a few words.
+
+  The check reads those lines itself and fails any quoted value the list leaves out, and any state that stands for none of them, so no state is missing or invented by oversight. It can't see a value written as a bare name rather than in quotes: list those yourself.
+- `states`: two to ten, each `{"id", "label"}`. A state is something the code can be in and stay in, named as the code names it or in the reader's words where that name is opaque. A step of a process is not a state: that is a sequence diagram.
+- `initial`: the id of the state it starts in. `final`: the ids of the states it ends in, only when ending there is an outcome the change is about. Nothing leaves a final state.
+- `transitions`: one to twenty, each `{"id", "from", "to", "label"}`. The label is what causes it, in a few words (`refresh answers 401`, `sign in`): the event, the call or the answer, never the name of the state it goes to. Every way the code moves between two states is a transition, each with its own cause; fold two into one, with both causes in its label, only when one line of code makes both. Draw a transition back to the same state only when the reader must know something happens there without the state changing. The check fails a state that no path of transitions reaches from `initial`, and warns when the code a transition links doesn't mention the value of the state it goes to.
+- Past ten states or twenty transitions it is two diagrams: the check refuses more.
+
+Every step, note, branch, actor, node, edge, state and transition also takes:
 
 - `mark`: `added`, `changed` or `removed`, as above. A branch takes no mark: mark the steps inside it, and say in the branch's `explain` when the condition itself is new. Before marking a part `added`, read the code before the change (`git -C {CLONE} show <base>:<path>`, the base being `meta.baseSha` in `hunks.json`): what the old code already did somewhere else, such as an old sign-out or an old error message, is `changed`, and what it did the same way is unmarked. Marks are for what this change does. Code that another repo's open pull request changes stays unmarked, with its `explain` saying which pull request it comes from.
 - `explain`: one sentence, at most 280 characters, on what this part is or does. Write it for the reader who clicked it and wants to know why it is in the picture. For a branch, say when it is taken. Say only what the linked code shows. Where something can't be settled from the code, such as timing, what is deployed or what another pull request will do, say that it can't and which way the code points, and never state it as fact.
@@ -89,20 +101,20 @@ What to link:
 - A branch links the `if`, the `catch` or the loop that decides it, wherever that is, changed or not. One the reader decides, by which button they press, links that control. Two branches of one check both link that check, not the code that runs after it. When another service decides the outcome and this one reacts to it, link the deciding condition first and the reacting code second.
 - An actor or node links where it is defined or wired up: the handler, the consumer, the table's migration. A database, cache or queue links where the service that uses it opens its connection.
 - A note links the code that makes it true.
+- A state links where its value is declared, and the code that acts on being in it when the change touches that. A transition links the line that sets the new state, with the condition that leads there when that is elsewhere.
 - An edge links the line where one side reaches the other.
 - A marked part must link the hunk that makes it so. The check fails one that doesn't. An unmarked part may link a hunk too, when the diff touches code beside what it shows.
 - Link everything you can find. Prefer a hunk when the code is in the diff, lines at a commit when it isn't. A person, or an outside system whose code you can't read, has nothing to link, and the count of linked parts the check prints will be short by those.
 
 Ids are lower case letters, digits and `_`, start with a letter, are unique in the diagram and say what the part is (`save_order`, `cache_miss`), since the session and the reader's notes name parts by them. An id can't look like a hunk's (`f3`, `f3h2`). Labels are a few words, with no line break, `;`, `#` or double quote. Use words a reviewer of the system already knows; a term the change introduces gets a clause in `why` or in the part's `explain`.
 
-## State, class and ER diagrams are still mermaid text
+## Class and ER diagrams are still mermaid text
 
 Give those a `source` in place of a `model`:
 
-- Start the source with its type: `stateDiagram-v2`, `classDiagram` or `erDiagram`.
-- Mark states or tables with `class A,B changed`, `class C added` or `class D removed`, or `A:::changed`. A class diagram reads `class A changed` as declaring a class, so mark classes with `cssClass "A,B" changed` or `class A:::changed`.
+- Start the source with its type: `classDiagram` or `erDiagram`.
+- Mark tables with `class A,B changed`, `class C added` or `class D removed`, or `A:::changed`. A class diagram reads `class A changed` as declaring a class, so mark classes with `cssClass "A,B" changed` or `class A:::changed`.
 - No `classDef`, `style`, `linkStyle`, `%%{init}` or front matter, and no `click` or links: links go in `why`.
-- State: draw `[*]` for where the lifecycle starts, and an exit to `[*]` only when leaving is itself an outcome of the change. Never two exits with the same label.
 - Keep labels to a few words. A line break inside a label is `<br/>`.
 
 ## The file
@@ -143,7 +155,7 @@ Write `{WORKDIR}/diagrams.json`:
 - `why`: one sentence on what to look at in it, with one or two phrases linked to the hunk or file that does it, `[phrase](f4h2)`, as the guide's text links.
 - `sections`: the numbers, from 1, of the guide sections whose behaviour the diagram shows, the one it shows most first. A hunk of every section listed should be linked from some part.
 - `allNew`: true only when every step drawn is new in this change and nothing is marked; leave it out otherwise. It applies to a `source` diagram as well as a `model`.
-- `model` for a sequence diagram or flowchart, `source` for the others, never both.
+- `model` for a sequence diagram, flowchart or state diagram, `source` for the others, never both.
 - Order the diagrams as a reader should look at them, the one that shows the whole change first.
 - If nothing warrants a diagram, write `{"diagrams": []}`.
 

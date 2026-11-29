@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { NODE_PREFIX } from "shared/diagram";
+import { NODE_PREFIX, PSEUDO } from "shared/diagram";
 import { MARKS, type Mark } from "src/components/visualize/source";
 import { cn } from "src/utils/cn";
 
@@ -52,7 +52,8 @@ function shapesOf(el: Element, outer = ""): Shape[] {
 export function takeNodes(root: SVGSVGElement): FlowNode[] {
   return [...root.querySelectorAll<SVGGElement>("g.node")].flatMap(slot => {
     const id = NODE_ID.exec(slot.id)?.[1];
-    if (!id) {
+    // A state diagram's start and end dots stay as mermaid drew them: they are no part to pick.
+    if (!id || PSEUDO.test(id)) {
       return [];
     }
     const label = slot.querySelector(":scope > g.label");

@@ -170,10 +170,10 @@ export function DiagramView({
     }
   }, [drawn, flow, data, parts, picked, noted, edited, stale, off, follow]);
 
-  const flowParts = useMemo(
-    () => (data?.type === "flow" ? { edges: data.edges.map(edge => edge.id), marks: data.edges.map(edge => edge.mark) } : null),
-    [data],
-  );
+  const flowParts = useMemo(() => {
+    const lines = data?.type === "flow" ? data.edges : data?.type === "state" ? data.transitions : null;
+    return lines && { edges: lines.map(line => line.id), marks: lines.map(line => line.mark) };
+  }, [data]);
 
   return (
     <>

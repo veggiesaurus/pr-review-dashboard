@@ -1,9 +1,11 @@
-import { ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Maximize2, Play, Square } from "lucide-react";
+import { ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Maximize2, Play, ShieldCheck, Square } from "lucide-react";
 import { Fragment, type KeyboardEvent, useMemo, useState } from "react";
 
 import { changedLocally, compile, marksOf, type Part, partsOf, type Walk, walkOf } from "shared/diagram";
 import type { Diagram, Layer } from "shared/payload";
 import { AskClaude } from "src/components/chat/AskClaude";
+import { useChatStore } from "src/components/chat/chat.store";
+import { useThreadsAbout } from "src/components/chat/useThreads";
 import { LINK, Prose } from "src/components/links/Prose";
 import { Badge } from "src/components/ui/badge";
 import { Dialog, DialogContent, DialogTitle } from "src/components/ui/dialog";
@@ -14,6 +16,8 @@ import { PartPanel } from "src/components/visualize/PartPanel";
 import { usePartStore } from "src/components/visualize/parts";
 import { diagramKind, KINDS, type Mark, marksIn } from "src/components/visualize/source";
 import { useLocalChanges } from "src/queries/local.query";
+import { useIsOwner } from "src/queries/me.query";
+import { useAddMessage } from "src/queries/messages.mutation";
 import { useMessages } from "src/queries/messages.query";
 import { useLayer, useReview } from "src/queries/review.query";
 import { useViewStore } from "src/store/view.store";
@@ -102,10 +106,12 @@ function Edits({ diagram }: { diagram: Diagram }) {
 // No number of its own: it sits under a section's, and the viewer counts the diagrams.
 function Heading({ diagram }: { diagram: Diagram }) {
   const kind = diagramKind(sourceOf(diagram));
+  // A state diagram written as data is laid out as a flowchart, but is still a state diagram to its reader.
+  const name = diagram.model?.type === "state" ? KINDS.stateDiagram : kind && KINDS[kind];
   return (
     <>
       <span className="min-w-0 flex-1 font-medium">{diagram.title}</span>
-      {kind && <Badge tone="outline">{KINDS[kind]}</Badge>}
+      {name && <Badge tone="outline">{name}</Badge>}
     </>
   );
 }
@@ -257,6 +263,44 @@ function StepBar({
         Stop stepping
       </button>
     </div>
+  );
+}
+
+// SESSION.md's "Checking a diagram" starts from these words.
+const CHECK = "Check this diagram against the code, and fix what it gets wrong.";
+
+// Asks the session to check one diagram again, as a thread on the diagram so what it found shows there.
+function CheckButton({ layer, index }: { layer: number; index: number }) {
+  const anchor = useMemo(() => ({ kind: "diagram" as const, layer, index }), [layer, index]);
+  const threads = useThreadsAbout(anchor);
+  const add = useAddMessage();
+  const openThread = useChatStore(state => state.openThread);
+  const owner = useIsOwner();
+  const running = threads.find(t => t.root.text === CHECK && (t.root.state === "open" || t.root.state === "working"));
+  const busy = running?.root.state === "working";
+  if (!owner) {
+    return null;
+  }
+  const label = busy
+    ? "Claude is checking this diagram; open its thread"
+    : running
+      ? "A check is waiting; open its thread"
+      : "Check this diagram against the code";
+  return (
+    <button
+      type="button"
+      className={ICON}
+      aria-label={label}
+      title={label}
+      disabled={add.isPending}
+      onClick={() =>
+        running
+          ? openThread(running.root.id)
+          : add.mutate({ kind: "chat", text: CHECK, anchor }, { onSuccess: message => openThread(message.id) })
+      }
+    >
+      <ShieldCheck className={cn("size-4", busy && "animate-pulse text-primary")} />
+    </button>
   );
 }
 
@@ -494,6 +538,7 @@ export function DiagramCard({ layer, index }: { layer: number; index: number }) 
           <Maximize2 className="size-4" />
         </button>
         <AskClaude anchor={{ kind: "diagram", layer, index }} hint="Ask Claude about this diagram" className={ICON} />
+        <CheckButton layer={layer} index={index} />
         <div className="ml-auto">
           <Legend diagram={diagram} />
         </div>

@@ -54,6 +54,27 @@ describe("a diagram written as data", () => {
     expect(drawnBy("rect changed")).toBeNull();
   });
 
+  test("a state diagram's transitions are its first lines between states, in order, which is how a clicked line finds its part", () => {
+    const { source, ids } = compile(
+      diagramModelSchema.parse({
+        type: "state",
+        initial: "open",
+        final: ["shut"],
+        states: [
+          { id: "open", label: "Open" },
+          { id: "shut", label: "Shut", mark: "added" },
+        ],
+        transitions: [
+          { id: "close", from: "open", to: "shut", label: "close()" },
+          { id: "reopen", from: "shut", to: "shut", label: "close() again" },
+        ],
+      }),
+    );
+    const arrows = source.split("\n").flatMap((line, at) => (line.includes("-->") ? [ids[at]] : []));
+    expect(arrows).toEqual(["close", "reopen", null, null]);
+    expect(source).toContain("class n_shut added");
+  });
+
   test("is refused when two parts share an id, a step names an actor that isn't there, or an id reads as a hunk's", () => {
     const bad = (items: unknown[]) =>
       diagramModelSchema.safeParse({
@@ -320,6 +341,19 @@ function repos() {
       "",
     ].join("\n"),
   );
+  // A status type, with the lines that set it far enough apart that a link to one doesn't take in the other.
+  const filler = (n: number) => Array.from({ length: 5 }, (_, at) => `  step${n}${at}();`);
+  writeFileSync(
+    join(main, "status.ts"),
+    [
+      'export type Status = "idle" | "loading" | "ready" | "failed";',
+      ...filler(1),
+      '  store.status = "loading";',
+      ...filler(2),
+      '  store.status = "ready";',
+      "",
+    ].join("\n"),
+  );
   git(main, "add", ".");
   git(main, "commit", "-qm", "one");
   writeFileSync(join(upstream, "lib.ts"), "export const insert = (row) => rows.push(row);\n");
@@ -424,6 +458,34 @@ describe("what the script checks without reading the diagram's meaning", () => {
     expect(marked.problems).toEqual(['step "ins" is marked added, but the hunks it links add no line']);
     const many = Array.from({ length: 19 }, (_, n) => ({ ...ins, id: `ins${n}` }));
     expect((await run(model(many, []))).problems[0]).toContain("19 steps and notes (at most 18)");
+  });
+
+  test("a state diagram draws every value of the type its states come from, reaches every state, and lands where its code says", async () => {
+    const where = (line: number, quote: string) => ({ sha, path: "status.ts", lines: [line, line], quote });
+    const loads = { id: "loads", from: "idle", to: "loading", label: "load()", code: [where(7, 'store.status = "loading";')] };
+    const lands = { id: "lands", from: "loading", to: "ready", label: "data arrives", code: [where(13, 'store.status = "ready";')] };
+    const listed = ["idle", "loading", "ready"].map(value => ({ value, state: value }));
+    const chart = (transitions: unknown[] = [loads, lands], is: unknown[] = [...listed, { value: "failed", skip: "not set here" }]) => ({
+      model: {
+        type: "state",
+        initial: "idle",
+        states: ["idle", "loading", "ready"].map(id => ({ id, label: id })),
+        transitions,
+        values: { sha, path: "status.ts", lines: [1, 1], quote: 'export type Status = "idle" | "loading" | "ready" | "failed";', is },
+      },
+    });
+    expect(await run(chart())).toEqual({ problems: [], warnings: [] });
+    expect((await run(chart([loads, lands], listed))).problems).toEqual([
+      'values: "failed" is in status.ts lines 1-1 but isn\'t listed: give it a state, or say why it is skipped',
+    ]);
+    expect((await run(chart([loads]))).problems.join("\n")).toContain('nothing leads to state "ready" from "idle"');
+    expect((await run(chart([loads, lands], listed.slice(0, 2)))).problems.join("\n")).toContain(
+      'state "ready" stands for none of the values listed',
+    );
+    const astray = await run(chart([loads, { ...lands, code: loads.code }]));
+    expect(astray.warnings).toEqual([
+      'WARN transition "lands" goes to "ready", but its linked code doesn\'t mention "ready": check where it lands',
+    ]);
   });
 
   test("a link into another repo must be on its default branch when the line is there, and an arrow's first link is the sender's code", async () => {

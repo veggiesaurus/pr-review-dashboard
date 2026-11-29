@@ -166,15 +166,65 @@ const flowSchema = z.strictObject({
   edges: z.array(edgeSchema).max(40).default([]),
 });
 
+const stateSchema = z.strictObject({ ...part, label: label.max(40) });
+const transitionSchema = z.strictObject({
+  ...part,
+  from: id,
+  to: id,
+  // What causes it: the event, call or condition. Never empty, since an arrow alone says nothing.
+  label: label.max(40),
+});
+
+// The type, enum or column whose values the states are, with every value accounted for: diagrams.mjs fails a quoted
+// value in those lines that isn't listed. skip says why a value has no state of its own.
+const valuesSchema = z.strictObject({
+  repo: repo.optional(),
+  sha: z.string().regex(/^[0-9a-f]{40}$/),
+  path,
+  lines: z.tuple([z.number().int().min(1), z.number().int().min(1)]).refine(([from, to]) => to >= from && to - from < 200, {
+    message: "lines are [first, last] of the type, at most 200",
+  }),
+  quote: z.string().min(1).max(200),
+  is: z
+    .array(
+      z
+        .strictObject({
+          value: z.string().min(1).max(80),
+          state: id.optional(),
+          skip: z.string().trim().min(1).max(120).optional(),
+        })
+        .refine(one => (one.state === undefined) !== (one.skip === undefined), {
+          message: "a value names the state that draws it, or says why it is skipped",
+        }),
+    )
+    .min(1)
+    .max(30),
+});
+
+// Few enough states and transitions to read at a glance: past these it is two diagrams.
+const stateChartSchema = z.strictObject({
+  type: z.literal("state"),
+  direction: z.enum(["TD", "LR"]).default("TD"),
+  // The state it starts in, and those it ends in when it ends at all.
+  initial: id,
+  final: z.array(id).max(4).default([]),
+  states: z.array(stateSchema).min(2).max(10),
+  transitions: z.array(transitionSchema).min(1).max(20),
+  values: valuesSchema.optional(),
+});
+
 export type Sequence = z.infer<typeof sequenceSchema>;
+export type StateChart = z.infer<typeof stateChartSchema>;
 export type Flow = z.infer<typeof flowSchema>;
 export type FlowNode = z.infer<typeof nodeSchema>;
 export type FlowEdge = z.infer<typeof edgeSchema>;
 export type Actor = z.infer<typeof actorSchema>;
-export type DiagramModel = Sequence | Flow;
+export type DiagramModel = Sequence | Flow | StateChart;
 
-export const diagramModelSchema = z.discriminatedUnion("type", [sequenceSchema, flowSchema]).superRefine((model, context) => {
-  for (const message of problemsOf(model)) {
-    context.addIssue({ code: "custom", message });
-  }
-});
+export const diagramModelSchema = z
+  .discriminatedUnion("type", [sequenceSchema, flowSchema, stateChartSchema])
+  .superRefine((model, context) => {
+    for (const message of problemsOf(model)) {
+      context.addIssue({ code: "custom", message });
+    }
+  });

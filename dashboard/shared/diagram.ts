@@ -1,4 +1,4 @@
-import type { DiagramModel, Flow, FlowNode, Note, Sequence, Step, Target } from "./diagram.schema";
+import type { DiagramModel, Flow, FlowNode, Note, Sequence, StateChart, Step, Target } from "./diagram.schema";
 import type { LocalChanges } from "./local";
 import type { Layer } from "./payload";
 
@@ -15,6 +15,7 @@ export type {
   LinesTarget,
   Note,
   Sequence,
+  StateChart,
   Step,
   Target,
 } from "./diagram.schema";
@@ -29,7 +30,7 @@ export type Item = Step | Note | Block;
 // A part as the page shows it when picked, whatever kind of diagram it is in.
 export type Part = {
   id: string;
-  kind: "actor" | "step" | "note" | "branch" | "node" | "edge";
+  kind: "actor" | "step" | "note" | "branch" | "node" | "edge" | "state" | "transition";
   // "Post API → Cache: look up slug" for a step, the label for the rest.
   title: string;
   mark?: Mark;
@@ -62,6 +63,15 @@ export function partsOf(model: DiagramModel): Part[] {
           kind: "edge",
           title: `${name.get(edge.from)} → ${name.get(edge.to)}${edge.label ? `: ${edge.label}` : ""}`,
         }),
+      ),
+    ];
+  }
+  if (model.type === "state") {
+    const name = new Map(model.states.map(state => [state.id, state.label]));
+    return [
+      ...model.states.map((state): Part => ({ ...state, kind: "state", title: state.label })),
+      ...model.transitions.map(
+        (move): Part => ({ ...move, kind: "transition", title: `${name.get(move.from)} → ${name.get(move.to)}: ${move.label}` }),
       ),
     ];
   }
@@ -105,6 +115,48 @@ export function problemsOf(model: DiagramModel): string[] {
         if (!nodes.has(end)) {
           problems.push(`edge "${edge.id}" joins "${end}", which isn't a node`);
         }
+      }
+    }
+    return problems;
+  }
+  if (model.type === "state") {
+    for (const one of [...model.states, ...model.transitions]) {
+      own(one.id);
+    }
+    const states = new Set(model.states.map(state => state.id));
+    for (const name of [model.initial, ...model.final].filter(name => !states.has(name))) {
+      problems.push(`"${name}" is given as initial or final, but isn't a state`);
+    }
+    for (const move of model.transitions) {
+      for (const end of [move.from, move.to].filter(end => !states.has(end))) {
+        problems.push(`transition "${move.id}" joins "${end}", which isn't a state`);
+      }
+      if (model.final.includes(move.from) && move.to !== move.from) {
+        problems.push(`transition "${move.id}" leaves "${move.from}", which is given as final`);
+      }
+    }
+    // A state no path reaches from the start is one the code never gets to, or a transition left out.
+    const reached = new Set([model.initial]);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const move of model.transitions) {
+        if (reached.has(move.from) && !reached.has(move.to)) {
+          reached.add(move.to);
+          grew = true;
+        }
+      }
+    }
+    for (const state of model.states.filter(state => !reached.has(state.id))) {
+      problems.push(`nothing leads to state "${state.id}" from "${model.initial}": add the transition into it, or drop it`);
+    }
+    for (const one of model.values?.is ?? []) {
+      if (one.state && !states.has(one.state)) {
+        problems.push(`value "${one.value}" is drawn by "${one.state}", which isn't a state`);
+      }
+    }
+    for (const state of model.values ? model.states : []) {
+      if (!model.values?.is.some(one => one.state === state.id)) {
+        problems.push(`state "${state.id}" stands for none of the values listed: name the value it is, or drop it`);
       }
     }
     return problems;
@@ -226,16 +278,40 @@ function compileFlow(model: Flow): Compiled {
     const arrow = edge.style === "dashed" ? "-.->" : "-->";
     lines.push([`  ${name(edge.from)} ${arrow}${edge.label ? `|"${edge.label}"|` : ""} ${name(edge.to)}`, edge.id]);
   }
-  for (const mark of MARKS) {
-    const marked = model.nodes.filter(node => node.mark === mark).map(node => name(node.id));
-    if (marked.length) {
-      lines.push([`  class ${marked.join(",")} ${mark}`, null]);
-    }
-  }
+  lines.push(...classes(model.nodes));
   return { source: lines.map(([text]) => text).join("\n"), ids: lines.map(([, part]) => part) };
 }
 
-export const compile = (model: DiagramModel): Compiled => (model.type === "flow" ? compileFlow(model) : compileSequence(model));
+const classes = (nodes: { id: string; mark?: Mark }[]): [string, null][] =>
+  MARKS.flatMap(mark => {
+    const marked = nodes.filter(node => node.mark === mark).map(node => `${NODE_PREFIX}${node.id}`);
+    return marked.length ? [[`  class ${marked.join(",")} ${mark}`, null] as [string, null]] : [];
+  });
+
+// The start and end dots of a state diagram, which mermaid draws and which are no part of its data.
+export const PSEUDO = /^(start|end\d+)_$/;
+
+// A state diagram is laid out as a flowchart: rounded boxes for states, a labelled line for each transition. The
+// transitions come before the start and end lines, so mermaid's edges line up with them by number.
+function compileState(model: StateChart): Compiled {
+  const name = (state: string) => `${NODE_PREFIX}${state}`;
+  const lines: [string, string | null][] = [
+    [`flowchart ${model.direction}`, null],
+    ["  start_@{ shape: sm-circ }", null],
+    ...model.states.map((state): [string, string] => [`  ${name(state.id)}("${state.label}")`, state.id]),
+    ...model.transitions.map((move): [string, string] => [`  ${name(move.from)} -->|"${move.label}"| ${name(move.to)}`, move.id]),
+    [`  start_ --> ${name(model.initial)}`, null],
+    ...model.final.flatMap((state, at): [string, null][] => [
+      [`  end${at}_@{ shape: fr-circ }`, null],
+      [`  ${name(state)} --> end${at}_`, null],
+    ]),
+    ...classes(model.states),
+  ];
+  return { source: lines.map(([text]) => text).join("\n"), ids: lines.map(([, part]) => part) };
+}
+
+export const compile = (model: DiagramModel): Compiled =>
+  model.type === "flow" ? compileFlow(model) : model.type === "state" ? compileState(model) : compileSequence(model);
 
 // The parts whose linked code the checkout has changed since the review's head: the diagram may no longer show what
 // that code does. A part edited since the build has been seen to, and code in another repo or layer can't be told.

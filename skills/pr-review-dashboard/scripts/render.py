@@ -585,8 +585,8 @@ def check_diagrams(raw, data, sections, layers=None):
         model = d.get("model")
         if isinstance(model, dict):
             # Written as data: the dashboard's scripts/diagrams.mjs checks its shape and its links, and draws it.
-            if model.get("type") not in ("sequence", "flow"):
-                problems.append(f'{at}: "model" needs a "type" of "sequence" or "flow"')
+            if model.get("type") not in ("sequence", "flow", "state"):
+                problems.append(f'{at}: "model" needs a "type" of "sequence", "flow" or "state"')
             if source:
                 problems.append(f'{at}: give "model" or "source", not both')
             problems += [f"{at}: {x}" for x in link_problems(why if isinstance(why, str) else "", data, layers)]

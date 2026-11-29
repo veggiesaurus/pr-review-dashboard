@@ -29,7 +29,9 @@ const model = diagram.model;
 // Every list a part can sit in, by name, and each branch's own list by the branch's id.
 function lists() {
   const out = new Map(
-    ["actors", "items", "nodes", "edges", "groups"].flatMap(name => (Array.isArray(model[name]) ? [[name, model[name]]] : [])),
+    ["actors", "items", "nodes", "edges", "groups", "states", "transitions"].flatMap(name =>
+      Array.isArray(model[name]) ? [[name, model[name]]] : [],
+    ),
   );
   const all = [...out.values()];
   const walk = items => {

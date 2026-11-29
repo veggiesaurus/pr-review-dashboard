@@ -172,7 +172,7 @@ def main():
     part_hunk = lambda path: {"hunk": ids[path] + "h1"}  # noqa: E731
     flow = {"type": "flow", "nodes": [
         {"id": "posts", "label": "posts.ts postPath", "mark": "changed", "explain": "Builds a post's address.",
-         "code": [part_hunk("src/posts.ts"), {"sha": data["meta"]["headSha"], "path": "src/posts.ts", "lines": [3, 5],
+         "code": [part_hunk("src/posts.ts"), {"sha": data["meta"]["headSha"], "path": "src/posts.ts", "lines": [3, 3],
                                               "quote": "export function postPath(title: string): string {"}]},
         {"id": "slug", "label": "slug.ts slugify", "mark": "added", "code": [part_hunk("src/slug.ts")]},
         {"id": "util", "label": "util.ts helpers", "mark": "removed", "code": [part_hunk("src/util.ts")]}],
@@ -189,11 +189,23 @@ def main():
                           "code": [part_hunk("src/posts.ts")]}]},
                      {"id": "missing", "label": "no such post", "items": [
                          {"id": "gone", "from": "site", "to": "reader", "label": "404", "style": "reply"}]}]}]}
+    # A state diagram as data: its states and transitions are parts, its start and end dots are not.
+    life = {"type": "state", "initial": "followed", "final": ["shown"], "states": [
+        {"id": "followed", "label": "Link followed", "explain": "A reader opens a post's address.", "code": [part_hunk("src/posts.ts")]},
+        {"id": "shown", "label": "Post shown", "mark": "changed",
+         "code": [{"sha": data["meta"]["headSha"], "path": "src/posts.ts", "lines": [4, 4], "quote": "return `/blog/${slugify(title)}`;"},
+                  part_hunk("src/posts.ts")]},
+        {"id": "lost", "label": "Not found"}],
+        "transitions": [
+            {"id": "resolves", "from": "followed", "to": "shown", "label": "starts with /blog", "mark": "changed",
+             "explain": "Only the new prefix resolves.", "code": [part_hunk("src/posts.ts")]},
+            {"id": "fails", "from": "followed", "to": "lost", "label": "an old /posts link"}]}
     json.dump({"diagrams": [
         {"title": "Opening a post", "why": "Only [the path](%s) changes; old links stop resolving." % ids["src/posts.ts"],
          "sections": [1], "source": sequence},
         {"title": "Where slugs come from", "why": "Slugs move into a module of their own.", "sections": [1, 2], "model": flow},
         {"title": "Asking for a post", "why": "A post is found under /blog, or not at all.", "sections": [1], "model": steps},
+        {"title": "A post link's life", "why": "A link ends at the post or at nothing.", "sections": [1], "model": life},
     ]}, open(os.path.join(work, "diagrams.json"), "w"))
     render(work)
     # A stack page from two copies of the same layer, numbered as PRs, for the stack's own code paths.
