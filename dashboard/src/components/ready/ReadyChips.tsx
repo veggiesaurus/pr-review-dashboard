@@ -4,7 +4,7 @@ import { LineCountTable } from "src/components/guide/LineCount";
 import { useChecks, useConflicts } from "src/components/ready/checks";
 import { Badge, type Tone } from "src/components/ui/badge";
 import { Button } from "src/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "src/components/ui/popover";
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "src/components/ui/popover";
 import { useLayer, useReview } from "src/queries/review.query";
 import { useViewStore } from "src/store/view.store";
 import { reveal } from "src/utils/anchors";
@@ -270,9 +270,11 @@ export function ReadyPill({ layer, icon = false }: { layer: number; icon?: boole
       <PopoverContent align="start" className="grid w-[26rem] max-w-[calc(100vw-2rem)] gap-3">
         <ReadyChips layer={layer} />
         <LineCountTable layer={layer} />
-        <Button size="sm" variant="outline" className="justify-self-start" onClick={showReadyCheck}>
-          Open the ready check
-        </Button>
+        <PopoverClose asChild>
+          <Button size="sm" variant="outline" className="justify-self-start" onClick={showReadyCheck}>
+            Open the ready check
+          </Button>
+        </PopoverClose>
       </PopoverContent>
     </Popover>
   );

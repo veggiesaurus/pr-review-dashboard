@@ -1,7 +1,7 @@
 import type { MouseEvent } from "react";
 import type { Layer, StackInfo } from "shared/payload";
-
 import { AskClaude } from "src/components/chat/AskClaude";
+import { usePhone } from "src/components/diff/hooks";
 import { plain } from "src/components/guide/visible";
 import { Prose } from "src/components/links/Prose";
 import { useChecks, useConflicts } from "src/components/ready/checks";
@@ -82,6 +82,7 @@ function LayerRow({ layer, stack, current, summary }: { layer: Layer; stack: Sta
 // Every layer of the stack, top first, beside what only shows across the stack.
 export function StackPanel() {
   const review = useReview().data;
+  const phone = usePhone();
   const current = useViewStore(state => state.layer);
   const stack = review?.stack;
   if (!review || !stack) {
@@ -92,7 +93,8 @@ export function StackPanel() {
   const issues = stack.check?.issues ?? [];
   const top = review.layers.at(-1)?.id;
   return (
-    <details id="stack" open className="motion-expand">
+    // Folded on a phone, where the layers would fill screens before the PR itself; the header's picker lists them too.
+    <details id="stack" open={!phone} className="motion-expand">
       <Summary>
         <h2 className="font-serif text-xl">Stack of {review.layers.length} PRs</h2>
       </Summary>
