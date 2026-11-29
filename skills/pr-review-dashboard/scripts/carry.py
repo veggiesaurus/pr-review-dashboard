@@ -110,6 +110,21 @@ def carry_layer(guide, prev, new, maps, here):
     return guide, report
 
 
+def unlink(value, lost):
+    """A diagram written as data, without the links to hunks that are gone; lost gets the id of each part that had one."""
+    if isinstance(value, list):
+        return [unlink(v, lost) for v in value]
+    if not isinstance(value, dict):
+        return value
+    out = {k: unlink(v, lost) for k, v in value.items()}
+    if isinstance(out.get("code"), list):
+        kept = [t for t in out["code"] if not (isinstance(t, dict) and "hunk" in t and t["hunk"] is None)]
+        if len(kept) != len(out["code"]):
+            lost.append(out.get("id", "?"))
+        out["code"] = kept
+    return out
+
+
 def carry(prev_root, new_root):
     prev_layers, new_layers = layers(prev_root), layers(new_root)
     both = [k for k in new_layers if k in prev_layers and os.path.exists(os.path.join(prev_layers[k], "guide.json"))]
@@ -123,8 +138,11 @@ def carry(prev_root, new_root):
         reports[k] = report
         for name in ("description.json", "diagrams.json"):
             if os.path.exists(os.path.join(prev_layers[k], name)):
+                lost = []
+                moved = unlink(remap(load(os.path.join(prev_layers[k], name)), maps, k), lost)
+                report["parts"] = lost if name == "diagrams.json" else report.get("parts", [])
                 with open(os.path.join(new_layers[k], name), "w", encoding="utf-8") as fh:
-                    json.dump(remap(load(os.path.join(prev_layers[k], name)), maps, k), fh, indent=1, ensure_ascii=False)
+                    json.dump(moved, fh, indent=1, ensure_ascii=False)
     stack_guide = os.path.join(prev_root, "stack-guide.json")
     if os.path.exists(stack_guide) and len(new_layers) > 1:
         # A stack guide's ids always name their layer.
@@ -152,6 +170,10 @@ def self_test():
     assert report == {"unplaced": ["f2h2"], "changed": [1]}, report
     found = {"missing": [{"what": "x", "hunks": ["f1h1", "f1h2"]}], "note": "see [here](f2)"}
     assert remap(found, maps, "") == {"missing": [{"what": "x", "hunks": ["f2h1"]}], "note": "see [here](f1)"}
+    step = {"id": "save", "code": [{"hunk": "f1h1"}, {"hunk": "f1h2"}, {"sha": "a" * 40, "path": "a.ts", "lines": [1, 2], "quote": "x"}]}
+    lost = []
+    assert unlink(remap({"model": {"items": [step]}}, maps, ""), lost) == {"model": {"items": [dict(step, code=[{"hunk": "f2h1"}, step["code"][2]])]}}
+    assert lost == ["save"], lost
     print("self-test ok")
 
 
@@ -163,6 +185,8 @@ def main():
     reports, fresh = carry(sys.argv[1], sys.argv[2])
     for k, r in reports.items():
         name = f"#{k} " if k else ""
+        if r.get("parts"):
+            print(f"{name}diagram parts whose code changed, to check and link again: {', '.join(r['parts'])}")
         if not r["unplaced"] and not r["changed"]:
             print(f"{name}unchanged: the guide carries over as it is")
         else:

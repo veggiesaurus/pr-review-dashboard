@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { decorate, type Folds, foldedSource, parse, type Toggle } from "src/components/visualize/fold";
+import { compile, type DiagramModel, partsOf } from "shared/diagram";
+import { type Flow, FlowNodes, takeNodes } from "src/components/visualize/flow";
+import { decorate, type Folds, foldedLines, parse, type Toggle } from "src/components/visualize/fold";
 import { type DiagramTheme, renderDiagram } from "src/components/visualize/mermaid";
+import { makeButtons, markParts, tagSequence } from "src/components/visualize/parts";
 import { diagramKind, prepare } from "src/components/visualize/source";
 import "src/components/visualize/visualize.css";
 
@@ -11,6 +14,8 @@ type Fit = "card" | "width";
 const MIN_LABEL = 11;
 // And no larger than the page's body text, however much room the card has.
 const MAX_LABEL = 14;
+
+const NO_PARTS = new Set<string>();
 
 const viewBox = (svg: SVGSVGElement) => (svg.getAttribute("viewBox") ?? "").split(/[\s,]+/).map(Number);
 
@@ -24,25 +29,50 @@ function labelSize(svg: SVGSVGElement) {
 }
 
 export function DiagramView({
-  source,
+  source: given,
+  data,
   theme,
   folds,
   onToggle,
   fit,
+  picked = null,
+  onPick,
+  noted = NO_PARTS,
+  stale = NO_PARTS,
+  off = NO_PARTS,
+  follow = false,
 }: {
   source: string;
+  // The diagram as data, when it was written that way: its parts can then be picked, and source is ignored.
+  data?: DiagramModel | null;
   theme: DiagramTheme;
   folds: Folds;
   onToggle?: Toggle;
   fit: Fit;
+  picked?: string | null;
+  onPick?: (part: string | null) => void;
+  // The parts with notes on them, and those whose linked code the checkout has since changed.
+  noted?: Set<string>;
+  stale?: Set<string>;
+  // While stepping: the parts on branches not taken, drawn faint, and follow keeps the picked part in view.
+  off?: Set<string>;
+  follow?: boolean;
 }) {
   const host = useRef<HTMLSpanElement>(null);
+  const compiled = useMemo(() => (data ? compile(data) : null), [data]);
+  const source = compiled?.source ?? given;
   const model = useMemo(() => (diagramKind(source) === "sequenceDiagram" ? parse(source) : null), [source]);
   const [error, setError] = useState<string | null>(null);
+  const [flow, setFlow] = useState<Flow | null>(null);
+  const [drawn, setDrawn] = useState(0);
   const toggle = useRef(onToggle);
   toggle.current = onToggle;
+  const pick = useRef({ picked, onPick });
+  pick.current = { picked, onPick };
   const interactive = Boolean(onToggle);
   const label = useRef(14);
+  const parts = useMemo(() => (data ? partsOf(data) : []), [data]);
+  const edited = useMemo(() => new Set(parts.filter(part => part.edited).map(part => part.id)), [parts]);
 
   const size = () => {
     const root = host.current?.querySelector("svg");
@@ -75,21 +105,44 @@ export function DiagramView({
 
   useEffect(() => {
     let stale = false;
-    const text = prepare(model ? foldedSource(model, folds) : source, theme.marks);
+    const lines = model ? foldedLines(model, folds) : null;
+    const text = prepare(lines ? lines.map(line => line.text).join("\n") : source, theme.marks);
     renderDiagram(text, theme).then(
-      svg => {
+      ({ svg, edges }) => {
         if (stale || !host.current) {
           return;
         }
         // Mermaid's own output, which its strict security level has already sanitised.
         host.current.innerHTML = svg;
         const root = host.current.querySelector("svg");
-        if (root && model) {
-          decorate(root, model, folds, interactive ? (kind, ordinal) => toggle.current?.(kind, ordinal) : undefined);
+        if (root && model && lines) {
+          const fold = interactive ? (kind: keyof Folds, ordinal: number) => toggle.current?.(kind, ordinal) : undefined;
+          const headings = decorate(root, model, folds, fold, !compiled);
+          if (compiled) {
+            tagSequence(root, lines, compiled.ids, headings);
+          }
+        }
+        if (root && compiled) {
+          // One listener for every part: a click or Enter on a part picks it, and on the picked one lets it go.
+          const act = (event: Event) => {
+            const id = (event.target as Element).closest("[data-part]")?.getAttribute("data-part");
+            if (id && pick.current.onPick && (event.type === "click" || ["Enter", " "].includes((event as KeyboardEvent).key))) {
+              event.preventDefault();
+              pick.current.onPick(id === pick.current.picked ? null : id);
+            }
+          };
+          root.addEventListener("click", act);
+          root.addEventListener("keydown", act);
         }
         if (root) {
           label.current = labelSize(root);
+          // A marked table tints every other row inline; its header and outline carry the mark alone.
+          for (const row of root.querySelectorAll<SVGPathElement>(":is(.row-rect-odd, .row-rect-even) path[style]")) {
+            row.style.removeProperty("fill");
+          }
         }
+        setFlow(root && edges ? { root, nodes: takeNodes(root), edges } : null);
+        setDrawn(count => count + 1);
         resize.current();
         setError(null);
       },
@@ -102,11 +155,30 @@ export function DiagramView({
     return () => {
       stale = true;
     };
-  }, [source, model, folds, theme, interactive]);
+  }, [source, model, compiled, folds, theme, interactive]);
+
+  // After each drawing and each pick, once a flowchart's own parts are in place: drawn changes when they are.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: drawn and flow say when there is something new to mark
+  useEffect(() => {
+    const root = host.current?.querySelector("svg");
+    if (root && data) {
+      makeButtons(root, new Map(parts.map(part => [part.id, part.title])));
+      markParts(root, picked, noted, edited, stale, off);
+      if (follow) {
+        root.querySelector("[data-picked]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    }
+  }, [drawn, flow, data, parts, picked, noted, edited, stale, off, follow]);
+
+  const flowParts = useMemo(
+    () => (data?.type === "flow" ? { edges: data.edges.map(edge => edge.id), marks: data.edges.map(edge => edge.mark) } : null),
+    [data],
+  );
 
   return (
     <>
       <span ref={host} className="prg-diagram block overflow-x-auto" hidden={Boolean(error)} />
+      {flow && <FlowNodes {...flow} parts={flowParts ? { ...flowParts, picked, onPick } : undefined} />}
       {error && (
         <span className="block text-left text-sm" role="alert">
           <span className="block text-danger">Mermaid couldn't draw this diagram: {error}</span>

@@ -1,5 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AllowedRefs, CiNotify, CommitsResponse, GithubLive, GithubRefResponse, LinearResponse, UsagesResponse } from "shared/live";
+import type { LinesTarget } from "shared/diagram";
+import type {
+  AllowedRefs,
+  CiNotify,
+  CommitsResponse,
+  GithubLive,
+  GithubRefResponse,
+  LinearResponse,
+  SourceResponse,
+  UsagesResponse,
+} from "shared/live";
 import { type Ref, refId } from "shared/refs";
 
 import { api } from "src/queries/api";
@@ -57,6 +67,16 @@ export const useUsages = (layer: number, query: string) =>
     queryFn: () => api.get(`layers/${layer}/usages`, { searchParams: { q: query } }).json<UsagesResponse>(),
     enabled: query !== "",
     staleTime: Number.POSITIVE_INFINITY,
+  });
+
+// Lines of a file at a commit, for a diagram part whose code isn't in the diff. A commit's files never change.
+export const useSource = (layer: number, { repo, sha, path, lines: [from, to] }: LinesTarget) =>
+  useQuery({
+    queryKey: ["source", layer, repo ?? "", sha, path, from, to],
+    queryFn: () =>
+      api.get(`layers/${layer}/source`, { searchParams: { sha, path, from, to, ...(repo && { repo }) } }).json<SourceResponse>(),
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
   });
 
 // Keyed by the head too, so a rebuild with new commits asks again.

@@ -143,6 +143,9 @@ export type LinearResponse = { issue: LinearIssue | null; reason: "no-key" | "no
 export type Usage = { path: string; line: number; text: string };
 export type UsagesResponse = { matches: Usage[]; more: boolean; error: string | null };
 
+// Lines from..to of a file a diagram links to, out of total. repo is null for the repo under review.
+export type SourceResponse = { lines: string[]; from: number; to: number; total: number; repo: string | null; sha: string; path: string };
+
 // What git knows about a commit of the layer beyond its message.
 export type CommitDetail = { sha: string; author: string; at: string; add: number; del: number };
 export type CommitsResponse = { commits: CommitDetail[] };

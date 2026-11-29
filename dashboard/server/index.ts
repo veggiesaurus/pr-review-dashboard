@@ -172,6 +172,7 @@ const app = createApp({
   signIn,
   guestCode: () => share.guestCode,
   attachments,
+  sources: resolve(dirname(statePath), "sources"),
   port: () => server.port ?? 0,
   host,
   repo: resolve(values.repo),

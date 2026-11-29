@@ -4,6 +4,114 @@
   margin-inline: auto;
 }
 
+/* Boxes take the palette's corners, as the page's cards do; a CSS rx beats mermaid's own attribute. */
+.prg-diagram
+  :is(rect.actor, rect.note, rect.rect, .node rect.label-container, .cluster rect, .statediagram-cluster rect, .note-cluster rect) {
+  rx: var(--radius);
+  ry: var(--radius);
+}
+
+/* A flowchart's lines while a node is hovered, focused or pinned: its own lit, the rest faded. */
+.prg-diagram svg[data-focus] :is(.flowchart-link, g.edgeLabel) {
+  opacity: 0.25;
+  transition: opacity 150ms;
+}
+
+.prg-diagram svg[data-focus] :is(.flowchart-link, g.edgeLabel)[data-lit] {
+  opacity: 1;
+}
+
+.prg-diagram .flowchart-link[data-lit] {
+  /* biome-ignore lint/complexity/noImportantStyles: beats the id-scoped rules in mermaid's own style element */
+  stroke: var(--primary) !important;
+  stroke-width: 2px;
+}
+
+/* A diagram written as data: each part can be picked, and shows when it has notes or was edited after the build. */
+.prg-diagram [data-part] {
+  cursor: pointer;
+}
+
+.prg-diagram [data-part]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.prg-diagram text[data-part]:is(:hover, [data-picked]),
+.prg-diagram g[data-part]:is(:hover, [data-picked]) > text {
+  /* biome-ignore lint/complexity/noImportantStyles: beats the id-scoped rules in mermaid's own style element */
+  fill: var(--primary) !important;
+}
+
+.prg-diagram :is(line, path, rect)[data-part][data-picked],
+.prg-diagram g[data-part][data-picked] > rect {
+  /* biome-ignore lint/complexity/noImportantStyles: as above */
+  stroke: var(--primary) !important;
+  stroke-width: 2px;
+}
+
+/* While a sequence diagram is stepped through, the branches not taken stand back. */
+.prg-diagram [data-part][data-off] {
+  opacity: 0.25;
+}
+
+/* A flowchart's box has its label as HTML, which takes the same three underlines. */
+.prg-diagram g[data-part][data-noted] foreignObject div {
+  text-decoration: underline dotted var(--primary);
+  text-underline-offset: 3px;
+}
+
+.prg-diagram g[data-part][data-stale] foreignObject div {
+  text-decoration: underline dashed var(--warning);
+  text-underline-offset: 3px;
+}
+
+.prg-diagram g[data-part][data-edited] foreignObject div {
+  text-decoration: underline wavy var(--warning);
+  text-underline-offset: 3px;
+}
+
+.prg-diagram text[data-part][data-noted] {
+  text-decoration: underline dotted var(--primary);
+  text-underline-offset: 3px;
+}
+
+.prg-diagram text[data-part][data-stale] {
+  text-decoration: underline dashed var(--warning);
+  text-underline-offset: 3px;
+}
+
+.prg-diagram text[data-part][data-edited] {
+  text-decoration: underline wavy var(--warning);
+  text-underline-offset: 3px;
+}
+
+/* A flowchart's line carries its own mark, as its boxes do. */
+.prg-diagram .flowchart-link[data-mark="added"] {
+  /* biome-ignore lint/complexity/noImportantStyles: as above */
+  stroke: var(--success) !important;
+  stroke-width: 2px;
+}
+
+.prg-diagram .flowchart-link[data-mark="changed"] {
+  /* biome-ignore lint/complexity/noImportantStyles: as above */
+  stroke: var(--primary) !important;
+  stroke-width: 2px;
+}
+
+.prg-diagram .flowchart-link[data-mark="removed"] {
+  /* biome-ignore lint/complexity/noImportantStyles: as above */
+  stroke: var(--danger) !important;
+  stroke-width: 2px;
+}
+
+.prg-diagram path.prg-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 14px;
+  pointer-events: stroke;
+}
+
 /* The fold targets and counts follow the theme's tokens live; mermaid's own colours are drawn again on a theme change. */
 .prg-diagram text.prg-fold,
 .prg-diagram text.prg-fold tspan {

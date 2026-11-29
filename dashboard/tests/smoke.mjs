@@ -311,7 +311,12 @@ try {
     text.includes("15 lines in 4 files, plus 9 in 1 test file: fits one sitting"),
   );
   await check('the readiness pill\'s chips have "new since"', chips, text => text.includes("new since"));
-  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Open the ready check" }).click();
+  await check(
+    "opening the ready check closes the popover it was opened from",
+    () => page.getByRole("dialog").count(),
+    n => n === 0,
+  );
 
   // Try by hand is a checklist the server keeps, and a step takes a note, here marked as a nit. Both are undone after.
   const tryBlock = page.getByRole("region", { name: "Before you mark it ready" }).locator("details", { hasText: "Try by hand" });
@@ -435,10 +440,108 @@ try {
         return top >= 0 && top < innerHeight;
       }),
       await count("[data-diagram] .prg-diagram svg"),
-      await count("[data-diagram='1'] .node.changed"),
+      await count("[data-diagram='1'] [data-mark=changed]"),
     ],
-    ([there, drawn, marked]) => there && drawn === 2 && marked === 1,
+    ([there, drawn, marked]) => there && drawn === 3 && marked === 1,
   );
+  const flowCard = page.locator("[data-diagram='1']");
+  const lit = () => flowCard.locator("svg[data-focus] .flowchart-link[data-lit]").count();
+  await flowCard.getByRole("button", { name: "slug.ts slugify" }).click();
+  await check("clicking a flowchart's node lights the one line it has, and fades the rest", lit, n => n === 1);
+  await page.keyboard.press("Escape");
+  await check("Escape lets it go", lit, n => n === 0);
+  await flowCard.getByRole("button", { name: "posts.ts postPath" }).click();
+  const partPanel = flowCard.locator("[data-part-panel]");
+  await check(
+    "picking a part of a diagram written as data shows what it is and its code, the changed hunk and the lines the diff leaves alone",
+    async () => [
+      await partPanel.getByText("Builds a post's address.").count(),
+      await partPanel.getByText("changed here", { exact: true }).count(),
+      await partPanel.getByText(/not changed here/).count(),
+      (await partPanel.locator("pre").allTextContents()).join("\n"),
+    ],
+    ([explained, hunk, pinned, code]) =>
+      explained === 1 && hunk === 1 && pinned === 1 && code.includes("/blog/") && code.includes("export function postPath"),
+  );
+  await partPanel.getByRole("button", { name: "Ask Claude about this" }).click();
+  await check("and a note left there is about that part, by name", () =>
+    page
+      .getByRole("textbox", { name: /^Note or question about the diagram "Where slugs come from", the node "posts\.ts postPath"/ })
+      .count(),
+  );
+  await page.keyboard.press("Escape");
+  const edit = {
+    diagram: "Where slugs come from",
+    ops: [{ op: "set", id: "util", fields: { label: "util.ts leftovers" }, why: "renamed in the checkout" }],
+  };
+  const edited = spawnSync(
+    "bun",
+    ["scripts/diagram-edit.mjs", join(fx, "work", "diagrams.json"), "--repo", join(fx, "repo"), "--state", work.state],
+    { cwd: here, encoding: "utf8", input: JSON.stringify(edit) },
+  );
+  await check(
+    "an edit to one part of a diagram is drawn at once, with the diagram saying it was edited",
+    async () => [
+      edited.status,
+      await flowCard.getByRole("button", { name: "util.ts leftovers" }).count(),
+      await flowCard.locator("[data-edits='1']").count(),
+    ],
+    ([status, drawn, said]) => status === 0 && drawn === 1 && said === 1,
+  );
+  // Stepping through the sequence diagram written as data, which has two ways through it.
+  const stepCard = page.locator("[data-diagram='2']");
+  const stepBar = stepCard.locator("[data-steps]");
+  const atStep = async () => [
+    await stepBar.locator("[data-step]").textContent(),
+    await stepCard.locator("[data-part-panel] h4").textContent(),
+  ];
+  await stepCard.getByRole("button", { name: "Step through" }).click();
+  await check(
+    "stepping through a sequence diagram starts at its first step, with that step's panel open",
+    atStep,
+    ([count, title]) => count === "1 / 3" && title.includes("GET /blog/slug"),
+  );
+  await stepBar.getByRole("button", { name: "Next" }).click();
+  await stepBar.getByRole("button", { name: "Next" }).click();
+  await check(
+    "Next walks the branch taken, the first by default",
+    atStep,
+    ([count, title]) => count === "3 / 3" && title.includes("200 the post"),
+  );
+  await stepBar.getByRole("button", { name: "no such post" }).click();
+  await check(
+    "choosing the other branch follows it instead, and stands the one left back",
+    async () => [
+      ...(await atStep()),
+      await stepCard
+        .locator(".prg-diagram [data-off]")
+        .evaluateAll(parts => [...new Set(parts.map(part => part.getAttribute("data-part")))].sort()),
+    ],
+    ([count, title, off]) => count === "2 / 3" && title.includes("no such post") && off.join() === "found,ok",
+  );
+  await stepBar.getByRole("button", { name: "Stop stepping" }).click();
+  await check(
+    "Stop stepping puts the diagram back",
+    () => stepCard.locator("[data-steps], .prg-diagram [data-off]").count(),
+    n => n === 0,
+  );
+  await page.keyboard.press("Escape");
+  // And back from the code: a hunk's bar names the diagram parts that stand for it. No part is picked beforehand.
+  await stepCard.locator("[data-part-panel]").getByRole("button", { name: "Close" }).click();
+  const pickedBefore = await count("[data-part-panel]");
+  const toDiagram = page.getByRole("button", { name: /^In (a diagram|diagrams)/ }).first();
+  await toDiagram.click();
+  await page
+    .getByRole("menuitem")
+    .first()
+    .click({ timeout: 2000 })
+    .catch(() => {});
+  await check(
+    "a hunk's bar leads to a diagram part that stands for it, and picks it",
+    async () => [pickedBefore, await count("[data-diagram] [data-part-panel]")],
+    ([before, after]) => before === 0 && after >= 1,
+  );
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Open Opening a post full screen" }).click();
   const viewer = page.locator("[data-viewer]");
   const drawnHeight = () =>
@@ -473,12 +576,12 @@ try {
   await check(
     "→ steps to the next diagram",
     () => viewer.locator("[data-count]").textContent(),
-    text => text === "2 / 2",
+    text => text === "2 / 3",
   );
   const marked = () =>
     viewer.evaluate(dialog =>
       ["added", "changed", "removed"].map(mark => {
-        const shape = dialog.querySelector(`.node.${mark} rect, .node.${mark} path`);
+        const shape = dialog.querySelector(`[data-mark=${mark}] :is(rect, path)`);
         return shape && getComputedStyle(shape).fill;
       }),
     );
@@ -488,10 +591,11 @@ try {
     fills => fills.every(Boolean) && new Set(fills).size === 3,
   );
   await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
   await check(
-    "and → again wraps round to the first",
+    "and → past the last wraps round to the first",
     () => viewer.locator("[data-count]").textContent(),
-    text => text === "1 / 2",
+    text => text === "1 / 3",
   );
   await page.keyboard.press("Escape");
   await check(
@@ -606,6 +710,8 @@ try {
   );
   // highlight.js is bundled, so this always runs. Changed words split a token into pieces, so it counts at least one.
   const bru = page.locator(CARD, { hasText: "get-post.bru" }).locator("td.bg-diff-add[data-ident]", { hasText: "Hello World" });
+  // Code is coloured once its card nears the view, and the diagrams above have pushed this one down.
+  await bru.first().scrollIntoViewIfNeeded();
   await check(
     "a .bru test line is highlighted as JavaScript",
     () => bru.locator(".hljs-string").count(),

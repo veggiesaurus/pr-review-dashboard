@@ -168,13 +168,32 @@ def main():
         "    R-->>B: the post",
         "  else an old /posts link", "    R-->>B: not found", "  end",
         "  loop each post in the index", "    R->>P: postPath(title)", "    P-->>R: path", "  end"])
-    flow = "\n".join([
-        "flowchart LR", '  posts["posts.ts postPath"] --> slug["slug.ts slugify"]', '  posts -.-> util["util.ts helpers"]',
-        "  class posts changed", "  class slug added", "  class util removed"])
+    # The flowchart is written as data, each part linked to its code; the sequence diagram is still mermaid text.
+    part_hunk = lambda path: {"hunk": ids[path] + "h1"}  # noqa: E731
+    flow = {"type": "flow", "nodes": [
+        {"id": "posts", "label": "posts.ts postPath", "mark": "changed", "explain": "Builds a post's address.",
+         "code": [part_hunk("src/posts.ts"), {"sha": data["meta"]["headSha"], "path": "src/posts.ts", "lines": [3, 5],
+                                              "quote": "export function postPath(title: string): string {"}]},
+        {"id": "slug", "label": "slug.ts slugify", "mark": "added", "code": [part_hunk("src/slug.ts")]},
+        {"id": "util", "label": "util.ts helpers", "mark": "removed", "code": [part_hunk("src/util.ts")]}],
+        "edges": [{"id": "uses", "from": "posts", "to": "slug", "explain": "postPath calls slugify."},
+                  {"id": "used", "from": "posts", "to": "util", "style": "dashed"}]}
+    # A sequence diagram as data, with two ways through it, for stepping.
+    steps = {"type": "sequence", "actors": [{"id": "reader", "label": "Reader", "kind": "person"}, {"id": "site", "label": "Blog"}],
+             "items": [
+                 {"id": "ask", "from": "reader", "to": "site", "label": "GET /blog/slug", "explain": "The address a post now has.",
+                  "code": [part_hunk("src/posts.ts")]},
+                 {"id": "lookup", "type": "alt", "branches": [
+                     {"id": "found", "label": "post exists", "items": [
+                         {"id": "ok", "from": "site", "to": "reader", "label": "200 the post", "style": "reply", "mark": "changed",
+                          "code": [part_hunk("src/posts.ts")]}]},
+                     {"id": "missing", "label": "no such post", "items": [
+                         {"id": "gone", "from": "site", "to": "reader", "label": "404", "style": "reply"}]}]}]}
     json.dump({"diagrams": [
         {"title": "Opening a post", "why": "Only [the path](%s) changes; old links stop resolving." % ids["src/posts.ts"],
          "sections": [1], "source": sequence},
-        {"title": "Where slugs come from", "why": "Slugs move into a module of their own.", "sections": [1, 2], "source": flow},
+        {"title": "Where slugs come from", "why": "Slugs move into a module of their own.", "sections": [1, 2], "model": flow},
+        {"title": "Asking for a post", "why": "A post is found under /blog, or not at all.", "sections": [1], "model": steps},
     ]}, open(os.path.join(work, "diagrams.json"), "w"))
     render(work)
     # A stack page from two copies of the same layer, numbered as PRs, for the stack's own code paths.

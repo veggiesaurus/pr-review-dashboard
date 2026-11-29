@@ -448,10 +448,18 @@ def self_test():
            dict(diagram, source=seq.replace("rect changed", "rect rgb(1, 2, 3)")),
            dict(diagram, source=seq.replace("save", "save; then load")),
            dict(diagram, source=seq.replace("rect changed", "loop")),
+           dict(diagram, source="classDiagram\n  class Post\n  class Post changed"),
            dict(diagram, allNew=True), dict(diagram, allNew="yes")]
+    marked = dict(diagram, source='classDiagram\n  class Post\n  class Slug\n  cssClass "Post,Slug" changed\n  class Slug:::added')
+    assert not check_diagrams({"diagrams": [marked]}, data, secs)[1], "cssClass and ::: mark a class diagram"
     for d in bad:
         assert check_diagrams({"diagrams": [d]}, data, secs)[1], d
     assert check_diagrams({"diagrams": [diagram] * 6}, data, secs)[1], "more than five diagrams must fail"
+    model = {"type": "flow", "nodes": [{"id": "a", "label": "Api", "mark": "changed"}]}
+    as_data = {"title": "Save", "why": "Saves [here](f1h2).", "sections": [2], "model": model}
+    assert check_diagrams({"diagrams": [as_data]}, data, secs) == ([dict(as_data, source="", allNew=False, edits=[])], [])
+    for d in (dict(as_data, allNew=True), dict(as_data, source="flowchart LR"), dict(as_data, model={"type": "pie"})):
+        assert check_diagrams({"diagrams": [d]}, data, secs)[1], d
     print("self-test ok")
 
 
@@ -552,6 +560,8 @@ def check_description(desc, data):
 
 DIAGRAM_KINDS = ("sequenceDiagram", "flowchart", "graph", "stateDiagram-v2", "stateDiagram", "classDiagram", "erDiagram")
 MARKED_RECT = re.compile(r"^\s*rect\s+(added|changed|removed)\s*$")
+# In a class diagram this declares classes rather than marking them.
+CLASS_MARK = re.compile(r"^\s*class\s+([\w,]+)\s+(added|changed|removed)\s*$")
 UNLABELLED = ("loop", "alt", "else", "opt", "par", "and", "break", "critical", "option")
 
 
@@ -572,8 +582,28 @@ def check_diagrams(raw, data, sections, layers=None):
             problems.append(f'{at}: needs a "title" and a "why" string')
         if not isinstance(nums, list) or not all(isinstance(n, int) and 1 <= n <= guide_count for n in nums):
             problems.append(f'{at}: "sections" must list section numbers from 1 to {guide_count}, not {nums!r}')
+        model = d.get("model")
+        if isinstance(model, dict):
+            # Written as data: the dashboard's scripts/diagrams.mjs checks its shape and its links, and draws it.
+            if model.get("type") not in ("sequence", "flow"):
+                problems.append(f'{at}: "model" needs a "type" of "sequence" or "flow"')
+            if source:
+                problems.append(f'{at}: give "model" or "source", not both')
+            problems += [f"{at}: {x}" for x in link_problems(why if isinstance(why, str) else "", data, layers)]
+            all_new = d.get("allNew", False)
+            if not isinstance(all_new, bool):
+                problems.append(f'{at}: "allNew" must be true or false')
+            elif all_new and re.search(r'"mark"\s*:', json.dumps(model)):
+                problems.append(f'{at}: "allNew" is true but the model marks parts; leave an all-new diagram unmarked')
+            edits = d.get("edits", [])
+            if not isinstance(edits, list) or not all(isinstance(e, str) for e in edits):
+                problems.append(f'{at}: "edits" must be a list of lines')
+                edits = []
+            out.append({"title": title, "why": why, "sections": nums, "source": "", "allNew": all_new is True, "model": model,
+                        "edits": edits})
+            continue
         if not isinstance(source, str) or not source.strip():
-            problems.append(f'{at}: needs a "source" with the mermaid text')
+            problems.append(f'{at}: needs a "model", or a "source" with the mermaid text')
             continue
         lines = source.strip().splitlines()
         kind = lines[0].split()[0] if lines[0].split() else ""
@@ -586,6 +616,10 @@ def check_diagrams(raw, data, sections, layers=None):
             elif word in ("classDef", "style", "linkStyle") or (word == "rect" and not MARKED_RECT.match(line)):
                 problems.append(f"{at} line {n}: names a colour; mark the part as added, changed or removed instead "
                                 f"(rect changed ... end, or class A,B changed) and the page colours it from its theme")
+            elif kind == "classDiagram" and CLASS_MARK.match(line):
+                names, mark = CLASS_MARK.match(line).groups()
+                problems.append(f'{at} line {n}: in a class diagram this declares a class; mark it with '
+                                f'cssClass "{names}" {mark}, or {names.split(",")[0]}:::{mark}')
             elif word in ("click", "href"):
                 problems.append(f"{at} line {n}: links in a diagram don't work on the page; put them in \"why\"")
             elif kind == "sequenceDiagram" and not line.lstrip().startswith("%%") and re.search(r"[;#]", line):

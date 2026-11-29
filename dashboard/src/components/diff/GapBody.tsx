@@ -8,6 +8,7 @@ import { useDiff } from "src/components/diff/context";
 import { useGapStore } from "src/components/diff/gaps.store";
 import { useHighlighter, useNear } from "src/components/diff/hooks";
 import { FullRow, Half, LineExtras } from "src/components/diff/Rows";
+import { DiagramLinks } from "src/components/visualize/DiagramLinks";
 import { useFileLines } from "src/queries/lines.query";
 import { useViewStore } from "src/store/view.store";
 import { cardElementId } from "src/utils/anchors";
@@ -236,11 +237,14 @@ export const GapBody = memo(function GapBody({ gap, hunk, prev, marks, composer,
       {what}
       {hunk?.header && <span className="min-w-0 truncate font-mono opacity-80">{hunk.header}</span>}
       {hunk && (
-        <AskClaude
-          anchor={{ kind: "hunk", layer: layer.id, file: file.id, hunk: hunk.id }}
-          hint="Ask Claude about this hunk"
-          className="ml-auto shrink-0 pointer-coarse:-my-2.5 pointer-coarse:size-11 pointer-coarse:justify-center"
-        />
+        <span className="ml-auto flex shrink-0 items-center gap-3">
+          <DiagramLinks layer={layer} hunk={hunk.id} />
+          <AskClaude
+            anchor={{ kind: "hunk", layer: layer.id, file: file.id, hunk: hunk.id }}
+            hint="Ask Claude about this hunk"
+            className="shrink-0 pointer-coarse:-my-2.5 pointer-coarse:size-11 pointer-coarse:justify-center"
+          />
+        </span>
       )}
     </FullRow>
   );

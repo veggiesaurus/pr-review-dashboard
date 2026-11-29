@@ -140,6 +140,38 @@ A previewed change has a revert button. When the user presses it the server puts
 
 Report in the session as the skill says, one line per note, as well as on the page.
 
+## Diagrams
+
+A sequence diagram or flowchart on the page is data, not a picture: `diagrams.json` holds its `model`, every part of which has an `id`, an `explain` and the `code` it stands for (the skill's `reference/diagram-prompt.md` has the format). The reader clicks a part to see that code, and can leave a note on it.
+
+A note on a part arrives like any other, labelled `the diagram "Reading a post", the step "Post API → Cache: store for 5 min"`, with the part's explanation and where its code is underneath. Read that code before answering. The note is about one of three things, and your reply says which:
+
+- The code should change ("should we wait for the write before returning 200?"). Treat it as a note on the code the part links to: answer it, or with the owner's say change the code as for any note.
+- The diagram is wrong about the code. Fix the diagram, as below, and say what was wrong.
+- A question about what the part shows. Answer it.
+
+Whenever you change code that a diagram draws, for a diagram note or any other, change the diagram in the same turn. Don't wait for a rebuild: the reader is looking at it. Change only the parts the edit touches:
+
+```
+bun scripts/diagram-edit.mjs DATA/diagrams.json --repo CLONE --state STATE <<'JSON'
+{"diagram": "Reading a post", "ops": [
+  {"op": "set", "id": "reply", "fields": {"label": "200, after the store"}, "why": "replies only once the cache write has finished"},
+  {"op": "add", "after": "store", "part": {"id": "stored", "from": "cache", "to": "api", "label": "stored", "style": "reply"}, "why": "the API now waits for this"},
+  {"op": "remove", "id": "find_usages", "why": "no longer called here"}]}
+JSON
+```
+
+- `diagram` is its title, or its number from 1. On a stack, `DATA` is that layer's folder.
+- `set` changes the fields you give on the part with that `id` and leaves the rest; it can't change an `id`. `add` puts a new part `after` or `before` another, or `into` a branch (by its id) or one of `actors`, `items`, `nodes`, `edges`, `groups`. `remove` takes one out.
+- Every op needs a `why`: what changed, in a line. The page shows it on the part and in the diagram's list of edits until the next full build.
+- Keep the ids of parts that are still there, since notes are tied to them. A block keeps its id when its type changes, as when an `opt` becomes a `break`. A note on a part you remove is marked as no longer there.
+- A fix in the working tree isn't in the diff yet, so a part it changes keeps the links it had, or loses the ones that no longer say what it does. Don't add a mark for it: marks are for what the pull request changes, and the next build sets them.
+- The command checks the whole diagram as `diagrams.mjs` does, draws it, writes the file and has the page draw it at once. If anything is wrong it changes nothing and says why.
+
+To find which diagrams draw the code you changed, search `diagrams.json` for the hunk id or the path. The page helps the owner see what you missed: a part whose linked code the checkout has changed is underlined with dashes and says so when picked, until an edit of yours gives it a `why`. So when a fix leaves a part showing what the code still does, say so on the thread rather than editing it for the sake of the underline. If the edit changes what a diagram shows so much that most of its parts would change, say so on the thread and offer a rebuild instead.
+
+The edits pile up as a list on the diagram, which tells the reader it was changed since it was last checked against the code in full. A rebuild (below) checks it again and clears the list.
+
 ## A review asked for from the page
 
 The user can ask for a review of one PR, at medium effort from the button or at any effort from low to xhigh in the menu joined to it. The request is a chat thread, and its frame says what to run:
