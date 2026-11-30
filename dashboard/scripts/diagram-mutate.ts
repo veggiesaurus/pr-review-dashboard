@@ -6,10 +6,14 @@ import { dirname, join } from "node:path";
 import { run } from "../server/exec.ts";
 import { sourceReader } from "../server/source.ts";
 import { diagramModelSchema } from "../shared/diagram.schema.ts";
-import type { Block, Item, Sequence, Step, Target } from "../shared/diagram.ts";
+import type { Block, DiagramModel, Item, Mark, Sequence, Step, Target } from "../shared/diagram.ts";
 
-export const KINDS = ["order", "mark", "status", "link", "outcome", "direction", "number"] as const;
-export type Kind = (typeof KINDS)[number];
+const SEQUENCE = ["order", "mark", "status", "link", "outcome", "direction", "number"] as const;
+// For flowcharts, state, class and ER diagrams: a line the wrong way, to the wrong box, gone, or saying the wrong thing;
+// a member or column made up; two lines' labels swapped.
+const SHAPES = ["mark", "link", "direction", "target", "drop", "member", "meaning", "swap"] as const;
+export const KINDS = [...new Set([...SEQUENCE, ...SHAPES])];
+export type Kind = (typeof SEQUENCE)[number] | (typeof SHAPES)[number];
 // part is where a checker should point: the part changed, or for something deleted the block it was in. near are
 // the parts beside it, which count as pointing at it too.
 export type Planted = { diagram: number; kind: Kind; part: string; near: string[]; was: string; now: string };
@@ -48,6 +52,189 @@ const lists = (items: Item[]): Item[][] => [
   items,
   ...items.flatMap(item => ("branches" in item ? item.branches.flatMap(branch => lists(branch.items)) : [])),
 ];
+
+type Coded = { id: string; mark?: Mark; code: Target[] };
+type Planting = Omit<Planted, "diagram"> | null;
+
+function flipMark(parts: Coded[], pick: <T>(from: T[]) => T | undefined, take: (...ids: string[]) => void): Planting {
+  const part =
+    pick(parts.filter(candidate => candidate.mark)) ?? pick(parts.filter(candidate => candidate.code.some(target => "hunk" in target)));
+  if (!part) {
+    return null;
+  }
+  const was = part.mark;
+  part.mark = was === "added" ? "changed" : "added";
+  take(part.id);
+  return { kind: "mark", part: part.id, near: [], was: was ?? "unmarked", now: part.mark };
+}
+
+async function moveLink(parts: Coded[], random: () => number, read: Read, take: (...ids: string[]) => void): Promise<Planting> {
+  const pick = <T>(from: T[]): T | undefined => from[Math.floor(random() * from.length)];
+  for (const part of parts.filter(candidate => candidate.code.some(target => !("hunk" in target))).sort(() => random() - 0.5)) {
+    const target = part.code.find((found): found is Exclude<Target, { hunk: string }> => !("hunk" in found));
+    const lines = target && (await read(target));
+    if (!target || !lines) {
+      continue;
+    }
+    const [from, to] = target.lines;
+    // Another real line of the same file, far enough away to be other code, so the link still passes the link check.
+    const others = lines.flatMap((text, at) => {
+      const away = Math.abs(at + 1 - from);
+      return away >= 12 && away <= 60 && text.trim().length >= 14 && !/^\s*(\/\/|\*|\/\*|#|\}|\)|import\b)/.test(text) ? [at + 1] : [];
+    });
+    const moved = pick(others);
+    if (!moved) {
+      continue;
+    }
+    const was = `${target.path}:${from}-${to}`;
+    target.lines = [moved, Math.min(lines.length, moved + (to - from))];
+    target.quote = (lines[moved - 1] ?? "").trim().slice(0, 200);
+    take(part.id);
+    return { kind: "link", part: part.id, near: [], was, now: `${target.path}:${target.lines.join("-")}` };
+  }
+  return null;
+}
+
+// Names a model often makes up for a class or table: plausible, and absent from most code they are drawn against.
+const INVENTED = ["expiresAt", "ownerId", "createdBy", "version", "status", "updatedAt", "retries", "label"];
+const MEANING: Record<string, string> = {
+  composition: "aggregation",
+  aggregation: "composition",
+  association: "dependency",
+  dependency: "association",
+  inherits: "implements",
+  implements: "inherits",
+  one: "zero-or-many",
+  "zero-or-many": "one",
+  "zero-or-one": "one-or-many",
+  "one-or-many": "zero-or-one",
+};
+
+type Line = Coded & { from: string; to: string; label?: string; kind?: string; fromHas?: string };
+function shapesOf(model: Exclude<DiagramModel, Sequence>): {
+  boxes: (Coded & { members?: { name: string }[]; columns?: { name: string }[] })[];
+  lines: Line[];
+} {
+  if (model.type === "flow") {
+    return { boxes: model.nodes, lines: model.edges };
+  }
+  if (model.type === "state") {
+    return { boxes: model.states, lines: model.transitions };
+  }
+  if (model.type === "class") {
+    return { boxes: model.classes, lines: model.relations };
+  }
+  return { boxes: model.entities, lines: model.relationships };
+}
+
+async function plantShape(
+  model: Exclude<DiagramModel, Sequence>,
+  kind: Kind,
+  used: Set<string>,
+  random: () => number,
+  read: Read,
+): Promise<Planting> {
+  const pick = <T>(from: T[]): T | undefined => from[Math.floor(random() * from.length)];
+  const take = (...ids: string[]) => {
+    for (const id of ids) {
+      used.add(id);
+    }
+  };
+  const { boxes, lines } = shapesOf(model);
+  const free = <T extends { id: string }>(list: T[]) => list.filter(one => !used.has(one.id));
+  const looped = (line: Line) => line.from === line.to;
+  if (kind === "mark") {
+    return flipMark(free([...boxes, ...lines]), pick, take);
+  }
+  if (kind === "link") {
+    return moveLink(free([...boxes, ...lines]), random, read, take);
+  }
+  if (kind === "direction") {
+    const line = pick(free(lines).filter(one => !looped(one) && !used.has(one.from) && !used.has(one.to)));
+    if (!line) {
+      return null;
+    }
+    [line.from, line.to] = [line.to, line.from];
+    take(line.id);
+    return { kind, part: line.id, near: [], was: `${line.to} to ${line.from}`, now: `${line.from} to ${line.to}` };
+  }
+  if (kind === "target") {
+    const line = model.type === "flow" || model.type === "state" ? pick(free(lines).filter(one => !looped(one))) : undefined;
+    const to =
+      line && pick(boxes.filter(box => box.id !== line.from && box.id !== line.to && !("shape" in box && box.shape === "decision")));
+    if (!line || !to) {
+      return null;
+    }
+    const was = line.to;
+    line.to = to.id;
+    take(line.id);
+    return { kind, part: line.id, near: [], was: `${line.from} to ${was}`, now: `${line.from} to ${to.id}` };
+  }
+  if (kind === "drop") {
+    const line = lines.length > 1 ? pick(free(lines).filter(one => !used.has(one.from) && !used.has(one.to))) : undefined;
+    if (!line) {
+      return null;
+    }
+    lines.splice(lines.indexOf(line), 1);
+    take(line.from, line.to);
+    // The line is gone, so a check points at it through the boxes it joined.
+    return {
+      kind,
+      part: line.from,
+      near: [line.to, line.id],
+      was: `${line.id}: ${line.from} to ${line.to}${line.label ? ` "${line.label}"` : ""}`,
+      now: "not drawn",
+    };
+  }
+  if (kind === "member") {
+    const box = pick(free(boxes).filter(one => (one.members ?? one.columns ?? []).length));
+    const list = box?.members ?? box?.columns ?? [];
+    const member = pick(list);
+    const name = member && pick(INVENTED.filter(candidate => !list.some(one => one.name.toLowerCase() === candidate.toLowerCase())));
+    if (!box || !member || !name) {
+      return null;
+    }
+    const was = member.name;
+    member.name = model.type === "er" ? name.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`) : name;
+    take(box.id);
+    return { kind, part: box.id, near: [], was, now: member.name };
+  }
+  if (kind === "meaning") {
+    const line = pick(free(lines).filter(one => (one.kind && MEANING[one.kind]) || (one.fromHas && MEANING[one.fromHas])));
+    if (!line) {
+      return null;
+    }
+    take(line.id);
+    if (line.kind) {
+      const was = line.kind;
+      line.kind = MEANING[was];
+      return { kind, part: line.id, near: [], was, now: line.kind ?? "" };
+    }
+    const was = line.fromHas ?? "";
+    line.fromHas = MEANING[was];
+    return { kind, part: line.id, near: [], was: `${line.from} has ${was}`, now: `${line.from} has ${line.fromHas}` };
+  }
+  // swap: two lines out of one box saying each other's thing, as a decision's yes and no.
+  const pairs = free(lines).flatMap(one =>
+    free(lines).flatMap(other =>
+      one.id < other.id && one.from === other.from && one.label && other.label && one.label !== other.label ? [[one, other] as const] : [],
+    ),
+  );
+  const pair = pick(pairs);
+  if (!pair) {
+    return null;
+  }
+  const [one, other] = pair;
+  [one.label, other.label] = [other.label, one.label];
+  take(one.id, other.id);
+  return {
+    kind: "swap",
+    part: one.id,
+    near: [other.id],
+    was: `${one.id} "${other.label}", ${other.id} "${one.label}"`,
+    now: `${one.id} "${one.label}", ${other.id} "${other.label}"`,
+  };
+}
 
 // One error of a kind, in a part no earlier error touched; null when the diagram has nowhere to put it.
 async function plant(
@@ -93,15 +280,7 @@ async function plant(
     };
   }
   if (kind === "mark") {
-    const step =
-      pick(steps.filter(candidate => candidate.mark)) ?? pick(steps.filter(candidate => candidate.code.some(target => "hunk" in target)));
-    if (!step) {
-      return null;
-    }
-    const was = step.mark;
-    step.mark = was === "added" ? "changed" : "added";
-    take(step.id);
-    return { kind, part: step.id, near: [], was: was ?? "unmarked", now: step.mark };
+    return flipMark(steps, pick, take);
   }
   if (kind === "status") {
     const step = pick(steps.filter(candidate => /\b[1-5]\d\d\b/.test(candidate.label)));
@@ -115,29 +294,7 @@ async function plant(
     return { kind, part: step.id, near: [], was, now: step.label };
   }
   if (kind === "link") {
-    for (const step of steps.filter(candidate => candidate.code.some(target => !("hunk" in target))).sort(() => random() - 0.5)) {
-      const target = step.code.find((found): found is Exclude<Target, { hunk: string }> => !("hunk" in found));
-      const lines = target && (await read(target));
-      if (!target || !lines) {
-        continue;
-      }
-      const [from, to] = target.lines;
-      // Another real line of the same file, far enough away to be other code, so the link still passes the link check.
-      const others = lines.flatMap((text, at) => {
-        const away = Math.abs(at + 1 - from);
-        return away >= 12 && away <= 60 && text.trim().length >= 14 && !/^\s*(\/\/|\*|\/\*|#|\}|\)|import\b)/.test(text) ? [at + 1] : [];
-      });
-      const moved = pick(others);
-      if (!moved) {
-        continue;
-      }
-      const was = `${target.path}:${from}-${to}`;
-      target.lines = [moved, Math.min(lines.length, moved + (to - from))];
-      target.quote = (lines[moved - 1] ?? "").trim().slice(0, 200);
-      take(step.id);
-      return { kind, part: step.id, near: [], was, now: `${target.path}:${target.lines.join("-")}` };
-    }
-    return null;
+    return moveLink(steps, random, read, take);
   }
   if (kind === "outcome") {
     // Not a branch an earlier error is in: deleting it would take that error out of sight with it.
@@ -193,28 +350,33 @@ async function plant(
   return { kind: "number", part: step.id, near: [], was: text, now: changed };
 }
 
-// per errors of different kinds in each sequence diagram, the kinds taken in turn so a set of diagrams covers them all.
+// per errors of different kinds in each diagram, the kinds taken in turn so a set of diagrams covers them all. One the
+// schema no longer takes is put back: an error that can't be loaded tests nothing.
 export async function mutate(diagrams: { model?: unknown }[], seed: number, per: number, read: Read) {
   const random = seeded(seed);
   const planted: Planted[] = [];
   for (const [index, diagram] of diagrams.entries()) {
     const parsed = diagramModelSchema.safeParse(diagram.model);
-    if (!parsed.success || parsed.data.type !== "sequence") {
+    if (!parsed.success) {
       continue;
     }
-    const model = parsed.data;
+    let model = parsed.data;
+    const kinds: readonly Kind[] = model.type === "sequence" ? SEQUENCE : SHAPES;
     const used = new Set<string>();
-    const start = (index * per + seed * 3) % KINDS.length;
+    const start = (index * per + seed * 3) % kinds.length;
     let done = 0;
-    for (let turn = 0; turn < KINDS.length && done < per; turn++) {
-      const kind = KINDS[(start + turn) % KINDS.length] as Kind;
-      const one = await plant(model, kind, used, random, read);
-      if (one) {
+    for (let turn = 0; turn < kinds.length && done < per; turn++) {
+      const kind = kinds[(start + turn) % kinds.length] as Kind;
+      const before = structuredClone(model);
+      const one =
+        model.type === "sequence" ? await plant(model, kind, used, random, read) : await plantShape(model, kind, used, random, read);
+      if (one && diagramModelSchema.safeParse(model).success) {
         planted.push({ diagram: index + 1, ...one });
         done++;
+      } else {
+        model = before;
       }
     }
-    // The schema must still take it: an error that can't be loaded tests nothing.
     diagram.model = diagramModelSchema.parse(model);
   }
   return planted;

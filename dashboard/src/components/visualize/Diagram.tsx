@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { compile, type DiagramModel, partsOf } from "shared/diagram";
+import { compile, type DiagramModel, NODE_PREFIX, partsOf } from "shared/diagram";
 import { type Flow, FlowNodes, takeNodes } from "src/components/visualize/flow";
 import { decorate, type Folds, foldedLines, parse, type Toggle } from "src/components/visualize/fold";
 import { type DiagramTheme, renderDiagram } from "src/components/visualize/mermaid";
@@ -63,6 +63,7 @@ export function DiagramView({
   const source = compiled?.source ?? given;
   const model = useMemo(() => (diagramKind(source) === "sequenceDiagram" ? parse(source) : null), [source]);
   const [error, setError] = useState<string | null>(null);
+  const [unmatched, setUnmatched] = useState(false);
   const [flow, setFlow] = useState<Flow | null>(null);
   const [drawn, setDrawn] = useState(0);
   const toggle = useRef(onToggle);
@@ -115,15 +116,16 @@ export function DiagramView({
         // Mermaid's own output, which its strict security level has already sanitised.
         host.current.innerHTML = svg;
         const root = host.current.querySelector("svg");
+        let matched = true;
         if (root && model && lines) {
           const fold = interactive ? (kind: keyof Folds, ordinal: number) => toggle.current?.(kind, ordinal) : undefined;
           const headings = decorate(root, model, folds, fold, !compiled);
           if (compiled) {
-            tagSequence(root, lines, compiled.ids, headings);
+            matched = tagSequence(root, lines, compiled.ids, headings);
           }
         }
         if (root && (data?.type === "class" || data?.type === "er")) {
-          tagShapes(root, data);
+          matched = tagShapes(root, data);
         }
         if (root && compiled) {
           // One listener for every part: a click or Enter on a part picks it, and on the picked one lets it go.
@@ -144,6 +146,7 @@ export function DiagramView({
             row.style.removeProperty("fill");
           }
         }
+        setUnmatched(!matched);
         setFlow(root && edges ? { root, nodes: takeNodes(root), edges } : null);
         setDrawn(count => count + 1);
         resize.current();
@@ -175,13 +178,28 @@ export function DiagramView({
 
   const flowParts = useMemo(() => {
     const lines = data?.type === "flow" ? data.edges : data?.type === "state" ? data.transitions : null;
-    return lines && { edges: lines.map(line => line.id), marks: lines.map(line => line.mark) };
+    return lines && { edges: lines.map(line => line.id), marks: lines.map(line => line.mark), ends: lines };
   }, [data]);
+  // A flowchart's lines are linked by place too, so only when each joins the boxes its part says.
+  const linesMatch =
+    !flow ||
+    !flowParts ||
+    flowParts.ends.every((line, at) => flow.edges[at]?.start === NODE_PREFIX + line.from && flow.edges[at]?.end === NODE_PREFIX + line.to);
 
   return (
     <>
       <span ref={host} className="prg-diagram block overflow-x-auto" hidden={Boolean(error)} />
-      {flow && <FlowNodes {...flow} parts={flowParts ? { ...flowParts, picked, onPick } : undefined} />}
+      {flow && (
+        <FlowNodes
+          {...flow}
+          parts={flowParts ? { edges: linesMatch ? flowParts.edges : [], marks: flowParts.marks, picked, onPick } : undefined}
+        />
+      )}
+      {(unmatched || !linesMatch) && !error && (
+        <span className="mt-2 block text-muted-foreground text-xs">
+          Some of the lines couldn't be matched to their parts as drawn, so they aren't linked to code.
+        </span>
+      )}
       {error && (
         <span className="block text-left text-sm" role="alert">
           <span className="block text-danger">Mermaid couldn't draw this diagram: {error}</span>

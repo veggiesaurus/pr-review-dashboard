@@ -444,8 +444,8 @@ describe("what the script checks without reading the diagram's meaning", () => {
   const { main, sha, feature, merged } = repos();
   const at = (line: number, quote: string) => ({ sha, path: "a.ts", lines: [line, line], quote });
   const ins = { id: "ins", from: "api", to: "db", label: "insert", code: [at(8, "const done = db.insert(row);")] };
-  const ret = { id: "ret", from: "db", to: "api", label: "the row", style: "reply", code: [at(9, "return done;")] };
-  const err = { id: "err", from: "api", to: "api", label: "refuse it", code: [at(6, 'throw new Error("bad");')] };
+  const ret = { id: "ret", from: "db", to: "api", label: "row done", style: "reply", code: [at(9, "return done;")] };
+  const err = { id: "err", from: "api", to: "api", label: "bad row", code: [at(6, 'throw new Error("bad");')] };
   const exits = [
     { line: 3, is: "nothing to save", skip: "unchanged" },
     { line: 6, is: "a bad row", part: "err" },
@@ -496,7 +496,7 @@ describe("what the script checks without reading the diagram's meaning", () => {
 
   test("warns when steps run against the lines they link, a reply comes before any call, or a label's status isn't in its code", async () => {
     const reply = { ...ret, id: "early" };
-    const backwards = await run(model([ins, { ...ins, id: "again", code: [at(2, "if (!row) {")] }, block()]));
+    const backwards = await run(model([ins, { ...ins, id: "again", label: "check row", code: [at(2, "if (!row) {")] }, block()]));
     expect(backwards.warnings).toHaveLength(1);
     expect(backwards.warnings[0]).toContain('"again" is drawn after "ins", but its code (a.ts:2) comes before');
     const answered = await run(model([reply, ins, block()]));
@@ -508,12 +508,17 @@ describe("what the script checks without reading the diagram's meaning", () => {
           ...block(),
           branches: [
             { id: "saved", label: "row is fine", items: [ret] },
-            { id: "bad", label: "row is bad", items: [{ ...err, label: "403 refused" }] },
+            { id: "bad", label: "row is bad", items: [{ ...err, label: "403 bad" }] },
           ],
         },
       ]),
     );
     expect(status.warnings).toEqual(['WARN step "err" says 403, but the code it links has no 403: check the status and the link']);
+  });
+
+  test("warns when no word of a label is in the lines it links, as when the link points at other code", async () => {
+    const moved = await run(model([{ ...ins, code: [at(6, 'throw new Error("bad");')] }, block()]));
+    expect(moved.warnings).toEqual(['WARN step "ins" says "insert", but no word of it is in the code it links: check the link']);
   });
 
   test("fails a mark the diff contradicts and a diagram too big to follow", async () => {
