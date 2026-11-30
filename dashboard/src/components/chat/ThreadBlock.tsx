@@ -9,6 +9,7 @@ import { IntentBadge } from "src/components/chat/Intent";
 import { MarkdownEditor } from "src/components/chat/MarkdownEditor";
 import { oneLine, STATE_TEXT, STATE_TONE } from "src/components/chat/notes";
 import { Screenshots, useScreenshots } from "src/components/chat/Screenshots";
+import { SendControls, type SendKind, useSendKind } from "src/components/chat/SendControls";
 import { Ask, Note, Steps, timeline } from "src/components/chat/Timeline";
 import { FixNote, TurnBadge } from "src/components/chat/Turn";
 import { type ClaudeThread, type GithubThreadView, mentionsOf, type Thread, unread, unseenReply } from "src/components/chat/useThreads";
@@ -255,14 +256,12 @@ export function ReplyBox({
   replyTo,
   anchor,
   placeholder,
-  rootKind,
   autoFocus,
   onEscape,
 }: {
   replyTo?: string;
   anchor?: Anchor;
   placeholder: string;
-  rootKind?: Message["kind"];
   autoFocus?: boolean;
   onEscape?: () => void;
 }) {
@@ -270,21 +269,18 @@ export function ReplyBox({
   const [text, setText] = useState(() => draftText(key));
   const add = useAddMessage();
   const shots = useScreenshots();
-  // In a thread of posts, Enter keeps the reply between people; asking Claude is the deliberate second button.
-  const [main, other] = rootKind === "post" ? (["post", "chat"] as const) : (["chat", "post"] as const);
-  const label = { chat: replyTo && rootKind !== "post" ? "Reply" : "Ask Claude", post: "Post for reviewers" };
-  const title = { chat: "Goes to Claude now", post: "Everyone on the review sees it; Claude doesn't" };
+  const kind = useSendKind();
   const blocked = !text.trim() || add.isPending || shots.uploading;
 
   const update = (value: string) => {
     setText(value);
     saveDraftText(key, value);
   };
-  const submit = (kind: "chat" | "post", event?: FormEvent) => {
+  const submit = (as: SendKind | "note", event?: FormEvent) => {
     event?.preventDefault();
     if (text.trim() && !add.isPending && !shots.uploading) {
       add.mutate(
-        { kind, text, replyTo, anchor, ...(shots.images.length && { images: shots.images }) },
+        { kind: as, text, replyTo, anchor, ...(shots.images.length && { images: shots.images }) },
         {
           onSuccess: () => {
             update("");
@@ -296,38 +292,25 @@ export function ReplyBox({
   };
 
   return (
-    <form onSubmit={event => submit(main, event)} className="grid grid-cols-[minmax(0,1fr)] gap-1.5" {...shots.handlers}>
+    <form onSubmit={event => submit(kind, event)} className="grid grid-cols-[minmax(0,1fr)] gap-1.5" {...shots.handlers}>
       <Screenshots ids={shots.images} onRemove={shots.remove} />
       <MarkdownEditor
         autoFocus={autoFocus}
         value={text}
         onChange={update}
-        onSend={() => submit(main)}
+        onSend={() => submit(kind)}
         onEscape={onEscape}
         onFiles={shots.take}
         sendKey="enter"
         label={placeholder}
         placeholder={placeholder}
-        skills={main === "chat"}
+        skills={kind === "chat"}
       />
-      <div className="flex flex-wrap items-center justify-end gap-2">
+      {/* A follow-up can't be a note: notes start threads, so only a new thread's box offers one. */}
+      <SendControls onSend={submit} onNote={replyTo ? undefined : () => submit("note")} disabled={blocked} sendKeys="↵">
         {shots.error && <span className="mr-auto text-danger text-sm">{shots.error}</span>}
         {add.isError && <span className="mr-auto text-danger text-sm">{errorText(add.error, "That didn't go through.")}</span>}
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          className="pointer-coarse:h-11"
-          onClick={() => submit(other)}
-          disabled={blocked}
-          title={title[other]}
-        >
-          {label[other]}
-        </Button>
-        <Button type="submit" size="sm" variant="outline" className="pointer-coarse:h-11" disabled={blocked} title={`${title[main]} (↵)`}>
-          {label[main]}
-        </Button>
-      </div>
+      </SendControls>
     </form>
   );
 }
@@ -496,7 +479,6 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
           {replying && (
             <ReplyBox
               replyTo={root.id}
-              rootKind={root.kind}
               autoFocus
               onEscape={() => setReplying(false)}
               placeholder={

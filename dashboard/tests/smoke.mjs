@@ -364,6 +364,20 @@ try {
     text => text === "About the claim.",
   );
   await clear(composerBox());
+  // Send goes to Claude while Send to Claude is ticked, and is posted for reviewers when it isn't; the tick outlasts a reload.
+  const toClaude = () => page.getByRole("checkbox", { name: "Send to Claude" });
+  await composerBox().fill("Posted, not asked.");
+  await toClaude().uncheck();
+  await composerBox().press("Shift+Enter");
+  await page.reload();
+  // Not the claim again: with a thread about it, its button opens the thread rather than a box.
+  await ask("try:0:0");
+  await check(
+    "Send with Send to Claude unticked posts it for reviewers, and the tick stays off after a reload",
+    async () => [(await said()).findLast(m => m.text === "Posted, not asked.")?.kind, await toClaude().isChecked()],
+    ([kind, ticked]) => kind === "post" && ticked === false,
+  );
+  await toClaude().check();
   // A hand-edited or cut-off link with a broken escape opens the page, both as it arrives and when it is reloaded.
   await page.goto(`${new URL(page.url()).origin}/#1/guide/%E0%A4`);
   await page.reload();
