@@ -527,6 +527,17 @@ try {
   );
   await page.keyboard.press("Escape");
   await stepCard.locator("[data-part-panel]").getByRole("button", { name: "Close" }).click();
+  // Its case headings pick their parts, so each case folds from the − at the end of its heading.
+  await stepCard.getByRole("button", { name: "Fold this section" }).first().click();
+  await check(
+    "a case of a diagram written as data folds from its −, and says what it holds",
+    async () => [
+      await stepCard.locator("text.prg-fold-count").allTextContents(),
+      await stepCard.getByRole("button", { name: "Unfold this section" }).count(),
+    ],
+    ([counts, unfold]) => counts.join() === "1 step" && unfold === 1,
+  );
+  await stepCard.getByRole("button", { name: "Unfold this section" }).click();
   // The state diagram written as data: its states and transitions are parts, its start and end dots are not.
   const stateCard = page.locator("[data-diagram='3']");
   await stateCard.scrollIntoViewIfNeeded();
