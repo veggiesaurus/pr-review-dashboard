@@ -29,8 +29,13 @@ const tag = (element: Element | null | undefined, id: string | null | undefined)
 };
 
 // Puts on everything mermaid drew for a sequence diagram the id of the part it stands for. Mermaid draws messages and
-// notes in the order its source has them, so the nth drawn is the nth line of that kind.
-export function tagSequence(svg: SVGSVGElement, lines: FoldedLine[], ids: (string | null)[], headings: Map<Section, SVGTextElement[]>) {
+// notes in the order its source has them, so the nth drawn is the nth line of that kind. False when some aren't tagged.
+export function tagSequence(
+  svg: SVGSVGElement,
+  lines: FoldedLine[],
+  ids: (string | null)[],
+  headings: Map<Section, SVGTextElement[]>,
+): boolean {
   const idOf = (line: FoldedLine) => (line.from >= 0 ? ids[line.from] : null);
   // A participant is a box with its name after it, a person a group holding the figure and the name.
   for (const box of svg.querySelectorAll(`[name^="${NODE_PREFIX}"]`)) {
@@ -39,24 +44,29 @@ export function tagSequence(svg: SVGSVGElement, lines: FoldedLine[], ids: (strin
     tag(box.nextElementSibling?.matches("text") ? box.nextElementSibling : null, id);
   }
   const messages = lines.filter(line => isMessage(line.text)).map(idOf);
-  const each = (selector: string, id: (at: number) => string | null | undefined, of = (element: Element): Element | null => element) => {
-    [...svg.querySelectorAll(selector)].forEach((element, at) => {
-      tag(of(element), id(at));
+  // Mermaid draws no ids on them, so where it drew a different number the order can't be trusted, and none is tagged.
+  const each = (selector: string, of: (string | null | undefined)[], take = (element: Element): Element | null => element) => {
+    const drawn = [...svg.querySelectorAll(selector)];
+    if (drawn.length !== of.length) {
+      return false;
+    }
+    drawn.forEach((element, at) => {
+      tag(take(element), of[at]);
     });
+    return true;
   };
-  each("text.messageText", at => messages[at]);
-  each(".messageLine0, .messageLine1", at => messages[at]);
   const notes = lines.filter(line => line.from >= 0 && isNote(line.text)).map(idOf);
-  each(
-    "rect.note",
-    at => notes[at],
-    box => box.parentElement,
-  );
+  const matched = [
+    each("text.messageText", messages),
+    each(".messageLine0, .messageLine1", messages),
+    each("rect.note", notes, box => box.parentElement),
+  ].every(Boolean);
   headings.forEach((texts, section) => {
     for (const text of texts) {
       tag(text, ids[section.start]);
     }
   });
+  return matched;
 }
 
 const TAIL = /_(\d+)$/;
@@ -73,8 +83,8 @@ export function hitPath(line: SVGPathElement) {
 }
 
 // Puts on mermaid's own drawing of a class or ER diagram the id of each part: a box by the name compile() gave it, a
-// line by its place among the lines, which mermaid numbers in the order the source has them.
-export function tagShapes(svg: SVGSVGElement, model: ClassChart | ErChart) {
+// line by its place among the lines, which mermaid numbers in the order the source has them. False when the lines aren't.
+export function tagShapes(svg: SVGSVGElement, model: ClassChart | ErChart): boolean {
   const boxes = new Map<string, { id: string }>(
     (model.type === "class" ? model.classes : model.entities).map(box => [`${NODE_PREFIX}${box.id}`, box]),
   );
@@ -86,6 +96,15 @@ export function tagShapes(svg: SVGSVGElement, model: ClassChart | ErChart) {
   const drawn = [...svg.querySelectorAll<SVGPathElement>("path.relation[data-id], path.relationshipLine[data-id]")].sort(
     (a, b) => Number(TAIL.exec(a.dataset.id ?? "")?.[1]) - Number(TAIL.exec(b.dataset.id ?? "")?.[1]),
   );
+  // Mermaid names a line id_<end>_<end>_<n>, a table's end as entity-<name>-<n>. Lines are tagged only where each
+  // names the boxes its part joins: a line linked to another's code is worse than one not linked.
+  const joins = (path: SVGPathElement, line: { from: string; to: string }) => {
+    const [a, b] = [line.from, line.to].map(end => `(?:entity-)?${NODE_PREFIX}${end}(?:-\\d+)?`);
+    return new RegExp(`^id_(?:${a}_${b}|${b}_${a})_\\d+$`).test(path.dataset.id ?? "");
+  };
+  if (drawn.length !== lines.length || drawn.some((path, at) => !joins(path, lines[at] ?? { from: "", to: "" }))) {
+    return false;
+  }
   drawn.forEach((path, at) => {
     const line = lines[at];
     if (!line) {
@@ -96,6 +115,7 @@ export function tagShapes(svg: SVGSVGElement, model: ClassChart | ErChart) {
     tag(svg.querySelector(`g.label[data-id="${CSS.escape(path.dataset.id ?? "")}"]`)?.closest("g.edgeLabel"), line.id);
     hitPath(path);
   });
+  return true;
 }
 
 // One stop for the keyboard per part, named for a screen reader; a part drawn as several things is still one button.

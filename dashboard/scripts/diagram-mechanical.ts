@@ -83,14 +83,14 @@ function marks(parts: Part[], context: Context): Pick<Found, "problems" | "warni
 }
 
 // The text a part's links show, with a few lines either side of lines at a commit.
-async function linkedText(part: Part, context: Context): Promise<string | null> {
+async function linkedText(part: Part, context: Context, around = 3): Promise<string | null> {
   const texts: string[] = [];
   for (const target of part.code) {
     if ("hunk" in target) {
       texts.push(...(context.hunk(target.hunk)?.lines.map(row => row[3]) ?? []));
     } else {
       const lines = await context.read(target.repo, target.sha, target.path);
-      texts.push(...(lines?.slice(Math.max(0, target.lines[0] - 4), target.lines[1] + 3) ?? []));
+      texts.push(...(lines?.slice(Math.max(0, target.lines[0] - 1 - around), target.lines[1] + around) ?? []));
     }
   }
   return texts.length ? texts.join("\n") : null;
@@ -121,6 +121,38 @@ async function labels(parts: Part[], context: Context): Promise<string[]> {
     }
     if (last && !text.includes(last)) {
       warnings.push(`step "${part.id}" names the route ${route}, but the code it links doesn't mention "${last}": check the link`);
+    }
+  }
+  return warnings;
+}
+
+// A step's or edge's label shows in its code, as words or parts of names: "rotate token" in rotateToken(). Not a box's,
+// named as its team names it, nor a transition's, whose code sets the state its event leads to.
+const STOP = new Set(
+  "the and for with from into then else when that this not its their any all only now new old get set via per back each one".split(" "),
+);
+const words = (text: string) =>
+  text
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .match(/[a-z][a-z0-9]{2,}/g) ?? [];
+const stem = (word: string) => word.replace(/(ing|ed|es|s)$/, "").slice(0, 5);
+
+async function linked(parts: Part[], context: Context): Promise<string[]> {
+  const warnings: string[] = [];
+  for (const part of parts.filter(one => ["step", "edge"].includes(one.kind) && one.code.some(isLines))) {
+    const colon = part.title.indexOf(": ");
+    const label = colon < 0 ? "" : part.title.slice(colon + 2);
+    const said = new Set(
+      words(label)
+        .filter(word => !STOP.has(word))
+        .map(stem),
+    );
+    // Only the lines linked: the code around them is the same file's, and shares its words.
+    const text = said.size ? await linkedText(part, context, 0) : null;
+    const have = text === null ? null : new Set(words(text).map(stem));
+    if (have && ![...said].some(word => have.has(word))) {
+      warnings.push(`${part.kind} "${part.id}" says "${label}", but no word of it is in the code it links: check the link`);
     }
   }
   return warnings;
@@ -446,7 +478,7 @@ export async function mechanical(model: DiagramModel, parts: Part[], context: Co
   const pinned = await provenance(parts, context);
   const found: Found = {
     problems: [...marked.problems, ...pinned.problems, ...newEnds(model)],
-    warnings: [...marked.warnings, ...(await labels(parts, context))],
+    warnings: [...marked.warnings, ...(await labels(parts, context)), ...(await linked(parts, context))],
     moved: pinned.moved,
   };
   if (model.type === "sequence") {
