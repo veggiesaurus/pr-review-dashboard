@@ -32,6 +32,9 @@ type ViewState = {
   setLayer: (layer: number, keepScroll?: boolean) => void;
   setTab: (tab: Tab) => void;
   setLayout: (layout: Layout) => void;
+  // The outline's width in pixels once dragged, else null for the width the window size gives it.
+  outlineWidth: number | null;
+  setOutlineWidth: (width: number | null) => void;
   setFormatting: (formatting: boolean) => void;
   setShow: (show: Show) => void;
   setKeysOpen: (open: boolean) => void;
@@ -45,6 +48,7 @@ type ViewState = {
 // The template's keys, so the choice reads the same.
 const LAYOUT_KEY = "prg:view";
 const FORMATTING_KEY = "prg:fmt";
+const OUTLINE_KEY = "prg:outline-width";
 const ALL: Show = { kind: "all" };
 
 function read(key: string) {
@@ -168,6 +172,7 @@ export const useViewStore = create<ViewState>((set, get) => ({
   layer: null,
   tab: "overview",
   layout: read(LAYOUT_KEY) === "split" ? "split" : "unified",
+  outlineWidth: Number(read(OUTLINE_KEY)) || null,
   formatting: read(FORMATTING_KEY) === "show",
   show: ALL,
   review: null,
@@ -194,6 +199,10 @@ export const useViewStore = create<ViewState>((set, get) => ({
     }
   },
   setAnchor: anchor => set({ anchor }),
+  setOutlineWidth: width => {
+    write(OUTLINE_KEY, width === null ? "" : String(Math.round(width)));
+    set({ outlineWidth: width });
+  },
   setLayout: layout => {
     write(LAYOUT_KEY, layout);
     set({ layout });

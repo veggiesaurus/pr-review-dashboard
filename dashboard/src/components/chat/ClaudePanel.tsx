@@ -6,6 +6,7 @@ import { type Focus, useChatStore } from "src/components/chat/chat.store";
 import { NotesPanel } from "src/components/chat/NotesPanel";
 import { describe, firstLine, GROUPS, jumpTo, onCode, oneLine, shortLabel } from "src/components/chat/notes";
 import { ClaudeThreadBlock, ReplyBox, StateBadge, Thinking } from "src/components/chat/ThreadBlock";
+import { useSwipeAway } from "src/components/chat/useSwipeAway";
 import { type ClaudeThread, useThreads } from "src/components/chat/useThreads";
 import { awaited, verbFor } from "src/components/chat/verbs";
 import { Button } from "src/components/ui/button";
@@ -30,17 +31,37 @@ import { anchorKey } from "src/utils/anchors";
 import { cn } from "src/utils/cn";
 import { arrived } from "src/utils/motion";
 
+// On a touch screen the owner archives a thread by swiping its row left; the archive button in the thread does it too.
 function ThreadItem({ thread, active }: { thread: ClaudeThread; active: boolean }) {
   const openThread = useChatStore(state => state.openThread);
+  const owner = useIsOwner();
+  const archive = useArchiveThread();
   const { root, replies } = thread;
+  const swipe = useSwipeAway(
+    owner && !root.archived ? () => archive.mutate({ id: root.id, archived: true }, { onError: () => swipe.reset() }) : null,
+  );
   return (
-    <li>
+    <li className="relative overflow-hidden rounded-md">
+      {swipe.shift < 0 && (
+        <span
+          aria-hidden
+          className={cn(
+            "absolute inset-0 flex items-center justify-end gap-1.5 px-4 font-medium text-xs transition-colors",
+            swipe.armed ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground",
+          )}
+        >
+          <Archive className="size-4" />
+          Archive
+        </span>
+      )}
       <button
         type="button"
         onClick={() => openThread(root.id)}
         aria-current={active || undefined}
+        {...swipe.handlers}
+        style={swipe.style}
         className={cn(
-          "grid w-full cursor-pointer gap-0.5 rounded-md px-2 py-1.5 text-left hover:bg-muted",
+          "relative grid w-full touch-pan-y cursor-pointer gap-0.5 rounded-md bg-card px-2 py-1.5 text-left hover:bg-muted",
           active && "bg-muted text-foreground",
           root.resolved && !active && "opacity-70",
         )}

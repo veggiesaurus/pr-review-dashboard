@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { type CSSProperties, useEffect, useMemo, useState } from "react";
 
 import { ClaudePanel } from "src/components/chat/ClaudePanel";
 import { useChatStore } from "src/components/chat/chat.store";
@@ -45,8 +45,8 @@ function useLayerSwapped(layer: number | null, tab: string) {
 function columns(changes: boolean, panel: boolean) {
   if (changes) {
     return panel
-      ? "min-[861px]:grid-cols-[17rem_minmax(0,1fr)] min-[1280px]:grid-cols-[17rem_minmax(0,1fr)_24rem] min-[1600px]:grid-cols-[21rem_minmax(0,1fr)_27rem]"
-      : "min-[861px]:grid-cols-[17rem_minmax(0,1fr)] min-[1600px]:grid-cols-[21rem_minmax(0,1fr)]";
+      ? "min-[861px]:grid-cols-[var(--outline,17rem)_minmax(0,1fr)] min-[1280px]:grid-cols-[var(--outline,17rem)_minmax(0,1fr)_24rem] min-[1600px]:grid-cols-[var(--outline,21rem)_minmax(0,1fr)_27rem]"
+      : "min-[861px]:grid-cols-[var(--outline,17rem)_minmax(0,1fr)] min-[1600px]:grid-cols-[var(--outline,21rem)_minmax(0,1fr)]";
   }
   return panel ? "min-[1280px]:grid-cols-[minmax(0,1fr)_26rem] min-[1600px]:grid-cols-[minmax(0,1fr)_27rem]" : "";
 }
@@ -60,6 +60,7 @@ export function App() {
   useKeyboard();
   const layer = useViewStore(state => state.layer);
   const tab = useViewStore(state => state.tab);
+  const outlineWidth = useViewStore(state => state.outlineWidth);
   const setTab = useViewStore(state => state.setTab);
   const shown = useLayer(layer);
   const swapped = useLayerSwapped(layer, tab);
@@ -106,7 +107,10 @@ export function App() {
   return (
     <div className="min-h-screen">
       <TopBar layer={shown.id} />
-      <div className={cn("grid", columns(changes, panel))}>
+      <div
+        className={cn("grid", columns(changes, panel))}
+        style={outlineWidth ? ({ "--outline": `${outlineWidth}px` } as CSSProperties) : undefined}
+      >
         {changes && wide && <Outline layer={shown.id} current={current} />}
         <main className="min-w-0 px-4 pt-3 pb-16 min-[80rem]:px-6">
           {/* The view controls fold out of the bar below 1280px; the outline's switch, below 860px. */}

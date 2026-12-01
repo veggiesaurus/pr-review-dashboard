@@ -7,7 +7,7 @@ import { ReadyCheck } from "src/components/ready/ReadyCheck";
 import { StackPanel } from "src/components/stack/StackPanel";
 import { useLayer } from "src/queries/review.query";
 
-// The Overview tab: a reading column with the stack, what the PR does, its description and what to settle before
+// The Overview tab: a reading column, as wide as the window allows, with the stack, what the PR does, its description and what to settle before
 // marking it ready, beside a status column with the PR's facts and what is live on GitHub and Linear.
 export function Overview({ layer }: { layer: number }) {
   const shown = useLayer(layer);
@@ -15,7 +15,7 @@ export function Overview({ layer }: { layer: number }) {
     return null;
   }
   return (
-    <div className="mt-6 grid items-start gap-x-12 gap-y-8 lg:grid-cols-[minmax(0,46rem)_minmax(20rem,22rem)] lg:justify-between">
+    <div className="mt-6 grid items-start gap-x-12 gap-y-8 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,22rem)]">
       <div className="grid min-w-0 gap-8">
         {/* In full here, since the top bar cuts it to fit. */}
         <h2 className="text-balance font-serif text-3xl leading-tight tracking-tight">
