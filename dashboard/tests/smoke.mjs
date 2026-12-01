@@ -1471,6 +1471,45 @@ try {
   );
   await back.click();
   await check("and All threads goes back to the list", () => threadList().isVisible());
+  // A thread's row dragged left on a touch screen is archived; a short drag springs back. The touches are synthetic and
+  // land at once, so the short one stays under the flick distance.
+  const drag = share =>
+    threadList()
+      .getByRole("button", { name: /Is this safe to merge/ })
+      .evaluate((row, share) => {
+        const box = row.getBoundingClientRect();
+        const touch = x => new Touch({ identifier: 1, target: row, clientX: x, clientY: box.top + box.height / 2 });
+        const fire = (type, x) =>
+          row.dispatchEvent(
+            new TouchEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              touches: type === "touchend" ? [] : [touch(x)],
+              changedTouches: [touch(x)],
+            }),
+          );
+        const from = box.right - 10;
+        fire("touchstart", from);
+        for (let step = 1; step <= 10; step++) {
+          fire("touchmove", from - (share * box.width * step) / 10);
+        }
+        fire("touchend", from - share * box.width);
+      }, share);
+  const archivedRows = () => threadList().locator("details", { hasText: "Is this safe to merge" }).count();
+  await drag(0.08);
+  await check(
+    "a short drag left on a thread's row springs back, leaving it where it was",
+    async () => [await archivedRows(), await back.count()],
+    ([archived, opened]) => archived === 0 && opened === 0,
+  );
+  await drag(0.6);
+  await check("a drag left past the mark archives the thread", () => archivedRows());
+  await threadList().getByText("Archived", { exact: false }).first().click();
+  await threadList()
+    .getByRole("button", { name: /Is this safe to merge/ })
+    .click();
+  await page.getByRole("button", { name: "Unarchive this thread" }).click();
+  await back.click();
   const status = text => page.locator("[aria-live=polite]", { hasText: text }).count();
   down = true;
   for (const socket of sockets) {
