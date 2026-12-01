@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Maximize2, Play, ShieldCheck, Square } from "lucide-react";
-import { Fragment, type KeyboardEvent, useMemo, useState } from "react";
+import { Fragment, type KeyboardEvent, type MouseEvent, useMemo, useRef, useState } from "react";
 
 import { changedLocally, compile, marksOf, type Part, partsOf, type Walk, walkOf } from "shared/diagram";
 import type { Diagram, Layer } from "shared/payload";
@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogTitle } from "src/components/ui/dialog";
 import { DiagramView } from "src/components/visualize/Diagram";
 import { type Folds, NONE, outermost, parse, type Toggle } from "src/components/visualize/fold";
 import { type DiagramTheme, useDiagramTheme } from "src/components/visualize/mermaid";
+import { PartCard, useHoverPart } from "src/components/visualize/PartCard";
 import { PartPanel } from "src/components/visualize/PartPanel";
 import { usePartStore } from "src/components/visualize/parts";
 import { diagramKind, KINDS, type Mark, marksIn } from "src/components/visualize/source";
@@ -349,14 +350,38 @@ function Drawing({
       ),
     );
   }, [model]);
+  const root = useRef<HTMLDivElement>(null);
+  const mine = picked && picked.layer === layer.id && picked.index === index ? picked.part : null;
+  // In the card a part shows in a card beside it, on a hover or pinned; full screen keeps the panel beside the drawing.
+  const hovering = useHoverPart(mine, side);
   if (!diagram) {
     return null;
   }
-  const mine = picked && picked.layer === layer.id && picked.index === index ? picked.part : null;
   const stepped = stepping?.layer === layer.id && stepping.index === index && walk ? walk : null;
   const part: Part | undefined = mine ? parts.find(found => found.id === mine) : undefined;
-  const section = part ? sections.get(part.id) : undefined;
+  const shown: Part | undefined = side ? part : (part ?? parts.find(found => found.id === hovering.hover));
+  const section = shown ? sections.get(shown.id) : undefined;
   const folds = foldsOf(index);
+  const close = () => {
+    hovering.clear();
+    pick(null);
+  };
+  const panel = (found: Part, card?: { pinned: boolean }) => (
+    <PartPanel
+      layer={layer}
+      layers={layers}
+      index={index}
+      part={found}
+      stale={stale.has(found.id)}
+      fold={
+        section?.body
+          ? { folded: folds.sections.includes(section.ordinal), toggle: () => toggle(index)("sections", section.ordinal) }
+          : undefined
+      }
+      onClose={close}
+      card={card}
+    />
+  );
   return (
     <div className={cn("grid gap-3", side && part && "xl:grid-cols-[minmax(0,1fr)_26rem]")}>
       <div className="min-w-0">
@@ -369,20 +394,32 @@ function Drawing({
             onStop={() => step(null)}
           />
         )}
-        <DiagramView
-          source={diagram.source}
-          data={model}
-          theme={theme}
-          folds={folds}
-          onToggle={toggle(index)}
-          fit={fit}
-          picked={mine}
-          onPick={id => pick(id ? { layer: layer.id, index, part: id } : null)}
-          noted={noted}
-          stale={stale}
-          off={stepped?.off}
-          follow={Boolean(stepped)}
-        />
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: the parts inside are the buttons; this only notices the pointer and a click between them */}
+        <div
+          ref={root}
+          {...(side ? {} : hovering.handlers)}
+          onClick={(event: MouseEvent) => {
+            // A click between the parts lets a pinned card go.
+            if (!side && mine && !(event.target as Element).closest("[data-part]")) {
+              close();
+            }
+          }}
+        >
+          <DiagramView
+            source={diagram.source}
+            data={model}
+            theme={theme}
+            folds={folds}
+            onToggle={toggle(index)}
+            fit={fit}
+            picked={mine}
+            onPick={id => pick(id ? { layer: layer.id, index, part: id } : null)}
+            noted={noted}
+            stale={stale}
+            off={stepped?.off}
+            follow={Boolean(stepped)}
+          />
+        </div>
         {stale.size > 0 && (
           <p className="pt-2 text-center text-muted-foreground text-xs" data-stale-parts={stale.size}>
             {stale.size === 1 ? "One part links" : `${stale.size} parts link`} to code the checkout has changed since this was drawn. They
@@ -390,23 +427,25 @@ function Drawing({
           </p>
         )}
         {model && !part && !stepped && (
-          <p className="pt-2 text-center text-muted-foreground text-xs">Click any part to see what it is and its code.</p>
+          <p className="pt-2 text-center text-muted-foreground text-xs">
+            {side
+              ? "Click any part to see what it is and its code."
+              : "Point at any part to see what it is and its code; click to keep it open."}
+          </p>
         )}
       </div>
-      {part && (
-        <PartPanel
-          layer={layer}
-          layers={layers}
-          index={index}
-          part={part}
-          stale={stale.has(part.id)}
-          fold={
-            section?.body
-              ? { folded: folds.sections.includes(section.ordinal), toggle: () => toggle(index)("sections", section.ordinal) }
-              : undefined
-          }
-          onClose={() => pick(null)}
-        />
+      {side && part && panel(part)}
+      {!side && (
+        <PartCard
+          root={root}
+          id={shown?.id ?? null}
+          onClose={close}
+          onEnter={hovering.keep}
+          onLeave={hovering.leave}
+          onPin={() => !mine && shown && pick({ layer: layer.id, index, part: shown.id })}
+        >
+          {shown && panel(shown, { pinned: Boolean(mine) })}
+        </PartCard>
       )}
     </div>
   );
