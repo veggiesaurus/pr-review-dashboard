@@ -29,10 +29,14 @@ type ChatState = {
   clearCopied: () => void;
   togglePicked: (id: string) => void;
   setPicked: (ids: string[]) => void;
+  // Whether a box's Send goes to Claude, or is posted for reviewers; remembered in this browser, on by default.
+  toClaude: boolean;
+  setToClaude: (toClaude: boolean) => void;
 };
 
 const COMPOSER_KEY = "prg:composer";
 const TEXT_KEY = "prg:compose:";
+const TO_CLAUDE_KEY = "prg:send-to-claude";
 
 function read(key: string) {
   try {
@@ -123,6 +127,11 @@ export const useChatStore = create<ChatState>(set => ({
   clearCopied: () => set({ copied: {} }),
   togglePicked: id => set(state => ({ picked: state.picked.includes(id) ? state.picked.filter(p => p !== id) : [...state.picked, id] })),
   setPicked: ids => set({ picked: ids }),
+  toClaude: read(TO_CLAUDE_KEY) !== "false",
+  setToClaude: toClaude => {
+    write(TO_CLAUDE_KEY, String(toClaude));
+    set({ toClaude });
+  },
 }));
 
 export const openComposer = (anchor: Anchor) => useChatStore.getState().openComposer(anchor);

@@ -168,6 +168,11 @@
   outline: none;
 }
 
+.prg-diagram text.prg-fold-sign {
+  font-weight: 600;
+  text-decoration: none;
+}
+
 .prg-diagram text.prg-fold-count {
   /* biome-ignore lint/complexity/noImportantStyles: as above */
   fill: var(--muted-foreground) !important;

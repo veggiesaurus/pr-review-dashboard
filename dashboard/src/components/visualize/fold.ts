@@ -331,30 +331,42 @@ export function decorate(svg: SVGSVGElement, model: Model, folds: Folds, toggle?
     collapse(svg, box.y - TIGHTEN, nextBelow(svg, box.y + box.height) - box.y + TIGHTEN);
   }
   headers.forEach(({ lines }, part) => {
-    const text = folds.blocks.includes(part.block.ordinal)
-      ? blockCount(model, part.block)
-      : folds.sections.includes(part.ordinal)
-        ? steps(stepsBetween(model, part.start, part.end))
-        : null;
+    const blockFolded = folds.blocks.includes(part.block.ordinal);
+    const folded = folds.sections.includes(part.ordinal);
+    const text = blockFolded ? blockCount(model, part.block) : folded ? steps(stepsBetween(model, part.start, part.end)) : null;
+    // Where the heading is picked rather than folded, a − or + at its end folds the section.
+    const sign = toggle && !headings && !blockFolded && part.end > part.start ? (folded ? "+" : "−") : null;
     const header = lines[0];
     const frame = header?.parentElement;
-    if (!text || !header || !(frame instanceof SVGGElement)) {
+    if (!(text || sign) || !header || !(frame instanceof SVGGElement)) {
       return;
     }
     const box = frame.getBBox();
-    const count = document.createElementNS("http://www.w3.org/2000/svg", "text");
-    count.setAttribute("x", String(box.x + box.width - 10));
-    count.setAttribute("y", header.getAttribute("y") ?? "0");
-    count.setAttribute("text-anchor", "end");
-    count.setAttribute("dominant-baseline", header.getAttribute("dominant-baseline") ?? "auto");
-    count.setAttribute("class", "prg-fold-count");
-    const transform = header.getAttribute("transform");
-    if (transform) {
-      count.setAttribute("transform", transform);
+    let right = box.x + box.width - 10;
+    const put = (content: string, className: string) => {
+      const node = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      node.setAttribute("x", String(right));
+      node.setAttribute("y", header.getAttribute("y") ?? "0");
+      node.setAttribute("text-anchor", "end");
+      node.setAttribute("dominant-baseline", header.getAttribute("dominant-baseline") ?? "auto");
+      node.setAttribute("class", className);
+      const transform = header.getAttribute("transform");
+      if (transform) {
+        node.setAttribute("transform", transform);
+      }
+      node.style.fontSize = getComputedStyle(header).fontSize;
+      node.textContent = content;
+      frame.appendChild(node);
+      return node;
+    };
+    if (sign && toggle) {
+      const node = put(sign, "prg-fold prg-fold-sign");
+      clickable([node], `${folded ? "Unfold" : "Fold"} this section`, () => toggle("sections", part.ordinal));
+      right -= node.getBBox().width + 8;
     }
-    count.style.fontSize = getComputedStyle(header).fontSize;
-    count.textContent = text;
-    frame.appendChild(count);
+    if (text) {
+      put(text, "prg-fold-count");
+    }
   });
   return new Map([...headers].map(([part, { lines }]) => [part, lines]));
 }
