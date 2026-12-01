@@ -1324,6 +1324,40 @@ try {
     () => page.evaluate(() => window.scrollY),
     y => y > 0,
   );
+  // Each diagram is in the outline where the page draws it, above its section, and a click there scrolls to it.
+  await check(
+    "the outline lists a diagram just above the section the page draws it above",
+    () => rail.evaluate(list => [...list.querySelectorAll(":scope > li")].map(item => item.textContent.trim())),
+    rows => rows.indexOf("Post modules") >= 0 && rows.indexOf("Post modules") < rows.findIndex(row => row.startsWith("01")),
+  );
+  await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight }));
+  await rail.getByRole("button", { name: "Post modules" }).click();
+  await check(
+    "and clicking it scrolls to the diagram",
+    () => page.locator("article[data-diagram]", { hasText: "Post modules" }).evaluate(card => card.getBoundingClientRect().top),
+    top => top >= 0 && top < 300,
+  );
+  // The outline's right edge drags to a new width, which a reload keeps; a double click puts the width back.
+  const outlineWidth = () => outline().evaluate(nav => Math.round(nav.getBoundingClientRect().width));
+  const narrow = await outlineWidth();
+  const edge = await page.getByRole("separator", { name: "Outline width" }).boundingBox();
+  await page.mouse.move(edge.x + edge.width / 2, edge.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(edge.x + edge.width / 2 + 120, edge.y + 200, { steps: 5 });
+  await page.mouse.up();
+  await page.reload();
+  await page.waitForSelector(SECTION);
+  await check(
+    "dragging the outline's edge widens it, and the width outlasts a reload",
+    outlineWidth,
+    width => width >= narrow + 100,
+  );
+  await page.getByRole("separator", { name: "Outline width" }).dblclick();
+  await check(
+    "and a double click on the edge puts it back",
+    outlineWidth,
+    width => Math.abs(width - narrow) <= 2,
+  );
   await page.close();
 
   // Sharing, from the owner's side, on the stack, which is the review that knows its repo. The tunnel is a fake.
