@@ -1347,17 +1347,9 @@ try {
   await page.mouse.up();
   await page.reload();
   await page.waitForSelector(SECTION);
-  await check(
-    "dragging the outline's edge widens it, and the width outlasts a reload",
-    outlineWidth,
-    width => width >= narrow + 100,
-  );
+  await check("dragging the outline's edge widens it, and the width outlasts a reload", outlineWidth, width => width >= narrow + 100);
   await page.getByRole("separator", { name: "Outline width" }).dblclick();
-  await check(
-    "and a double click on the edge puts it back",
-    outlineWidth,
-    width => Math.abs(width - narrow) <= 2,
-  );
+  await check("and a double click on the edge puts it back", outlineWidth, width => Math.abs(width - narrow) <= 2);
   await page.close();
 
   // Sharing, from the owner's side, on the stack, which is the review that knows its repo. The tunnel is a fake.
