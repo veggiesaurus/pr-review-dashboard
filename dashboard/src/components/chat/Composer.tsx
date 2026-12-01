@@ -16,7 +16,17 @@ import { anchorKey } from "src/utils/anchors";
 // Text sent now, to Claude or for reviewers, or a note kept as a draft for the batch. What is typed is kept in this
 // browser as it is typed, so a reload doesn't lose it.
 // bare leaves out the line saying what it is about, for where the drawer already says so.
-export function Composer({ anchor, label, bare = false }: { anchor: Anchor; label?: string; bare?: boolean }) {
+export function Composer({
+  anchor,
+  label,
+  bare = false,
+  autoFocus = true,
+}: {
+  anchor: Anchor;
+  label?: string;
+  bare?: boolean;
+  autoFocus?: boolean;
+}) {
   const [text, setText] = useState(() => composerText(anchor));
   const [intent, setIntent] = useState<NoteIntent>();
   const close = useChatStore(state => state.closeComposer);
@@ -59,7 +69,7 @@ export function Composer({ anchor, label, bare = false }: { anchor: Anchor; labe
     <div className="grid gap-2 border-y bg-card px-3 py-2.5 font-sans" {...shots.handlers}>
       {!bare && <p className="font-mono text-muted-foreground text-xs [overflow-wrap:anywhere]">{where}</p>}
       <MarkdownEditor
-        autoFocus
+        autoFocus={autoFocus}
         value={text}
         onChange={update}
         onSend={() => submit(kind)}

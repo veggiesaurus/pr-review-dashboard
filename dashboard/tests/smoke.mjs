@@ -477,13 +477,42 @@ try {
     ([explained, hunk, pinned, code]) =>
       explained === 1 && hunk === 1 && pinned === 1 && code.includes("/blog/") && code.includes("export function postPath"),
   );
-  await partPanel.getByRole("button", { name: "Ask Claude about this" }).click();
-  await check("and a note left there is about that part, by name", () =>
-    page
+  await check("and the box for a note at its foot is about that part, by name", () =>
+    partPanel
       .getByRole("textbox", { name: /^Note or question about the diagram "Where slugs come from", the node "posts\.ts postPath"/ })
       .count(),
   );
   await page.keyboard.press("Escape");
+  // Pointing at a part shows its card without pinning it, and it goes when the pointer leaves. A click pins it, until
+  // a click between the parts.
+  const postPath = flowCard.getByRole("button", { name: "posts.ts postPath", exact: true });
+  await page.mouse.move(5, 5);
+  await postPath.hover();
+  await check(
+    "pointing at a part shows its card, not pinned",
+    async () => [await partPanel.count(), await partPanel.getByRole("button", { name: "Close" }).count()],
+    ([shown, close]) => shown === 1 && close === 0,
+  );
+  await page.mouse.move(5, 5);
+  await check(
+    "and the card goes once the pointer leaves",
+    () => partPanel.count(),
+    n => n === 0,
+  );
+  await postPath.click();
+  await page.mouse.move(5, 5);
+  await check(
+    "a click pins it, so it stays when the pointer leaves",
+    () => partPanel.getByRole("button", { name: "Close" }).count(),
+    n => n === 1,
+  );
+  const drawing = await flowCard.locator(".prg-diagram").boundingBox();
+  await page.mouse.click(drawing.x + 3, drawing.y + 3);
+  await check(
+    "and a click between the parts lets it go",
+    () => partPanel.count(),
+    n => n === 0,
+  );
   const edit = {
     diagram: "Where slugs come from",
     ops: [{ op: "set", id: "util", fields: { label: "util.ts leftovers" }, why: "renamed in the checkout" }],
@@ -540,7 +569,11 @@ try {
     n => n === 0,
   );
   await page.keyboard.press("Escape");
-  await stepCard.locator("[data-part-panel]").getByRole("button", { name: "Close" }).click();
+  await check(
+    "Escape lets the pinned part's card go",
+    () => stepCard.locator("[data-part-panel]").count(),
+    n => n === 0,
+  );
   // Its case headings pick their parts, so each case folds from the − at the end of its heading.
   await stepCard.getByRole("button", { name: "Fold this section" }).first().click();
   await check(

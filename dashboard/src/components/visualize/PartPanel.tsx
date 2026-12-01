@@ -5,8 +5,10 @@ import { type ReactNode, useMemo } from "react";
 import type { HunkTarget, LinesTarget, Part, Target } from "shared/diagram";
 import type { HunkLine, Layer } from "shared/payload";
 import { AskClaude } from "src/components/chat/AskClaude";
+import { Composer } from "src/components/chat/Composer";
 import { CodeText } from "src/components/diff/CodeText";
 import { useHighlighter } from "src/components/diff/hooks";
+import { excerptStart, HUNK_LINES } from "src/components/visualize/excerpt";
 import { useSource } from "src/queries/live.query";
 import { useViewStore } from "src/store/view.store";
 import { cn } from "src/utils/cn";
@@ -31,8 +33,6 @@ const KIND: Record<Part["kind"], string> = {
   entity: "Entity",
   relationship: "Relationship",
 };
-// A hunk is shown from its first changed line, this many lines of it.
-const HUNK_LINES = 16;
 
 // dim: a line shown for context around the ones the part links to.
 type Row = { no: number | null; sign: " " | "+" | "-"; text: string; dim?: boolean };
@@ -84,7 +84,7 @@ function Where({ children, note, action }: { children: ReactNode; note?: string;
   );
 }
 
-function HunkCode({ layer, layers, target }: { layer: Layer; layers: Layer[]; target: HunkTarget }) {
+function HunkCode({ layer, layers, target, label }: { layer: Layer; layers: Layer[]; target: HunkTarget; label: string }) {
   const goTo = useViewStore(state => state.goTo);
   const [, other, id = ""] = /^(?:(\d+):)?(.+)$/.exec(target.hunk) ?? [];
   const home = other ? layers.find(candidate => candidate.id === Number(other)) : layer;
@@ -110,13 +110,13 @@ function HunkCode({ layer, layers, target }: { layer: Layer; layers: Layer[]; ta
       <Where note={other ? `in #${other}` : "changed here"} action={open}>
         {file.path}
       </Where>
-      <HunkLines path={file.path} lines={hunk.lines} />
+      <HunkLines path={file.path} lines={hunk.lines} label={label} />
     </div>
   );
 }
 
-function HunkLines({ path, lines }: { path: string; lines: HunkLine[] }) {
-  const first = Math.max(0, lines.findIndex(row => row[0] !== " ") - 2);
+function HunkLines({ path, lines, label }: { path: string; lines: HunkLine[]; label: string }) {
+  const first = useMemo(() => excerptStart(lines, label), [lines, label]);
   const rows = useMemo(
     () => lines.slice(first, first + HUNK_LINES).map(([sign, oldNo, newNo, text]): Row => ({ sign, no: newNo ?? oldNo, text })),
     [lines, first],
@@ -162,8 +162,8 @@ function LinesCode({ layer, target }: { layer: Layer; target: LinesTarget }) {
   );
 }
 
-const TargetCode = ({ layer, layers, target }: { layer: Layer; layers: Layer[]; target: Target }) =>
-  "hunk" in target ? <HunkCode layer={layer} layers={layers} target={target} /> : <LinesCode layer={layer} target={target} />;
+const TargetCode = ({ layer, layers, target, label }: { layer: Layer; layers: Layer[]; target: Target; label: string }) =>
+  "hunk" in target ? <HunkCode layer={layer} layers={layers} target={target} label={label} /> : <LinesCode layer={layer} target={target} />;
 
 // What a picked part of a diagram is, the code it stands for, and where to leave a note on it for Claude.
 export function PartPanel({
@@ -175,6 +175,7 @@ export function PartPanel({
   fold,
   onClose,
   className,
+  card,
 }: {
   layer: Layer;
   layers: Layer[];
@@ -186,12 +187,16 @@ export function PartPanel({
   fold?: { folded: boolean; toggle: () => void };
   onClose: () => void;
   className?: string;
+  // In a diagram's card the panel floats beside the part: while only hovered it shows the first two links, and once
+  // pinned all of them and a way to close it. The question box is at its foot either way.
+  card?: { pinned: boolean };
 }) {
+  const links = card && !card.pinned ? part.code.slice(0, 2) : part.code;
   return (
     <section
       aria-label={`${KIND[part.kind]}: ${part.title}`}
       data-part-panel={part.id}
-      className={cn("grid content-start gap-3 rounded-lg border bg-muted/40 p-3 text-sm", className)}
+      className={cn("grid content-start gap-3 text-sm", card ? "p-3" : "rounded-lg border bg-muted/40 p-3", className)}
     >
       <header className="flex items-start gap-2">
         <div className="grid min-w-0 flex-1 gap-1">
@@ -207,14 +212,16 @@ export function PartPanel({
           </p>
           <h4 className="font-medium">{part.title}</h4>
         </div>
-        <button
-          type="button"
-          aria-label="Close"
-          onClick={onClose}
-          className="grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          <X className="size-4" />
-        </button>
+        {(!card || card.pinned) && (
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={onClose}
+            className="grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <X className="size-4" />
+          </button>
+        )}
       </header>
       {part.explain && <p>{part.explain}</p>}
       {part.edited && (
@@ -228,13 +235,21 @@ export function PartPanel({
           be what the code does: open the diff to see the change, or ask Claude to bring the diagram up to date.
         </p>
       )}
-      {part.code.map((target, at) => (
+      {links.map((target, at) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: a part's targets are a fixed list
-        <TargetCode key={at} layer={layer} layers={layers} target={target} />
+        <TargetCode key={at} layer={layer} layers={layers} target={target} label={part.title} />
       ))}
+      {links.length < part.code.length && (
+        <p className="text-muted-foreground text-xs">and {part.code.length - links.length} more, once it is pinned with a click</p>
+      )}
       {part.code.length === 0 && <p className="text-muted-foreground text-xs">No code is linked to this.</p>}
-      <footer className="flex flex-wrap items-center gap-4">
-        <AskClaude anchor={{ kind: "diagram", layer: layer.id, index, part: part.id }} label="Ask Claude about this" />
+      {card && (
+        <div className="sticky bottom-0 -mx-3 -mb-3 border-t bg-popover">
+          <Composer anchor={{ kind: "diagram", layer: layer.id, index, part: part.id }} bare autoFocus={false} />
+        </div>
+      )}
+      <footer className={cn("flex flex-wrap items-center gap-4", card && !fold && "hidden")}>
+        {!card && <AskClaude anchor={{ kind: "diagram", layer: layer.id, index, part: part.id }} label="Ask Claude about this" />}
         {fold && (
           <button
             type="button"
