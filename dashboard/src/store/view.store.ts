@@ -35,6 +35,9 @@ type ViewState = {
   // The outline's width in pixels once dragged, else null for the width the window size gives it.
   outlineWidth: number | null;
   setOutlineWidth: (width: number | null) => void;
+  // The same for the Claude panel.
+  panelWidth: number | null;
+  setPanelWidth: (width: number | null) => void;
   setFormatting: (formatting: boolean) => void;
   setShow: (show: Show) => void;
   setKeysOpen: (open: boolean) => void;
@@ -49,6 +52,7 @@ type ViewState = {
 const LAYOUT_KEY = "prg:view";
 const FORMATTING_KEY = "prg:fmt";
 const OUTLINE_KEY = "prg:outline-width";
+const PANEL_KEY = "prg:panel-width";
 const ALL: Show = { kind: "all" };
 
 function read(key: string) {
@@ -173,6 +177,7 @@ export const useViewStore = create<ViewState>((set, get) => ({
   tab: "overview",
   layout: read(LAYOUT_KEY) === "split" ? "split" : "unified",
   outlineWidth: Number(read(OUTLINE_KEY)) || null,
+  panelWidth: Number(read(PANEL_KEY)) || null,
   formatting: read(FORMATTING_KEY) === "show",
   show: ALL,
   review: null,
@@ -202,6 +207,10 @@ export const useViewStore = create<ViewState>((set, get) => ({
   setOutlineWidth: width => {
     write(OUTLINE_KEY, width === null ? "" : String(Math.round(width)));
     set({ outlineWidth: width });
+  },
+  setPanelWidth: width => {
+    write(PANEL_KEY, width === null ? "" : String(Math.round(width)));
+    set({ panelWidth: width });
   },
   setLayout: layout => {
     write(LAYOUT_KEY, layout);

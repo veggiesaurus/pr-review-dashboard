@@ -1,10 +1,11 @@
 import { Workflow } from "lucide-react";
-import { type KeyboardEvent, type PointerEvent, useMemo, useRef } from "react";
+import { useMemo } from "react";
 import { jumpTo } from "src/components/chat/notes";
 import { FileList } from "src/components/guide/DiffTab";
 import { diagramHomes, SectionText } from "src/components/guide/Guide";
 import { pad2, type ShownSection, shownSections } from "src/components/guide/visible";
 import { Avatars } from "src/components/presence/Avatars";
+import { Resizer } from "src/components/ui/resizer";
 import { Segmented } from "src/components/ui/segmented";
 import { usePresenceList } from "src/queries/presence.query";
 import { useLayer, useReview } from "src/queries/review.query";
@@ -69,49 +70,18 @@ function DiagramRow({ layer, index, title, pr }: { layer: number; index: number;
   );
 }
 
-const NARROWEST = 200;
-const widest = () => Math.min(640, window.innerWidth * 0.45);
-const clamp = (width: number) => Math.max(NARROWEST, Math.min(widest(), width));
-
-// The outline's right edge: drag it, or use the arrow keys, to set its width; a double click puts it back.
-function Resizer() {
+// The outline's right edge sets its width.
+function OutlineEdge() {
   const width = useViewStore(state => state.outlineWidth);
   const setWidth = useViewStore(state => state.setOutlineWidth);
-  const from = useRef<{ x: number; width: number } | null>(null);
-  const edge = useRef<HTMLDivElement>(null);
-  const current = () => edge.current?.parentElement?.offsetWidth ?? NARROWEST;
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a splitter takes focus and the arrow keys, which an hr can't
-    <div
-      ref={edge}
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="Outline width"
-      aria-valuenow={width ?? current()}
-      aria-valuemin={NARROWEST}
-      aria-valuemax={Math.round(widest())}
-      tabIndex={0}
-      title="Drag to resize; double-click to reset"
-      onPointerDown={(event: PointerEvent<HTMLDivElement>) => {
-        event.currentTarget.setPointerCapture(event.pointerId);
-        from.current = { x: event.clientX, width: current() };
-      }}
-      onPointerMove={(event: PointerEvent<HTMLDivElement>) => {
-        if (from.current) {
-          setWidth(clamp(from.current.width + event.clientX - from.current.x));
-        }
-      }}
-      onPointerUp={() => {
-        from.current = null;
-      }}
-      onDoubleClick={() => setWidth(null)}
-      onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
-        if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-          event.preventDefault();
-          setWidth(clamp(current() + (event.key === "ArrowRight" ? 16 : -16)));
-        }
-      }}
-      className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize touch-none after:absolute after:inset-y-0 after:left-[3px] after:w-0.5 after:transition-colors hover:after:bg-primary focus-visible:outline-none focus-visible:after:bg-primary"
+    <Resizer
+      label="Outline width"
+      side="right"
+      width={width}
+      setWidth={setWidth}
+      min={200}
+      max={() => Math.min(640, window.innerWidth * 0.45)}
     />
   );
 }
@@ -183,7 +153,7 @@ export function Outline({ layer, current }: { layer: number; current: number | n
           </>
         )}
       </nav>
-      <Resizer />
+      <OutlineEdge />
     </div>
   );
 }

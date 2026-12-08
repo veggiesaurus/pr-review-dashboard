@@ -12,14 +12,7 @@ import { awaited, verbFor } from "src/components/chat/verbs";
 import { Button } from "src/components/ui/button";
 import { Summary } from "src/components/ui/disclosure";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "src/components/ui/empty";
-import {
-  MessageScroller,
-  MessageScrollerButton,
-  MessageScrollerContent,
-  MessageScrollerItem,
-  MessageScrollerProvider,
-  MessageScrollerViewport,
-} from "src/components/ui/message-scroller";
+import { Resizer } from "src/components/ui/resizer";
 import { Segmented } from "src/components/ui/segmented";
 import { useIsOwner } from "src/queries/me.query";
 import { errorText, useArchiveReview, useArchiveThread, useSendDrafts } from "src/queries/messages.mutation";
@@ -391,6 +384,22 @@ export function ClaudeButton() {
 
 // Everything said with Claude and every draft note, beside the code rather than over it. page is a phone's whole
 // screen for it; otherwise it docks on the right of a wide window and slides over the page on a narrower one.
+// The panel's left edge sets its width.
+function PanelEdge() {
+  const width = useViewStore(state => state.panelWidth);
+  const setWidth = useViewStore(state => state.setPanelWidth);
+  return (
+    <Resizer
+      label="Claude panel width"
+      side="left"
+      width={width}
+      setWidth={setWidth}
+      min={320}
+      max={() => Math.min(900, window.innerWidth * 0.5)}
+    />
+  );
+}
+
 export function ClaudePanel({ page = false }: { page?: boolean }) {
   const { threads, archived, yours, drafts, latestReply } = useThreads();
   const send = useSendDrafts();
@@ -441,9 +450,10 @@ export function ClaudePanel({ page = false }: { page?: boolean }) {
         "flex min-h-0 flex-col bg-card",
         page
           ? "min-h-[calc(100dvh-7rem)]"
-          : "motion-drawer fixed top-12 right-0 bottom-0 z-40 w-[min(100vw,28rem)] border-l shadow-lg xl:sticky xl:z-auto xl:h-[calc(100dvh-3rem)] xl:w-auto xl:shadow-none",
+          : "motion-drawer fixed top-12 right-0 bottom-0 z-40 w-[min(100vw,var(--panel,28rem))] border-l shadow-lg xl:sticky xl:z-auto xl:h-[calc(100dvh-3rem)] xl:w-auto xl:shadow-none",
       )}
     >
+      {!page && <PanelEdge />}
       <div className={cn("grid gap-2 border-b py-3", page ? "px-0" : "px-4")}>
         <div className="flex items-center gap-2">
           {drawer === "chat" && focus ? (
@@ -521,21 +531,8 @@ export function ClaudePanel({ page = false }: { page?: boolean }) {
           <div className="motion-fade">
             <NotesPanel embedded />
           </div>
-        ) : focus && page ? (
-          <Pane threads={threads} archived={archived} focus={focus} />
         ) : focus ? (
-          <MessageScrollerProvider autoScroll defaultScrollPosition="end">
-            <MessageScroller className="h-auto min-w-0">
-              <MessageScrollerViewport className="h-auto">
-                <MessageScrollerContent className="min-h-0">
-                  <MessageScrollerItem>
-                    <Pane threads={threads} archived={archived} focus={focus} />
-                  </MessageScrollerItem>
-                </MessageScrollerContent>
-              </MessageScrollerViewport>
-              <MessageScrollerButton className="bottom-2" />
-            </MessageScroller>
-          </MessageScrollerProvider>
+          <Pane threads={threads} archived={archived} focus={focus} />
         ) : (
           <ThreadList threads={threads} archived={archived} yours={yours} focus={focus} />
         )}
