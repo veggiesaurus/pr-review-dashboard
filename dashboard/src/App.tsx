@@ -45,10 +45,10 @@ function useLayerSwapped(layer: number | null, tab: string) {
 function columns(changes: boolean, panel: boolean) {
   if (changes) {
     return panel
-      ? "min-[861px]:grid-cols-[var(--outline,17rem)_minmax(0,1fr)] min-[1280px]:grid-cols-[var(--outline,17rem)_minmax(0,1fr)_24rem] min-[1600px]:grid-cols-[var(--outline,21rem)_minmax(0,1fr)_27rem]"
+      ? "min-[861px]:grid-cols-[var(--outline,17rem)_minmax(0,1fr)] min-[1280px]:grid-cols-[var(--outline,17rem)_minmax(0,1fr)_var(--panel,24rem)] min-[1600px]:grid-cols-[var(--outline,21rem)_minmax(0,1fr)_var(--panel,27rem)]"
       : "min-[861px]:grid-cols-[var(--outline,17rem)_minmax(0,1fr)] min-[1600px]:grid-cols-[var(--outline,21rem)_minmax(0,1fr)]";
   }
-  return panel ? "min-[1280px]:grid-cols-[minmax(0,1fr)_26rem] min-[1600px]:grid-cols-[minmax(0,1fr)_27rem]" : "";
+  return panel ? "min-[1280px]:grid-cols-[minmax(0,1fr)_var(--panel,26rem)] min-[1600px]:grid-cols-[minmax(0,1fr)_var(--panel,27rem)]" : "";
 }
 
 export function App() {
@@ -61,6 +61,7 @@ export function App() {
   const layer = useViewStore(state => state.layer);
   const tab = useViewStore(state => state.tab);
   const outlineWidth = useViewStore(state => state.outlineWidth);
+  const panelWidth = useViewStore(state => state.panelWidth);
   const setTab = useViewStore(state => state.setTab);
   const shown = useLayer(layer);
   const swapped = useLayerSwapped(layer, tab);
@@ -109,7 +110,12 @@ export function App() {
       <TopBar layer={shown.id} />
       <div
         className={cn("grid", columns(changes, panel))}
-        style={outlineWidth ? ({ "--outline": `${outlineWidth}px` } as CSSProperties) : undefined}
+        style={
+          {
+            ...(outlineWidth && { "--outline": `${outlineWidth}px` }),
+            ...(panelWidth && { "--panel": `${panelWidth}px` }),
+          } as CSSProperties
+        }
       >
         {changes && wide && <Outline layer={shown.id} current={current} />}
         <main className="min-w-0 px-4 pt-3 pb-16 min-[80rem]:px-6">
