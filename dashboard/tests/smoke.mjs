@@ -917,6 +917,26 @@ try {
     () => threadList().locator("summary").count(),
     n => n === 0,
   );
+  await allThreads();
+  await threadList()
+    .getByRole("button", { name: /Is this safe to merge/ })
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
+  await check(
+    "a thread archives from its row's context menu, without being opened",
+    () => threadList().locator("summary").textContent(),
+    text => text === "Archived (1)",
+  );
+  await threadList().locator("summary").click();
+  await threadList()
+    .getByRole("button", { name: /Is this safe to merge/ })
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Unarchive" }).click();
+  await check(
+    "and comes back from it too",
+    () => threadList().locator("summary").count(),
+    n => n === 0,
+  );
   await page.keyboard.press("Escape");
 
   // A review asked for from the page. The test plays the session: it hands back two findings and a recommendation.
@@ -1081,6 +1101,22 @@ try {
     () => found.textContent(),
     text => text?.includes("Fix recommended (1)"),
   );
+  await panel().getByRole("button", { name: "All threads" }).click();
+  const findingRow = threadList().getByRole("button", { name: /The prefix is hard-coded/ });
+  await findingRow.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Fix this" }).click();
+  await check(
+    "Fix this in a finding's context menu asks for it, without opening the thread",
+    async () => [(await said()).at(-1), await findingRow.count()],
+    ([last, listed]) => last?.text === "Fix this." && last.replyTo === hardcoded.id && listed === 1,
+  );
+  await findingRow.click({ button: "right" });
+  await check(
+    "and the menu stops offering it while Claude has it",
+    () => page.getByRole("menuitem").allInnerTexts(),
+    items => items.includes("Archive") && !items.includes("Fix this") && !items.includes("Dismiss"),
+  );
+  await page.keyboard.press("Escape");
   await asSession("replies", { replyTo: hardcoded.id, state: "declined", text: "Left as it is: the prefix lives in one place." });
   await check(
     "a finding Claude declines is no longer open or one to act on",

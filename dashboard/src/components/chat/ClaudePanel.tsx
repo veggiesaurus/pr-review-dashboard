@@ -1,6 +1,7 @@
-import { Archive, ArchiveRestore, ArrowLeft, Crosshair, MessageCircle, Plus, Send, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Archive, ArchiveRestore, ArrowLeft, CircleSlash, Crosshair, MessageCircle, Plus, Send, Wrench, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { Anchor, PermissionsInfo } from "shared/messages";
+import { DISMISS_REASONS, DISMISS_TEXT, fixable } from "shared/reviews";
 import { Composer } from "src/components/chat/Composer";
 import { type Focus, useChatStore } from "src/components/chat/chat.store";
 import { NotesPanel } from "src/components/chat/NotesPanel";
@@ -10,12 +11,21 @@ import { useSwipeAway } from "src/components/chat/useSwipeAway";
 import { type ClaudeThread, useThreads } from "src/components/chat/useThreads";
 import { awaited, verbFor } from "src/components/chat/verbs";
 import { Button } from "src/components/ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+} from "src/components/ui/context-menu";
 import { Summary } from "src/components/ui/disclosure";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "src/components/ui/empty";
 import { Resizer } from "src/components/ui/resizer";
 import { Segmented } from "src/components/ui/segmented";
 import { useIsOwner } from "src/queries/me.query";
-import { errorText, useArchiveReview, useArchiveThread, useSendDrafts } from "src/queries/messages.mutation";
+import { errorText, useAddMessage, useArchiveReview, useArchiveThread, useSendDrafts } from "src/queries/messages.mutation";
 import { useSession } from "src/queries/messages.query";
 import { useAnswerPermission, usePermissions } from "src/queries/permissions.query";
 import { useReview } from "src/queries/review.query";
@@ -24,12 +34,83 @@ import { anchorKey } from "src/utils/anchors";
 import { cn } from "src/utils/cn";
 import { arrived } from "src/utils/motion";
 
-// On a touch screen the owner archives a thread by swiping its row left; the archive button in the thread does it too.
+// Takes the page to what a thread is about and closes the panel, or null when there is nowhere to go.
+function useShow(anchor: Anchor | null, outdated?: boolean) {
+  const review = useReview().data;
+  const setChatOpen = useChatStore(state => state.setChatOpen);
+  if (anchor === null || anchor.kind === "general" || outdated) {
+    return null;
+  }
+  return () => {
+    if (jumpTo(anchor, review)) {
+      setChatOpen(false);
+    }
+  };
+}
+
+// What a row's context menu offers: the thread's own buttons, without opening it. A guest can only be shown the place.
+function ThreadMenu({ thread: { root, replies }, show }: { thread: ClaudeThread; show: (() => void) | null }) {
+  const owner = useIsOwner();
+  const add = useAddMessage();
+  const archive = useArchiveThread();
+  const archiveReview = useArchiveReview();
+  const n = root.review?.n;
+  return (
+    <ContextMenuContent>
+      {show && (
+        <ContextMenuItem onSelect={show}>
+          <Crosshair />
+          Show it
+        </ContextMenuItem>
+      )}
+      {owner && root.from === "claude" && root.review && !root.archived && fixable(root, replies) && (
+        <>
+          <ContextMenuItem onSelect={() => add.mutate({ kind: "chat", text: "Fix this.", replyTo: root.id })}>
+            <Wrench />
+            Fix this
+          </ContextMenuItem>
+          <ContextMenuSub>
+            <ContextMenuSubTrigger>
+              <CircleSlash />
+              Dismiss
+            </ContextMenuSubTrigger>
+            <ContextMenuSubContent>
+              {DISMISS_REASONS.map(reason => (
+                <ContextMenuItem key={reason} onSelect={() => archive.mutate({ id: root.id, archived: true, reason })}>
+                  {DISMISS_TEXT[reason]}
+                </ContextMenuItem>
+              ))}
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+        </>
+      )}
+      {owner && (
+        <ContextMenuItem onSelect={() => archive.mutate({ id: root.id, archived: !root.archived })}>
+          {root.archived ? <ArchiveRestore /> : <Archive />}
+          {root.archived ? "Unarchive" : "Archive"}
+        </ContextMenuItem>
+      )}
+      {owner && n !== undefined && !root.archived && (
+        <ContextMenuItem onSelect={() => archiveReview.mutate(n)}>
+          <Archive />
+          Archive all of review {n}
+        </ContextMenuItem>
+      )}
+    </ContextMenuContent>
+  );
+}
+
+// The owner archives a thread from its row's context menu, or on a touch screen by swiping the row left; the archive
+// button in the thread does it too.
 function ThreadItem({ thread, active }: { thread: ClaudeThread; active: boolean }) {
   const openThread = useChatStore(state => state.openThread);
   const owner = useIsOwner();
   const archive = useArchiveThread();
   const { root, replies } = thread;
+  const show = useShow(root.anchor, root.anchor.outdated);
+  const [menuOpen, setMenuOpen] = useState(false);
+  // Keeps a long press from opening the menu over a swipe; preventDefault on pointerdown would stop taps in Safari.
+  const touched = useRef(false);
   const swipe = useSwipeAway(
     owner && !root.archived ? () => archive.mutate({ id: root.id, archived: true }, { onError: () => swipe.reset() }) : null,
   );
@@ -47,31 +128,44 @@ function ThreadItem({ thread, active }: { thread: ClaudeThread; active: boolean 
           Archive
         </span>
       )}
-      <button
-        type="button"
-        onClick={() => openThread(root.id)}
-        aria-current={active || undefined}
-        {...swipe.handlers}
-        style={swipe.style}
-        className={cn(
-          "relative grid w-full touch-pan-y cursor-pointer gap-0.5 rounded-md bg-card px-2 py-1.5 text-left hover:bg-muted",
-          active && "bg-muted text-foreground",
-          root.resolved && !active && "opacity-70",
-        )}
-      >
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className={cn("min-w-0 truncate", onCode(root.anchor) ? "font-mono text-xs" : "text-sm")}>{shortLabel(root.anchor)}</span>
-          {root.anchor.outdated && <span className="shrink-0 text-danger text-xs">gone</span>}
-          <span className="ml-auto shrink-0">
-            <StateBadge state={root.state} />
-          </span>
-        </span>
-        <span className="truncate text-muted-foreground text-xs">
-          {root.kind === "note" ? "Note: " : root.kind === "post" ? "Post: " : ""}
-          {oneLine(root.text)}
-          {replies.length ? ` (${replies.length})` : ""}
-        </span>
-      </button>
+      <ContextMenu open={menuOpen} onOpenChange={open => setMenuOpen(open && !touched.current)}>
+        <ContextMenuTrigger
+          asChild
+          disabled={root.status === "draft" || !(owner || show)}
+          onPointerDown={event => {
+            touched.current = event.pointerType === "touch";
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => openThread(root.id)}
+            aria-current={active || undefined}
+            {...swipe.handlers}
+            style={swipe.style}
+            className={cn(
+              "relative grid w-full touch-pan-y cursor-pointer gap-0.5 rounded-md bg-card px-2 py-1.5 text-left hover:bg-muted data-[state=open]:bg-muted",
+              active && "bg-muted text-foreground",
+              root.resolved && !active && "opacity-70",
+            )}
+          >
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className={cn("min-w-0 truncate", onCode(root.anchor) ? "font-mono text-xs" : "text-sm")}>
+                {shortLabel(root.anchor)}
+              </span>
+              {root.anchor.outdated && <span className="shrink-0 text-danger text-xs">gone</span>}
+              <span className="ml-auto shrink-0">
+                <StateBadge state={root.state} />
+              </span>
+            </span>
+            <span className="truncate text-muted-foreground text-xs">
+              {root.kind === "note" ? "Note: " : root.kind === "post" ? "Post: " : ""}
+              {oneLine(root.text)}
+              {replies.length ? ` (${replies.length})` : ""}
+            </span>
+          </button>
+        </ContextMenuTrigger>
+        <ThreadMenu thread={thread} show={show} />
+      </ContextMenu>
     </li>
   );
 }
@@ -182,9 +276,7 @@ function ThreadList({
 }
 
 function About({ text, anchor, outdated, code }: { text: string; anchor: Anchor | null; outdated?: boolean; code: boolean }) {
-  const review = useReview().data;
-  const setChatOpen = useChatStore(state => state.setChatOpen);
-  const canJump = anchor !== null && anchor.kind !== "general" && !outdated;
+  const show = useShow(anchor, outdated);
   return (
     <div className="flex flex-wrap items-start gap-2">
       <p className="min-w-0 flex-1 text-sm">
@@ -192,17 +284,8 @@ function About({ text, anchor, outdated, code }: { text: string; anchor: Anchor 
         <span className={cn("[overflow-wrap:anywhere]", code && "font-mono text-sm")}>{text}</span>
         {outdated && <span className="text-danger"> (no longer in the diff since a rebuild)</span>}
       </p>
-      {canJump && (
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-7 px-2"
-          onClick={() => {
-            if (jumpTo(anchor, review)) {
-              setChatOpen(false);
-            }
-          }}
-        >
+      {show && (
+        <Button size="sm" variant="ghost" className="h-7 px-2" onClick={show}>
           <Crosshair />
           Show it
         </Button>
