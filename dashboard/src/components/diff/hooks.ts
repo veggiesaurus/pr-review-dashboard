@@ -41,7 +41,10 @@ function subscribeWide(changed: () => void) {
 export const useWide = () => useSyncExternalStore(subscribeWide, () => matchMedia(WIDE).matches);
 
 // A phone on its side keeps the phone's layout: the tablet's leaves no height to read in, and the switch lost the place.
-const PHONE = "(max-width: 639px), (max-width: 959px) and (max-height: 500px) and (pointer: coarse)";
+// It goes by the screen and not the window, which the keyboard of a small tablet shortens; iOS gives the same two sides
+// either way up, so both are asked.
+const ON_ITS_SIDE = "(max-width: 959px) and (pointer: coarse)";
+const PHONE = `(max-width: 639px), ${ON_ITS_SIDE} and (max-device-width: 500px), ${ON_ITS_SIDE} and (max-device-height: 500px)`;
 
 function subscribePhone(changed: () => void) {
   const query = matchMedia(PHONE);

@@ -15,7 +15,7 @@ export function ContextMenuTrigger(props: ComponentProps<typeof MenuPrimitive.Tr
 const PANEL =
   "data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 z-50 min-w-40 max-w-[calc(100vw-1.5rem)] origin-(--radix-context-menu-content-transform-origin) rounded-lg border bg-popover p-1 font-sans text-popover-foreground text-sm shadow-md data-[state=closed]:animate-out data-[state=open]:animate-in";
 const ITEM =
-  "flex cursor-pointer select-none items-center gap-2 rounded-md px-2 py-1.5 outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground [&_svg]:size-4";
+  "flex cursor-pointer select-none items-center gap-2 rounded-md px-2 py-1.5 outline-none pointer-coarse:min-h-11 data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground [&_svg]:size-4";
 
 export function ContextMenuContent({ className, ...props }: ComponentProps<typeof MenuPrimitive.Content>) {
   return (

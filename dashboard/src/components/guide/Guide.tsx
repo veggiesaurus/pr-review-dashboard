@@ -137,7 +137,8 @@ function SectionView({ layer, shown, count, diagrams }: { layer: number; shown: 
       data-section={index}
       className={cn("grid scroll-mt-16 gap-4 py-6 first:pt-2", !wide && "border-b")}
     >
-      {/* Beside the outline, which already titles the section, the heading is only a divider. */}
+      {/* Beside the outline, which already titles the section, the heading is only a divider. Without it, the line under
+          the heading says the number. */}
       <h2
         className={
           wide
@@ -145,7 +146,7 @@ function SectionView({ layer, shown, count, diagrams }: { layer: number; shown: 
             : "flex items-baseline gap-3 text-balance font-serif text-xl leading-tight tracking-tight"
         }
       >
-        <span className="font-mono text-muted-foreground text-xs">{section.kind === "guide" ? pad2(index + 1) : "·"}</span>
+        {wide && <span className="font-mono text-muted-foreground text-xs">{section.kind === "guide" ? pad2(index + 1) : "·"}</span>}
         {wide ? <span className="min-w-0 truncate">{section.title}</span> : section.title}
         {wide && <span className="h-px flex-1 bg-border" />}
       </h2>

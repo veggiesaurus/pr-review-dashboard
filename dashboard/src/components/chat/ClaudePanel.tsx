@@ -340,7 +340,7 @@ function Pane({ threads, archived, focus }: { threads: ClaudeThread[]; archived:
 }
 
 // The oldest permission prompt the session is stopped at, which the owner may answer here instead of in the terminal.
-function PermissionBar({ info }: { info: PermissionsInfo }) {
+export function PermissionBar({ info }: { info: PermissionsInfo }) {
   const answer = useAnswerPermission();
   const [expanded, setExpanded] = useState(false);
   // The buttons wait a moment after a prompt appears, so a double tap on the last one can't approve this.
@@ -361,7 +361,7 @@ function PermissionBar({ info }: { info: PermissionsInfo }) {
       {prompt.code && (
         <button
           type="button"
-          className={cn("max-w-[28rem] text-left", expanded && "max-w-full")}
+          className={cn("max-w-[min(28rem,100%)] text-left", expanded && "max-w-full")}
           aria-expanded={expanded}
           title={expanded ? "Show less" : "Show all"}
           onClick={() => setExpanded(!expanded)}
@@ -379,7 +379,7 @@ function PermissionBar({ info }: { info: PermissionsInfo }) {
       {prompt.description && <span className="truncate text-muted-foreground">{prompt.description}</span>}
       {rest.length > 0 && <span className="text-muted-foreground">and {rest.length} more</span>}
       {info.answerable ? (
-        <>
+        <span className="flex gap-2">
           <Button
             size="sm"
             disabled={!ready || answer.isPending}
@@ -397,7 +397,7 @@ function PermissionBar({ info }: { info: PermissionsInfo }) {
           >
             Deny
           </Button>
-        </>
+        </span>
       ) : (
         <span className="text-muted-foreground">Answer on this computer or in the terminal.</span>
       )}
@@ -407,7 +407,7 @@ function PermissionBar({ info }: { info: PermissionsInfo }) {
 }
 
 // What the session is up to, as the panel's header and the top bar's button both say it.
-function useClaudeStatus(connected: boolean) {
+export function useClaudeStatus(connected: boolean) {
   const { threads } = useThreads();
   const { data: session } = useSession();
   const owner = useIsOwner();
@@ -532,7 +532,7 @@ export function ClaudePanel({ page = false }: { page?: boolean }) {
       className={cn(
         "flex min-h-0 flex-col bg-card",
         page
-          ? "min-h-[calc(100dvh-7rem)]"
+          ? "-mx-4 -mt-3 min-h-[calc(100dvh-6.125rem)] px-4 pt-3"
           : "motion-drawer fixed top-12 right-0 bottom-0 z-40 w-[min(100vw,var(--panel,28rem))] border-l shadow-lg xl:sticky xl:z-auto xl:h-[calc(100dvh-3rem)] xl:w-auto xl:shadow-none",
       )}
     >

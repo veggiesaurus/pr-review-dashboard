@@ -157,17 +157,21 @@ export function ReviewBlock({ layer }: { layer: number }) {
                 </button>{" "}
               </>
             )}
-            {oneLine(root.text.split("\n")[0] ?? "")} <SeverityBadge message={root} /> <StateBadge state={root.state} />{" "}
-            <FindingBadges message={root} />
-            <button
-              type="button"
-              title="Open this finding's thread"
-              aria-label="Open this finding's thread"
-              className="hit ml-1 inline-flex cursor-pointer align-middle text-muted-foreground hover:text-primary"
-              onClick={() => openThread(root.id)}
-            >
-              <MessagesSquare className="size-3.5" />
-            </button>
+            {oneLine(root.text.split("\n")[0] ?? "")} {/* Kept together, so the button isn't left on a line of its own. */}
+            <span className="inline-flex max-w-full flex-wrap items-center gap-1 align-middle">
+              <SeverityBadge message={root} />
+              <StateBadge state={root.state} />
+              <FindingBadges message={root} />
+              <button
+                type="button"
+                title="Open this finding's thread"
+                aria-label="Open this finding's thread"
+                className="hit ml-1 inline-flex cursor-pointer align-middle text-muted-foreground hover:text-primary"
+                onClick={() => openThread(root.id)}
+              >
+                <MessagesSquare className="size-3.5" />
+              </button>
+            </span>
           </li>
         );
       })}

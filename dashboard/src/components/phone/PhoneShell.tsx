@@ -1,14 +1,15 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileSearch } from "lucide-react";
 import { type ReactNode, type TouchEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Layer } from "shared/payload";
 
-import { ClaudePanel } from "src/components/chat/ClaudePanel";
+import { ClaudePanel, PermissionBar, useClaudeStatus } from "src/components/chat/ClaudePanel";
 import { useChatStore } from "src/components/chat/chat.store";
 import { RebuildButton } from "src/components/chat/RebuildButton";
 import { useThreads } from "src/components/chat/useThreads";
 import { FileCard } from "src/components/diff/FileCard";
 import { FileList } from "src/components/guide/DiffTab";
 import { diagramHomes, SectionText } from "src/components/guide/Guide";
+import { FilterNote, ViewMenu } from "src/components/guide/ViewMenu";
 import { lineCounts, pad2, type ShownSection, shownSections, splitPath } from "src/components/guide/visible";
 import { Overview } from "src/components/overview/Overview";
 import { forgetScroll, restoreScroll, useKeptScroll } from "src/components/phone/keptScroll";
@@ -29,6 +30,9 @@ import { cn } from "src/utils/cn";
 import { indexLayer } from "src/utils/payload";
 
 const TOUCH = "min-h-11";
+// On its side a phone has no height to spare, so there the header scrolls away.
+const HEADER = "sticky top-0 [@media(max-height:500px)]:static";
+const UNDER_HEADER = "top-[49px] [@media(max-height:500px)]:top-0";
 
 // Which of the shown sections the address points into, and which of its files fills the screen: a section by number
 // shows none, and a file, hunk or line opens the file that holds it. With nothing to point at, the first section.
@@ -173,11 +177,17 @@ function FileScreen({
   }
   const key = tickKey(shown, part.id, part.hunks);
   return (
-    <div className="grid content-start gap-3 pb-4">
-      <Button variant="ghost" className={cn("justify-self-start", TOUCH)} onClick={onBack}>
-        <ChevronLeft />
-        {title}
-      </Button>
+    <div className="grid grid-cols-[minmax(0,1fr)] content-start gap-3 pb-4">
+      {/* Stays in view, since a long file scrolls its own name away. */}
+      <div className={cn("sticky z-20 -mx-4 -mt-3 flex items-center gap-2 border-b bg-background pr-4", UNDER_HEADER)}>
+        <Button variant="ghost" className={TOUCH} onClick={onBack}>
+          <ChevronLeft />
+          {title}
+        </Button>
+        <span className="ml-auto min-w-0 truncate font-medium text-sm">
+          {splitPath(indexLayer(shown).files.get(part.id)?.path ?? part.id).name}
+        </span>
+      </div>
       <FileCard layer={layer} file={part.id} hunkIds={part.hunks} section={section} />
       <Button
         className={cn("w-full", TOUCH)}
@@ -216,6 +226,7 @@ function SectionPane({
   if (!shown) {
     return null;
   }
+  const reviewed = sectionTickKeys(shown, part.index).every(ticked);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] content-start gap-4">
       <h2 className="text-balance font-serif text-xl leading-tight">{part.section.title}</h2>
@@ -250,9 +261,25 @@ function SectionPane({
           );
         })}
       </ul>
-      <Button className={cn("w-full", TOUCH)} onClick={onDone}>
-        {last ? "Mark reviewed" : "Mark reviewed, next section"}
+      <Button variant={reviewed ? "outline" : "default"} className={cn("w-full", TOUCH)} onClick={onDone}>
+        {reviewed ? (last ? "Back to the Overview" : "On to the next section") : last ? "Mark reviewed" : "Mark reviewed, next section"}
       </Button>
+    </div>
+  );
+}
+
+// Which part of the change to show, what that leaves, and the way to any file by name.
+function PhoneControls({ layer }: { layer: number }) {
+  const setJump = useViewStore(state => state.setJump);
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
+      <div className="flex items-center gap-3">
+        <ViewMenu layer={layer} />
+        <Button variant="outline" size="icon" className="ml-auto" aria-label="Go to a file" onClick={() => setJump("file")}>
+          <FileSearch />
+        </Button>
+      </div>
+      <FilterNote layer={layer} />
     </div>
   );
 }
@@ -270,6 +297,7 @@ function PhoneChanges({ layer }: { layer: number }) {
   const sections = useMemo(() => (shown ? shownSections(shown, show, formatting) : []), [shown, show, formatting]);
   const homes = useMemo(() => diagramHomes(shown?.diagrams ?? [], sections), [shown, sections]);
   const tab = useViewStore(state => state.tab);
+  const setTab = useViewStore(state => state.setTab);
   // The address says which section or file this is, so the browser's Back goes from a file to its section.
   const { step, file } = useMemo(() => (shown ? placeOf(shown, sections, anchor) : { step: 0, file: null }), [shown, sections, anchor]);
   const placeName = (to: string | null) => formatHash(layer, tab, to ?? `s${(sections[0]?.index ?? 0) + 1}`);
@@ -317,8 +345,13 @@ function PhoneChanges({ layer }: { layer: number }) {
   }
   if (!sections.length) {
     return (
-      <div className="py-4">
-        <FileList layer={layer} />
+      <div className="grid gap-4 pb-4">
+        <PhoneControls layer={layer} />
+        {shown.sections.length ? (
+          <p className="text-muted-foreground text-sm">Nothing in the guide is in this part of the change.</p>
+        ) : (
+          <FileList layer={layer} />
+        )}
       </div>
     );
   }
@@ -368,7 +401,12 @@ function PhoneChanges({ layer }: { layer: number }) {
       onDone={
         position === step
           ? () => {
-              setTicks(sectionTickKeys(shown, current.index), true);
+              const keys = sectionTickKeys(shown, current.index);
+              if (position === sections.length - 1 && keys.every(ticked)) {
+                setTab("overview");
+                return;
+              }
+              setTicks(keys, true);
               move(1);
             }
           : undefined
@@ -385,6 +423,7 @@ function PhoneChanges({ layer }: { layer: number }) {
       className="grid touch-pan-y scroll-mt-16 grid-cols-[minmax(0,1fr)] content-start gap-4 pb-4"
       {...carousel.handlers}
     >
+      <PhoneControls layer={layer} />
       <div className="flex items-center gap-2">
         <Button
           variant="outline"
@@ -499,6 +538,7 @@ export function PhoneShell({ layer }: { layer: number }) {
   const { chatOpen, drawer, focus, setChatOpen, openDrawer } = useChatStore();
   const anchor = useViewStore(state => state.anchor);
   useClaudeHistory();
+  const { prompting, permissions } = useClaudeStatus(useChatStore(state => state.connected));
   const place = chatOpen ? "claude" : tab === "overview" ? "overview" : "changes";
   // Where the reader was in the changes, for coming back to them from the Overview.
   const changes = useRef({ layer, tab: "guide" as typeof tab, anchor: null as string | null });
@@ -522,7 +562,7 @@ export function PhoneShell({ layer }: { layer: number }) {
   return (
     <div className="flex min-h-dvh flex-col">
       {/* The title would only ever show cut short here, and the Overview leads with it in full. */}
-      <header className="sticky top-0 z-30 flex items-center gap-0.5 border-b bg-background/95 py-0.5 pr-2 pl-4 backdrop-blur">
+      <header className={cn("z-30 flex items-center gap-0.5 border-b bg-background/95 py-0.5 pr-2 pl-4 backdrop-blur", HEADER)}>
         {stacked ? (
           // The picker takes what the icons leave, so a long title is cut short rather than squeezing them.
           <div className="flex min-w-0 flex-1">
@@ -545,35 +585,40 @@ export function PhoneShell({ layer }: { layer: number }) {
       <main className="min-w-0 flex-1 overflow-x-clip px-4 pt-3">
         {place === "claude" ? <ClaudePanel page /> : place === "overview" ? <Overview layer={layer} /> : <PhoneChanges layer={layer} />}
       </main>
-      <nav
-        aria-label="Places"
-        className="sticky bottom-0 z-30 flex border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur"
-      >
-        <Place
-          on={place === "overview"}
-          onClick={() => {
-            setChatOpen(false);
-            setTab("overview");
-          }}
-        >
-          Overview
-        </Place>
-        <Place
-          on={place === "changes"}
-          onClick={() => {
-            setChatOpen(false);
-            if (tab === "overview") {
-              useViewStore.setState(changes.current.layer === layer ? changes.current : { tab: "guide", anchor: null });
-            }
-          }}
-        >
-          Changes
-        </Place>
-        <Place on={place === "claude"} onClick={() => openDrawer("chat")}>
-          Claude{open ? ` (${open})` : ""}
-          {yours.length > 0 && <span className="ml-1 inline-block size-2 rounded-full bg-primary" />}
-        </Place>
-      </nav>
+      <div className="sticky bottom-0 z-30">
+        {/* The session is stopped until this is answered, and the Claude place is the only other one that says so. */}
+        {prompting && permissions && place !== "claude" && (
+          <div className="border-t bg-card px-4 py-2">
+            <PermissionBar key={permissions.prompts[0]?.id} info={permissions} />
+          </div>
+        )}
+        <nav aria-label="Places" className="flex border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
+          <Place
+            on={place === "overview"}
+            onClick={() => {
+              setChatOpen(false);
+              setTab("overview");
+            }}
+          >
+            Overview
+          </Place>
+          <Place
+            on={place === "changes"}
+            onClick={() => {
+              setChatOpen(false);
+              if (tab === "overview") {
+                useViewStore.setState(changes.current.layer === layer ? changes.current : { tab: "guide", anchor: null });
+              }
+            }}
+          >
+            Changes
+          </Place>
+          <Place on={place === "claude"} onClick={() => openDrawer("chat")}>
+            Claude{open ? ` (${open})` : ""}
+            {yours.length > 0 && <span className="ml-1 inline-block size-2 rounded-full bg-primary" />}
+          </Place>
+        </nav>
+      </div>
     </div>
   );
 }

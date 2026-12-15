@@ -247,7 +247,7 @@ export function ReadyPill({ layer, icon = false }: { layer: number; icon?: boole
             <span
               aria-hidden
               className={cn(
-                "absolute top-1 right-0.5 min-w-4 rounded-full px-1 font-bold text-[10px] text-white leading-4 ring-2 ring-background",
+                "absolute top-1 right-0.5 min-w-4 rounded-full px-1 font-bold text-[10px] text-background leading-4 ring-2 ring-background",
                 tone,
               )}
             >

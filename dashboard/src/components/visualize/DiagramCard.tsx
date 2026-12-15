@@ -570,7 +570,8 @@ export function DiagramCard({ layer, index }: { layer: number; index: number }) 
       <h3 className="flex items-baseline gap-2">
         <Heading diagram={diagram} />
       </h3>
-      <div className="flex flex-wrap items-center">
+      {/* The first icon lines up with the title, past its button's own padding. */}
+      <div className="-ml-2 pointer-coarse:-ml-3.5 flex flex-wrap items-center">
         <FoldButtons source={sourceOf(diagram)} onFolds={next => shared.setFolds(index, next)} />
         <StepButton layer={layer} index={index} diagram={diagram} onStart={() => startSteps(layer, index, diagram, shared.setFolds)} />
         <button

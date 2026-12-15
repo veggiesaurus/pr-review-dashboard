@@ -73,6 +73,6 @@ export function rangeFromSelection(wrap: HTMLElement) {
     from: Math.min(la.n, lb.n),
     to: Math.max(la.n, lb.n),
     top: rect.bottom - box.top + 4,
-    left: Math.max(0, Math.min(rect.right - box.left + wrap.scrollLeft, wrap.scrollWidth - 180)),
+    left: wrap.scrollLeft + Math.max(0, Math.min(rect.right - box.left, wrap.clientWidth - 180)),
   };
 }

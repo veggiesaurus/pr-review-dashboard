@@ -117,7 +117,7 @@ export function ThemeButton() {
               value={entry.value}
               aria-label={entry.name}
               title={entry.name}
-              className="flex h-8 cursor-pointer items-center justify-center rounded-md border text-muted-foreground outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=checked]:border-primary data-[state=checked]:bg-accent data-[state=checked]:text-foreground"
+              className="flex h-8 cursor-pointer items-center justify-center pointer-coarse:h-11 rounded-md border text-muted-foreground outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=checked]:border-primary data-[state=checked]:bg-accent data-[state=checked]:text-foreground"
             >
               <Icon>{entry.icon}</Icon>
             </RadioGroup.Item>
@@ -135,7 +135,7 @@ export function ThemeButton() {
             <RadioGroup.Item
               key={entry.name}
               value={entry.name}
-              className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-left outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground"
+              className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 pointer-coarse:min-h-11 text-left outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground"
             >
               <Swatch colours={dark ? entry.dark : entry.light} />
               <span className="min-w-0 flex-1 truncate">{entry.title}</span>
