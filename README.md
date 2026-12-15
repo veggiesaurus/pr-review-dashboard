@@ -6,6 +6,11 @@ It's much like Linear's [Guide](https://linear.app/docs/diffs#guides) tab, but i
 
 Once Claude has worked through your notes, press Rebuild and the dashboard shows what's new since the last build, keeping your threads and your ticks on the files that didn't change. Code that only moved shows as a move, CI's lint and type errors sit under their lines, and you can read the diff side by side or one commit at a time.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
+  <img alt="The overview page: a summary of the PR for an exec, its description, what to settle before marking it ready, and its checks" src="docs/screenshots/overview.png">
+</picture>
+
 ## Install
 
 ```
@@ -56,6 +61,48 @@ Two things are per review, and off unless you ask for them when you ask for the 
 
 A small local server in `dashboard/` serves the page and passes messages between it and the session that started it. Notes and chat take markdown and pasted or dropped screenshots, and the page shows you when the session is stuck at a permission prompt, and you can allow or deny it there from this machine or your phone, though not through the share link. You can also ask Claude for a code review from the page, then fix or dismiss each finding there; findings are checked again after a rebuild, and so are threads left open on the change. A fix says where the change is and what was run to check it, and each thread shows whose turn it is. Claude can carry out the guide's things to try by hand too, and what happened shows under each step, with a screenshot where one helps. Where your checkout differs from what was pushed, you can preview your local code in place and revert a change. You can post a message to a thread for everyone on the review without sending it to Claude. `@` mentions the owner or a guest, who gets a card and a Mentions group in their notes. Typing `:` and a couple of letters picks an emoji, and `/` lists the skills Claude can run, so you can ask for `/code-review` without knowing the exact name. If messages sit unheard for 30 seconds, the server nudges the session to listen again. Threads and reviewed ticks are kept in a SQLite file between builds and across restarts. `dashboard/README.md` has the details.
 
+Changes are read a section at a time, with the explanation beside the diff and comments, notes and answers under their lines:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/changes-by-section-dark.png">
+  <img alt="A section's explanation beside the diff of its first file, with a GitHub comment and two threads with Claude under their lines" src="docs/screenshots/changes-by-section.png">
+</picture>
+
+The overview lists what to settle before marking the PR ready:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ready-check-dark.png">
+  <img alt="The ready check: Claude's review findings, flagged lines, CI annotations, mismatches with the description, sections to read closely and things to try by hand" src="docs/screenshots/ready-check.png">
+</picture>
+
+Diagrams mark what's new and what changed, and pointing at a part shows its code:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/diagram-sequence-dark.png">
+  <img alt="A sequence diagram of paying for a cart, with the new steps in green and the changed ones in blue" src="docs/screenshots/diagram-sequence.png">
+</picture>
+
+A finding from Claude's review sits on its line, with a patch where it has one:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/claude-finding-dark.png">
+  <img alt="A high severity finding with a proposed patch, and buttons to fix it, reply or dismiss it" src="docs/screenshots/claude-finding.png">
+</picture>
+
+When Claude needs a decision from you, it asks in the thread:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/claude-question-dark.png">
+  <img alt="A thread in the Claude panel where Claude answers a question, then asks which of two fixes to make" src="docs/screenshots/claude-question.png">
+</picture>
+
+The page works on a phone too:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-dark.png">
+  <img alt="Four phone screens: the overview, a section, a file's diff and the list of threads" src="docs/screenshots/phone.png">
+</picture>
+
 ## Sharing
 
 You can open a running review to teammates over a link, so they can read the guide, chat and see Claude's answers. Their page shows which sections you've reviewed, folds the routine ones you've read, and lists where a second look matters. Press Share in the page's header, or ask Claude. The dashboard starts a Cloudflare quick tunnel and shows a link to send them.
@@ -69,9 +116,19 @@ You can open a running review to teammates over a link, so they can read the gui
 
 Guests see every thread on the review, including ones from before you shared. Claude answers their questions and reads the repo for them, but asks you before it does anything else for a guest. The details are in `dashboard/README.md`.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/share-dark.png">
+  <img alt="The Share popover, with the link, a guest waiting to be let in with their 4-digit code, and one already signed in" src="docs/screenshots/share.png">
+</picture>
+
 ## Stacks
 
 Ask for a review of any PR in a stack and you get one page for every layer. It says what each layer does in the stack, and what only shows across it, such as code a later layer rewrites. The layers come from the open PRs' base branches, so stacks made with [gh-stack](https://github.com/github/gh-stack), [Graphite](https://graphite.dev) or by hand all work, with no checkout. That's why it needs `gh`, and why each layer has to be an open PR in the same repo. Where two open PRs build on the same one, it stops there, so ask from the top PR of the branch you want.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/stack-dark.png">
+  <img alt="A stack of three PRs, with what each one does and what to fix across them" src="docs/screenshots/stack.png">
+</picture>
 
 ## Requirements
 
