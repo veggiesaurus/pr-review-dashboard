@@ -101,7 +101,7 @@ export function JumpTo({ layer }: { layer: number }) {
                 onClick={() => choose(item)}
                 onMouseMove={() => setAt(index)}
                 className={cn(
-                  "flex w-full cursor-pointer items-baseline gap-2 truncate rounded-md px-2 py-1.5 text-left text-sm",
+                  "flex w-full cursor-pointer items-baseline gap-2 truncate rounded-md px-2 py-1.5 text-left text-sm pointer-coarse:py-3",
                   index === chosen && "bg-muted",
                 )}
               >

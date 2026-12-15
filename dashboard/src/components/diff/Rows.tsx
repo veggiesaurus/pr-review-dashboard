@@ -78,16 +78,17 @@ export function Half({ row, old, anchor, tone, segments, marks, fresh, selected,
         data-ln=""
         {...data}
         className={cn(
-          "relative select-none whitespace-nowrap pr-1.5 pl-2.5 text-right align-top text-muted-foreground",
+          // Stays put while a long line scrolls sideways, so its colours can't be see-through.
+          "sticky left-0 z-[1] select-none whitespace-nowrap pr-1.5 pl-2.5 text-right align-top text-muted-foreground",
           // The wide gutter leaves room for the +, which a touch screen never shows.
           !split && "w-[1%] min-w-[4.25rem] max-sm:min-w-[2.5rem] max-sm:pl-1",
           right && "border-l",
-          fill,
+          tone === "moved" ? "bg-[color-mix(in_oklab,var(--primary)_8%,var(--card))]" : fill || "bg-card",
           anchor && "cursor-pointer",
           tone === "noise" && "before:absolute before:left-1 before:text-[9.5px] before:tracking-wide before:content-['fmt']",
           fresh && "shadow-[inset_2px_0_0_var(--primary)]",
           threaded && "shadow-[inset_3px_0_0_var(--warning)]",
-          selected && "bg-primary/20 text-foreground",
+          selected && "bg-[color-mix(in_oklab,var(--primary)_20%,var(--card))] text-foreground",
         )}
       >
         {anchor && (
@@ -134,7 +135,6 @@ export function Half({ row, old, anchor, tone, segments, marks, fresh, selected,
         data-ident={changed && tone !== "noise" && hasNames(file) ? "" : undefined}
         className={cn(
           "align-top [&_mark]:rounded-[2px] [&_mark]:text-inherit data-hot:cursor-pointer",
-          // On a phone a long line wraps rather than running off the side of the card.
           split ? "whitespace-pre-wrap pr-3 [overflow-wrap:anywhere]" : "whitespace-pre pr-6",
           fill,
           sign === "+" ? "[&_mark]:bg-diff-add-edge" : "[&_mark]:bg-diff-del-edge",
@@ -197,10 +197,9 @@ function LocalRows({ edits }: { edits: LocalEdit[] | undefined }) {
         <td
           className={cn(
             // The same box as a numbered cell, so previewing doesn't move the columns.
-            "relative select-none whitespace-nowrap pr-1.5 pl-2.5 align-top shadow-[inset_2px_0_0_var(--primary)]",
+            "sticky left-0 z-[1] select-none whitespace-nowrap bg-[color-mix(in_oklab,var(--primary)_8%,var(--card))] pr-1.5 pl-2.5 align-top shadow-[inset_2px_0_0_var(--primary)]",
             !split && "w-[1%] min-w-[4.25rem] max-sm:min-w-[2.5rem] max-sm:pl-1",
             split && "border-l",
-            fill,
           )}
         >
           {i === 0 && (

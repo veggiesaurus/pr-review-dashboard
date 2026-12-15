@@ -6,14 +6,15 @@ import { Prose } from "src/components/links/Prose";
 import { Summary } from "src/components/ui/disclosure";
 import { useGithub } from "src/queries/live.query";
 import { useViewStore } from "src/store/view.store";
+import { cn } from "src/utils/cn";
 import { ago, fullDate } from "src/utils/dates";
 
 const LINEAR_KEY = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 const LINK = "text-primary hover:underline";
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+function Row({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
   return (
-    <div className="grid gap-0.5">
+    <div className={cn("grid content-start gap-0.5", className)}>
       <dt className="text-muted-foreground text-xs">{label}</dt>
       <dd className="min-w-0 [overflow-wrap:anywhere]">{children}</dd>
     </div>
@@ -110,7 +111,7 @@ function Commits({ layer }: { layer: Layer }) {
                 {owning.has(index) && (
                   <button
                     type="button"
-                    className="ml-2 cursor-pointer text-muted-foreground text-xs hover:text-primary hover:underline"
+                    className="hit ml-2 cursor-pointer text-muted-foreground text-xs hover:text-primary hover:underline"
                     onClick={() => {
                       setShow({ kind: "commit", index });
                       setTab("guide");
@@ -133,7 +134,7 @@ function Commits({ layer }: { layer: Layer }) {
   );
 }
 
-// The PR's facts, one above another to suit the narrow status column: where it is, when it was opened, who wrote it,
+// The PR's facts, one above another in the narrow status column and three across a tablet: where it is, when it was opened, who wrote it,
 // the branches, the commits and the issues it names.
 export function PrDetails({ layer }: { layer: Layer }) {
   const { meta } = layer;
@@ -143,7 +144,10 @@ export function PrDetails({ layer }: { layer: Layer }) {
   const linked = new Set(meta.issues.map(issue => issue.ref.toUpperCase()));
   const unlinked = layer.issueKeys.filter(key => !linked.has(key));
   return (
-    <dl className="grid gap-3 rounded-lg border bg-card p-4 text-sm shadow-xs" aria-label="Pull request">
+    <dl
+      className="grid gap-3 rounded-lg border bg-card p-4 text-sm shadow-xs sm:max-lg:grid-cols-3 sm:max-lg:gap-x-6"
+      aria-label="Pull request"
+    >
       {ref && (
         <Row label={meta.number ? "Pull request" : "Repository"}>
           {meta.url?.startsWith("https://") ? (
@@ -167,7 +171,7 @@ export function PrDetails({ layer }: { layer: Layer }) {
         </span>
       </Row>
       {meta.commits.length > 0 && (
-        <Row label="Commits">
+        <Row label="Commits" className="sm:max-lg:col-span-2">
           <Commits layer={layer} />
         </Row>
       )}

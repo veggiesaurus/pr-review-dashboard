@@ -153,7 +153,7 @@ export function ViewMenu({ layer }: { layer: number }) {
         ]}
       />
       <label
-        className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground text-sm"
+        className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground text-sm pointer-coarse:min-h-11"
         title="Show formatting-only changes, dimmed"
       >
         <input type="checkbox" checked={formatting} onChange={event => setFormatting(event.target.checked)} className="accent-primary" />
@@ -190,7 +190,7 @@ export function FilterNote({ layer }: { layer: number }) {
       <button
         type="button"
         onClick={() => setShow({ kind: "all" })}
-        className="cursor-pointer text-primary underline underline-offset-3 hover:decoration-2"
+        className="hit cursor-pointer text-primary underline underline-offset-3 hover:decoration-2"
       >
         Show everything
       </button>

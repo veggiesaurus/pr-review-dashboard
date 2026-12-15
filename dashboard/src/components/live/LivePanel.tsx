@@ -297,8 +297,14 @@ export function LivePanel({ layer }: { layer: number }) {
   };
 
   return (
-    <section className="grid gap-4 rounded-lg border bg-card p-4 shadow-xs" aria-label="Live from GitHub and Linear">
-      <div className="flex items-center gap-2">
+    <section
+      className={cn(
+        "grid gap-4 rounded-lg border bg-card p-4 shadow-xs",
+        issueKeys.length > 0 && "sm:max-lg:grid-cols-2 sm:max-lg:gap-x-8",
+      )}
+      aria-label="Live from GitHub and Linear"
+    >
+      <div className="flex items-center gap-2 sm:max-lg:col-span-full">
         <h2 className="min-w-0 flex-1 text-balance font-serif text-base leading-tight">
           Live from GitHub{issueKeys.length > 0 ? " and Linear" : ""}
         </h2>
@@ -334,39 +340,41 @@ export function LivePanel({ layer }: { layer: number }) {
         </div>
       </div>
 
-      {!github && <p className="text-muted-foreground text-sm">This review has no pull request behind it.</p>}
-      {github && isPending && <p className="motion-loading text-muted-foreground text-sm">Asking GitHub…</p>}
-      {live?.error && <p className="text-danger text-sm">Couldn't read this from GitHub: {live.error}</p>}
+      <div className="grid min-w-0 content-start gap-4">
+        {!github && <p className="text-muted-foreground text-sm">This review has no pull request behind it.</p>}
+        {github && isPending && <p className="motion-loading text-muted-foreground text-sm">Asking GitHub…</p>}
+        {live?.error && <p className="text-danger text-sm">Couldn't read this from GitHub: {live.error}</p>}
 
-      {pr && (
-        <>
-          <MovedNotice pr={pr} layer={layer} />
-          {/* The branches are in the PR's facts just above, so only the state and how it merges are said here. */}
-          <div className="flex items-baseline gap-2 text-sm">
-            <Badge tone={pr.isDraft ? "neutral" : (STATE_TONES[pr.state] ?? "neutral")} className="shrink-0">
-              {pr.isDraft ? "Draft" : pr.state.toLowerCase()}
-            </Badge>
-            {merge && <span className={cn("min-w-0 font-medium", merge.tone)}>{merge.text}</span>}
-          </div>
-          <Checks live={live} layer={layer} />
-          <Reviewers pr={pr} />
-          <div className="grid gap-2 border-t pt-3">
-            {owner && <NotifySwitch />}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="w-fit text-muted-foreground text-xs">Checked {ago(live.at)}</span>
-              </TooltipTrigger>
-              <TooltipContent>
-                {fullDate(live.at)}. The server asks again every 20 seconds while checks run and every few minutes once they settle, only
-                while this page is open.
-              </TooltipContent>
-            </Tooltip>
-          </div>
-        </>
-      )}
+        {pr && (
+          <>
+            <MovedNotice pr={pr} layer={layer} />
+            {/* The branches are in the PR's facts just above, so only the state and how it merges are said here. */}
+            <div className="flex items-baseline gap-2 text-sm">
+              <Badge tone={pr.isDraft ? "neutral" : (STATE_TONES[pr.state] ?? "neutral")} className="shrink-0">
+                {pr.isDraft ? "Draft" : pr.state.toLowerCase()}
+              </Badge>
+              {merge && <span className={cn("min-w-0 font-medium", merge.tone)}>{merge.text}</span>}
+            </div>
+            <Checks live={live} layer={layer} />
+            <Reviewers pr={pr} />
+            <div className="grid gap-2 border-t pt-3">
+              {owner && <NotifySwitch />}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="w-fit text-muted-foreground text-xs">Checked {ago(live.at)}</span>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {fullDate(live.at)}. The server asks again every 20 seconds while checks run and every few minutes once they settle, only
+                  while this page is open.
+                </TooltipContent>
+              </Tooltip>
+            </div>
+          </>
+        )}
+      </div>
 
       {issueKeys.length > 0 && (
-        <div className="grid gap-2">
+        <div className="grid min-w-0 content-start gap-2 sm:max-lg:[&>*]:border-t-0 sm:max-lg:[&>*]:pt-0">
           {issueKeys.map(key => (
             <LinearCard key={key} issueKey={key} enabled={linear} />
           ))}

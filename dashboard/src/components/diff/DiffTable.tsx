@@ -198,9 +198,36 @@ export function DiffTable({ layer, file, hunks, section, changed = NONE_CHANGED 
 
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
+  // A text selection across lines of one hunk offers a note on those lines.
+  const offer = useRef(() => {});
+  offer.current = () => {
+    const found = wrap.current ? rangeFromSelection(wrap.current) : null;
+    setPick(
+      found && { anchor: rangeAnchor(layer.id, file.id, found.hunk, found.side, found.from, found.to), top: found.top, left: found.left },
+    );
+  };
+
+  // A finger drags the selection's handles, which ends in no mouseup. The wait also outlasts a tap on the offer, which
+  // drops the selection before it clicks.
+  useEffect(() => {
+    if (!matchMedia("(pointer: coarse)").matches) {
+      return;
+    }
+    let timer = 0;
+    const look = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => offer.current(), 400);
+    };
+    document.addEventListener("selectionchange", look);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("selectionchange", look);
+    };
+  }, []);
+
   // The offer goes when the selection does.
   useEffect(() => {
-    if (!pick) {
+    if (!pick || matchMedia("(pointer: coarse)").matches) {
       return;
     }
     const gone = () => {
@@ -226,17 +253,10 @@ export function DiffTable({ layer, file, hunks, section, changed = NONE_CHANGED 
     }
   };
 
-  // A text selection across lines of one hunk offers a note on those lines.
   const onMouseUp = () => {
-    if (drag) {
-      return;
+    if (!drag) {
+      requestAnimationFrame(() => offer.current());
     }
-    requestAnimationFrame(() => {
-      const found = wrap.current ? rangeFromSelection(wrap.current) : null;
-      setPick(
-        found && { anchor: rangeAnchor(layer.id, file.id, found.hunk, found.side, found.from, found.to), top: found.top, left: found.left },
-      );
-    });
   };
 
   const onMouseMove = (event: MouseEvent) => {
@@ -384,7 +404,7 @@ export function DiffTable({ layer, file, hunks, section, changed = NONE_CHANGED 
               window.getSelection()?.removeAllRanges();
             }}
             style={{ top: pick.top, left: pick.left }}
-            className="absolute z-10 cursor-pointer rounded-md border bg-popover px-2 py-1 font-sans text-popover-foreground text-xs shadow-md hover:text-primary"
+            className="absolute z-10 cursor-pointer whitespace-nowrap rounded-md border bg-popover px-2 py-1 font-sans text-popover-foreground text-xs shadow-md pointer-coarse:mt-5 pointer-coarse:min-h-11 hover:text-primary"
           >
             Note on lines {pick.anchor.line} to {pick.anchor.endLine ?? pick.anchor.line}
           </button>

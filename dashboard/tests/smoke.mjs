@@ -1020,7 +1020,7 @@ try {
   await page.getByRole("radio", { name: "Only the first" }).check();
   await page
     .locator("form", { has: page.getByRole("radio", { name: "Only the first" }) })
-    .getByRole("button", { name: "Reply", exact: true })
+    .getByRole("button", { name: "Answer", exact: true })
     .click();
   await check(
     "a question's answer goes back to the thread as the user's follow-up",
@@ -1527,6 +1527,20 @@ try {
     "a phone shows one section at a time",
     async () => [await count(SECTION), await page.getByText(/^Section 1 of \d+$/).count()],
     ([sections, step]) => sections === 1 && step === 1,
+  );
+  await page.getByRole("combobox", { name: "Which part of the change to show" }).click();
+  await page.getByRole("option").nth(2).click();
+  const everything = page.getByRole("button", { name: "Show everything" });
+  await check("a phone says when it shows one commit", () => everything.count());
+  await everything.click();
+  await check("and goes back to the whole change", () => page.getByText(/^Section 1 of \d+$/).count());
+  // The session stops at a permission prompt, so a phone shows it wherever the reader is.
+  await asSession("permissions", { tool: "Bash", input: { command: "ls" }, deadline: new Date(Date.now() + 60_000).toISOString() });
+  await page.getByRole("button", { name: /^Allow/ }).click();
+  await check(
+    "a permission prompt shows over the changes on a phone, and is answered there",
+    () => page.getByRole("button", { name: /^Allow/ }).count(),
+    n => n === 0,
   );
   // The first card was ticked above and folds, so the file opened is one that isn't.
   const unread = page.getByRole("list", { name: "Open a file" }).getByRole("button").filter({ hasNotText: "✓" }).first();
