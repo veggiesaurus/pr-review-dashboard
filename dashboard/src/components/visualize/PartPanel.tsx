@@ -7,7 +7,7 @@ import type { HunkLine, Layer } from "shared/payload";
 import { AskClaude } from "src/components/chat/AskClaude";
 import { Composer } from "src/components/chat/Composer";
 import { CodeText } from "src/components/diff/CodeText";
-import { useHighlighter } from "src/components/diff/hooks";
+import { useHighlighter, usePhone } from "src/components/diff/hooks";
 import { excerptStart, HUNK_LINES } from "src/components/visualize/excerpt";
 import { useSource } from "src/queries/live.query";
 import { useViewStore } from "src/store/view.store";
@@ -94,7 +94,7 @@ function HunkCode({ layer, layers, target, label }: { layer: Layer; layers: Laye
     return <Where note="is no longer in the diff">{target.hunk}</Where>;
   }
   const open = (
-    <button type="button" className="cursor-pointer text-primary hover:underline" onClick={() => goTo(layer.id, target.hunk)}>
+    <button type="button" className="hit cursor-pointer text-primary hover:underline" onClick={() => goTo(layer.id, target.hunk)}>
       Open in the diff
     </button>
   );
@@ -191,6 +191,8 @@ export function PartPanel({
   // pinned all of them and a way to close it. The question box is at its foot either way.
   card?: { pinned: boolean };
 }) {
+  // A phone's card has no height for the box as well as the code, so there it is a button that opens one.
+  const box = !usePhone() && card !== undefined;
   const links = card && !card.pinned ? part.code.slice(0, 2) : part.code;
   return (
     <section
@@ -217,7 +219,7 @@ export function PartPanel({
             type="button"
             aria-label="Close"
             onClick={onClose}
-            className="grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="hit grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <X className="size-4" />
           </button>
@@ -243,13 +245,13 @@ export function PartPanel({
         <p className="text-muted-foreground text-xs">and {part.code.length - links.length} more, once it is pinned with a click</p>
       )}
       {part.code.length === 0 && <p className="text-muted-foreground text-xs">No code is linked to this.</p>}
-      {card && (
+      {box && (
         <div className="sticky bottom-0 -mx-3 -mb-3 border-t bg-popover">
           <Composer anchor={{ kind: "diagram", layer: layer.id, index, part: part.id }} bare autoFocus={false} />
         </div>
       )}
-      <footer className={cn("flex flex-wrap items-center gap-4", card && !fold && "hidden")}>
-        {!card && <AskClaude anchor={{ kind: "diagram", layer: layer.id, index, part: part.id }} label="Ask Claude about this" />}
+      <footer className={cn("flex flex-wrap items-center gap-4", box && !fold && "hidden")}>
+        {!box && <AskClaude anchor={{ kind: "diagram", layer: layer.id, index, part: part.id }} label="Ask Claude about this" />}
         {fold && (
           <button
             type="button"

@@ -1529,7 +1529,12 @@ try {
     ([sections, step]) => sections === 1 && step === 1,
   );
   // The first card was ticked above and folds, so the file opened is one that isn't.
-  await page.getByRole("list", { name: "Open a file" }).getByRole("button").filter({ hasNotText: "✓" }).first().click();
+  const unread = page.getByRole("list", { name: "Open a file" }).getByRole("button").filter({ hasNotText: "✓" }).first();
+  await unread.evaluate(row => row.scrollIntoView({ block: "center" }));
+  // Where the row is on the screen, as a diagram drawn above it late moves it down the page.
+  const rowTop = () => unread.evaluate(row => (scrollY > 0 ? Math.round(row.getBoundingClientRect().top) : null));
+  const left = await rowTop();
+  await unread.click();
   const backToSection = page.getByRole("button", { name: "Section 01", exact: true });
   await check(
     "a file opens on the whole screen, with a way back to its section",
@@ -1546,7 +1551,21 @@ try {
     n => n === 1,
   );
   await phoneNote.getByRole("button", { name: "Delete" }).click();
+  await places.getByRole("button", { name: /^Claude/ }).click();
+  await places.getByRole("button", { name: "Changes", exact: true }).click();
+  await check("a look at Claude leaves the file open", () => backToSection.count());
   await backToSection.click();
+  await page.goBack();
+  await check("the browser's Back retraces those steps, here to the file", () => backToSection.count());
+  await page.goBack();
+  await check("and from Claude's entries", () => threadList().count());
+  await page.goBack();
+  await page.goBack();
+  await check(
+    "and from a file to its section, where the reader left it",
+    async () => [await page.getByText(/^Section 1 of \d+$/).count(), await rowTop()],
+    ([section, top]) => section === 1 && left !== null && top !== null && Math.abs(top - left) <= 1,
+  );
   await page.getByRole("button", { name: "Next section", exact: true }).click();
   await check("Next section steps to the next one", () => page.getByText(/^Section 2 of \d+$/).count());
   await places.getByRole("button", { name: /^Claude/ }).click();

@@ -297,14 +297,16 @@ export function ReadyCheck({ layer }: { layer: number }) {
           const { answer, waiting } = evidence[index] ?? {};
           return (
             <li key={step} className="-ml-5 flex list-none items-start gap-2">
-              <input
-                type="checkbox"
-                data-tick="try"
-                checked={ticked(tryKey(step))}
-                onChange={event => setTicks([tryKey(step)], event.target.checked)}
-                aria-label={`Tried step ${index + 1}`}
-                className="motion-tick mt-1 accent-primary"
-              />
+              <label className="hit mt-1 flex shrink-0 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-tick="try"
+                  checked={ticked(tryKey(step))}
+                  onChange={event => setTicks([tryKey(step)], event.target.checked)}
+                  aria-label={`Tried step ${index + 1}`}
+                  className="motion-tick accent-primary"
+                />
+              </label>
               <div className="min-w-0">
                 <span className={cn(ticked(tryKey(step)) && "text-muted-foreground")}>
                   <Prose text={step} layer={layer} />

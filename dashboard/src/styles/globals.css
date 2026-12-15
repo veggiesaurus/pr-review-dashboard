@@ -73,6 +73,36 @@
   box-shadow: inset 3px 0 0 var(--motion-bar);
 }
 
+/* Safari on a phone or tablet zooms the page into a box whose text is under 16px. Outside the layers, to win over the
+   boxes' own sizes. */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  [contenteditable="true"] {
+    font-size: 1rem;
+  }
+  input:is([type="checkbox"], [type="radio"]) {
+    width: 1.125rem;
+    height: 1.125rem;
+  }
+}
+
+/* A small button's room for a finger, without moving what is around it. Not for one placed with absolute. */
+@utility hit {
+  @media (pointer: coarse) {
+    position: relative;
+    &::before {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: max(100%, 2.25rem);
+      height: max(100%, 2.25rem);
+      translate: -50% -50%;
+    }
+  }
+}
+
 /* Takes the hue of --tint and keeps its lightness inside the theme's range. */
 .tint {
   color: oklch(from var(--tint) clamp(var(--tint-min-l), l, var(--tint-max-l)) c h);

@@ -146,7 +146,7 @@ export function ChipRow({ chips, small, className }: { chips: Chip[]; small?: bo
           tone={TONES[chip.tone]}
           title={chip.title}
           data-status={chip.status}
-          className={cn(small && "px-1.5 py-px text-xs", chip.status && "motion-status")}
+          className={cn("max-w-full whitespace-normal", small && "px-1.5 py-px text-xs", chip.status && "motion-status")}
         >
           {chip.status === "pending" && <span aria-hidden className="motion-pending size-1.5 rounded-full bg-current" />}
           {chip.label}

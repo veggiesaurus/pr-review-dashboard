@@ -40,7 +40,8 @@ function subscribeWide(changed: () => void) {
 // Split view needs the room; below 860px the page stays unified, as the template does.
 export const useWide = () => useSyncExternalStore(subscribeWide, () => matchMedia(WIDE).matches);
 
-const PHONE = "(max-width: 639px)";
+// A phone on its side keeps the phone's layout: the tablet's leaves no height to read in, and the switch lost the place.
+const PHONE = "(max-width: 639px), (max-width: 959px) and (max-height: 500px) and (pointer: coarse)";
 
 function subscribePhone(changed: () => void) {
   const query = matchMedia(PHONE);
@@ -48,7 +49,8 @@ function subscribePhone(changed: () => void) {
   return () => query.removeEventListener("change", changed);
 }
 
-export const usePhone = () => useSyncExternalStore(subscribePhone, () => matchMedia(PHONE).matches);
+export const isPhone = () => matchMedia(PHONE).matches;
+export const usePhone = () => useSyncExternalStore(subscribePhone, isPhone);
 
 const onNear = new WeakMap<Element, () => void>();
 let observer: IntersectionObserver | null = null;

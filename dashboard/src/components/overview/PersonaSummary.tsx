@@ -60,7 +60,7 @@ export function PersonaSummary({ summary, personas, layer }: { summary: Summary;
         label="Written for"
         value={reader}
         onChange={setReader}
-        className="max-w-full justify-self-start overflow-x-auto [scrollbar-width:none]"
+        className="max-w-full justify-self-start overflow-x-auto [scrollbar-width:none] max-[390px]:w-full max-[390px]:[&>button]:flex-auto max-[390px]:[&>button]:px-1"
         segments={shown.map(({ id, name }) => ({ value: id, label: name }))}
       />
       <div className="grid gap-2.5 text-base leading-relaxed" aria-live="polite" data-summary-text>

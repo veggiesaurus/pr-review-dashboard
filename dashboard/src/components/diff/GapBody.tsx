@@ -28,7 +28,7 @@ function Step({ label, onClick, children }: { label: string; onClick: () => void
       onClick={onClick}
       title={label}
       aria-label={label}
-      className="grid size-5 cursor-pointer place-items-center rounded hover:bg-background hover:text-primary [&_svg]:size-3.5"
+      className="grid size-5 cursor-pointer place-items-center rounded pointer-coarse:size-9 hover:bg-background hover:text-primary [&_svg]:size-3.5"
     >
       {children}
     </button>
@@ -221,7 +221,7 @@ export const GapBody = memo(function GapBody({ gap, hunk, prev, marks, composer,
           type="button"
           onClick={() => reveal("all")}
           title="Show all of them"
-          className="ml-0.5 inline-flex cursor-pointer items-center gap-1 hover:text-primary [&_svg]:size-3.5"
+          className="ml-0.5 inline-flex cursor-pointer items-center gap-1 pointer-coarse:min-h-9 hover:text-primary [&_svg]:size-3.5"
         >
           {remaining <= STEP && <ChevronsUpDown />}
           {label}

@@ -379,7 +379,7 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
             setToggled(true);
           }}
           aria-expanded={open}
-          className="inline-flex cursor-pointer items-center gap-1 font-medium text-foreground/80 hover:text-foreground"
+          className="hit inline-flex cursor-pointer items-center gap-1 font-medium text-foreground/80 hover:text-foreground"
         >
           <Toggle className="size-3.5" />
           {finding

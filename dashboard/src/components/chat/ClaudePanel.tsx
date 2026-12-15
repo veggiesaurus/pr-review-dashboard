@@ -228,7 +228,7 @@ function ThreadList({
               {owner && (
                 <button
                   type="button"
-                  className="ml-auto cursor-pointer hover:text-foreground"
+                  className="hit ml-auto cursor-pointer hover:text-foreground"
                   title={`Archive every thread of review ${n}`}
                   aria-label={`Archive every thread of review ${n}`}
                   disabled={archiveReview.isPending}

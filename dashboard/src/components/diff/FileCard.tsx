@@ -161,7 +161,7 @@ export function FileCard({
           onClick={() => setOpen(!open)}
           aria-expanded={open}
           aria-label={open ? `Collapse ${file.path}` : `Expand ${file.path}`}
-          className="grid size-6 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-background hover:text-foreground"
+          className="hit grid size-6 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-background hover:text-foreground"
         >
           <ChevronDown className={cn("size-4 transition-transform", !open && "-rotate-90")} />
         </button>

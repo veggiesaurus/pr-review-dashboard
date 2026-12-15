@@ -298,36 +298,40 @@ export function LivePanel({ layer }: { layer: number }) {
 
   return (
     <section className="grid gap-4 rounded-lg border bg-card p-4 shadow-xs" aria-label="Live from GitHub and Linear">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="mr-auto font-serif text-base">Live from GitHub{issueKeys.length > 0 ? " and Linear" : ""}</h2>
-        {pr?.previews.map((preview, i) => (
-          <a
-            key={preview.url}
-            href={preview.url}
-            target="_blank"
-            rel="noreferrer"
-            title={preview.url}
-            className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 font-medium text-xs hover:bg-accent pointer-coarse:h-11",
-              i > 0 && "font-normal text-muted-foreground",
-            )}
-          >
-            <ExternalLink className="size-3.5" />
-            {i === 0 ? "Preview" : preview.label}
-          </a>
-        ))}
-        {github && (
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={refresh}
-            disabled={refreshing}
-            aria-label="Ask GitHub again"
-            title="Ask GitHub again"
-          >
-            <RefreshCw className={cn(refreshing && "motion-safe:animate-spin")} />
-          </Button>
-        )}
+      <div className="flex items-center gap-2">
+        <h2 className="min-w-0 flex-1 text-balance font-serif text-base leading-tight">
+          Live from GitHub{issueKeys.length > 0 ? " and Linear" : ""}
+        </h2>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {pr?.previews.map((preview, i) => (
+            <a
+              key={preview.url}
+              href={preview.url}
+              target="_blank"
+              rel="noreferrer"
+              title={preview.url}
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 font-medium text-xs hover:bg-accent pointer-coarse:h-11",
+                i > 0 && "font-normal text-muted-foreground",
+              )}
+            >
+              <ExternalLink className="size-3.5" />
+              {i === 0 ? "Preview" : preview.label}
+            </a>
+          ))}
+          {github && (
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={refresh}
+              disabled={refreshing}
+              aria-label="Ask GitHub again"
+              title="Ask GitHub again"
+            >
+              <RefreshCw className={cn(refreshing && "motion-safe:animate-spin")} />
+            </Button>
+          )}
+        </div>
       </div>
 
       {!github && <p className="text-muted-foreground text-sm">This review has no pull request behind it.</p>}
