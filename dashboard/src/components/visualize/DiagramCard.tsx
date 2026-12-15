@@ -6,6 +6,7 @@ import type { Diagram, Layer } from "shared/payload";
 import { AskClaude } from "src/components/chat/AskClaude";
 import { useChatStore } from "src/components/chat/chat.store";
 import { useThreadsAbout } from "src/components/chat/useThreads";
+import { usePhone } from "src/components/diff/hooks";
 import { LINK, Prose } from "src/components/links/Prose";
 import { Badge } from "src/components/ui/badge";
 import { Dialog, DialogContent, DialogTitle } from "src/components/ui/dialog";
@@ -428,9 +429,12 @@ function Drawing({
         )}
         {model && !part && !stepped && (
           <p className="pt-2 text-center text-muted-foreground text-xs">
-            {side
-              ? "Click any part to see what it is and its code."
-              : "Point at any part to see what it is and its code; click to keep it open."}
+            <span className="pointer-coarse:hidden">
+              {side
+                ? "Click any part to see what it is and its code."
+                : "Point at any part to see what it is and its code; click to keep it open."}
+            </span>
+            <span className="hidden pointer-coarse:inline">Tap any part to see what it is and its code.</span>
           </p>
         )}
       </div>
@@ -458,6 +462,7 @@ function Viewer({
   ...shared
 }: Shared & { index: number | null; onIndex: (index: number) => void; onClose: () => void }) {
   const { layer, diagrams, setFolds } = shared;
+  const phone = usePhone();
   const diagram = index === null ? undefined : diagrams[index];
   const many = diagrams.length > 1;
   const step = (by: number) => index !== null && onIndex((index + by + diagrams.length) % diagrams.length);
@@ -473,7 +478,7 @@ function Viewer({
         aria-describedby={undefined}
         onKeyDown={onKeyDown}
         data-viewer
-        className="flex h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none flex-col gap-0 overflow-hidden bg-card p-0"
+        className="flex h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none flex-col gap-0 overflow-hidden bg-card p-0 max-lg:h-dvh max-lg:max-h-none max-lg:w-screen max-lg:rounded-none max-lg:border-0"
       >
         {diagram && index !== null && (
           <>
@@ -522,7 +527,8 @@ function Viewer({
                 <Legend diagram={diagram} />
               </div>
               <div className="pt-2">
-                <Drawing {...shared} index={index} fit="width" side />
+                {/* The whole of a wide drawing on a phone would be too small to read, so there it scrolls. */}
+                <Drawing {...shared} index={index} fit={phone ? "card" : "width"} side />
               </div>
             </div>
           </>

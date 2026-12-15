@@ -917,6 +917,26 @@ try {
     () => threadList().locator("summary").count(),
     n => n === 0,
   );
+  await allThreads();
+  await threadList()
+    .getByRole("button", { name: /Is this safe to merge/ })
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
+  await check(
+    "a thread archives from its row's context menu, without being opened",
+    () => threadList().locator("summary").textContent(),
+    text => text === "Archived (1)",
+  );
+  await threadList().locator("summary").click();
+  await threadList()
+    .getByRole("button", { name: /Is this safe to merge/ })
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Unarchive" }).click();
+  await check(
+    "and comes back from it too",
+    () => threadList().locator("summary").count(),
+    n => n === 0,
+  );
   await page.keyboard.press("Escape");
 
   // A review asked for from the page. The test plays the session: it hands back two findings and a recommendation.
@@ -1081,6 +1101,22 @@ try {
     () => found.textContent(),
     text => text?.includes("Fix recommended (1)"),
   );
+  await panel().getByRole("button", { name: "All threads" }).click();
+  const findingRow = threadList().getByRole("button", { name: /The prefix is hard-coded/ });
+  await findingRow.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Fix this" }).click();
+  await check(
+    "Fix this in a finding's context menu asks for it, without opening the thread",
+    async () => [(await said()).at(-1), await findingRow.count()],
+    ([last, listed]) => last?.text === "Fix this." && last.replyTo === hardcoded.id && listed === 1,
+  );
+  await findingRow.click({ button: "right" });
+  await check(
+    "and the menu stops offering it while Claude has it",
+    () => page.getByRole("menuitem").allInnerTexts(),
+    items => items.includes("Archive") && !items.includes("Fix this") && !items.includes("Dismiss"),
+  );
+  await page.keyboard.press("Escape");
   await asSession("replies", { replyTo: hardcoded.id, state: "declined", text: "Left as it is: the prefix lives in one place." });
   await check(
     "a finding Claude declines is no longer open or one to act on",
@@ -1493,7 +1529,12 @@ try {
     ([sections, step]) => sections === 1 && step === 1,
   );
   // The first card was ticked above and folds, so the file opened is one that isn't.
-  await page.getByRole("list", { name: "Open a file" }).getByRole("button").filter({ hasNotText: "✓" }).first().click();
+  const unread = page.getByRole("list", { name: "Open a file" }).getByRole("button").filter({ hasNotText: "✓" }).first();
+  await unread.evaluate(row => row.scrollIntoView({ block: "center" }));
+  // Where the row is on the screen, as a diagram drawn above it late moves it down the page.
+  const rowTop = () => unread.evaluate(row => (scrollY > 0 ? Math.round(row.getBoundingClientRect().top) : null));
+  const left = await rowTop();
+  await unread.click();
   const backToSection = page.getByRole("button", { name: "Section 01", exact: true });
   await check(
     "a file opens on the whole screen, with a way back to its section",
@@ -1510,7 +1551,21 @@ try {
     n => n === 1,
   );
   await phoneNote.getByRole("button", { name: "Delete" }).click();
+  await places.getByRole("button", { name: /^Claude/ }).click();
+  await places.getByRole("button", { name: "Changes", exact: true }).click();
+  await check("a look at Claude leaves the file open", () => backToSection.count());
   await backToSection.click();
+  await page.goBack();
+  await check("the browser's Back retraces those steps, here to the file", () => backToSection.count());
+  await page.goBack();
+  await check("and from Claude's entries", () => threadList().count());
+  await page.goBack();
+  await page.goBack();
+  await check(
+    "and from a file to its section, where the reader left it",
+    async () => [await page.getByText(/^Section 1 of \d+$/).count(), await rowTop()],
+    ([section, top]) => section === 1 && left !== null && top !== null && Math.abs(top - left) <= 1,
+  );
   await page.getByRole("button", { name: "Next section", exact: true }).click();
   await check("Next section steps to the next one", () => page.getByText(/^Section 2 of \d+$/).count());
   await places.getByRole("button", { name: /^Claude/ }).click();

@@ -163,7 +163,7 @@ export function ReviewBlock({ layer }: { layer: number }) {
               type="button"
               title="Open this finding's thread"
               aria-label="Open this finding's thread"
-              className="ml-1 inline-flex cursor-pointer align-middle text-muted-foreground hover:text-primary"
+              className="hit ml-1 inline-flex cursor-pointer align-middle text-muted-foreground hover:text-primary"
               onClick={() => openThread(root.id)}
             >
               <MessagesSquare className="size-3.5" />

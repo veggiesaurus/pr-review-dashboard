@@ -45,7 +45,7 @@ export function AskClaude({
       onClick={click}
       title={label ? title : undefined}
       aria-label={title}
-      className={cn("inline-flex cursor-pointer items-center gap-1 text-muted-foreground text-xs hover:text-primary", className)}
+      className={cn("hit inline-flex cursor-pointer items-center gap-1 text-muted-foreground text-xs hover:text-primary", className)}
     >
       {threads.length ? <MessagesSquare className="size-3.5 text-primary" /> : <MessageSquarePlus className="size-3.5" />}
       {label}

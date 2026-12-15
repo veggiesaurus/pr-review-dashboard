@@ -12,6 +12,7 @@ import { Screenshots } from "src/components/chat/Screenshots";
 import { ClaudeThreadBlock, DraftEditor, layerOf, StateBadge } from "src/components/chat/ThreadBlock";
 import { TurnBadge } from "src/components/chat/Turn";
 import { type ClaudeThread, mentionsOf, unread, useThreads } from "src/components/chat/useThreads";
+import { usePhone } from "src/components/diff/hooks";
 import { MessageText } from "src/components/links/Markdown";
 import { Badge } from "src/components/ui/badge";
 import { Button } from "src/components/ui/button";
@@ -41,6 +42,8 @@ const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digi
 // A note's location, which jumps there unless a rebuild took it away.
 function Where({ note }: { note: Message }) {
   const review = useReview().data;
+  const phone = usePhone();
+  const setChatOpen = useChatStore(state => state.setChatOpen);
   const label = shortLabel(note.anchor);
   const face = onCode(note.anchor) ? "font-mono text-xs" : "text-sm";
   if (note.anchor.outdated || note.anchor.kind === "general") {
@@ -49,7 +52,12 @@ function Where({ note }: { note: Message }) {
   return (
     <button
       type="button"
-      onClick={() => jumpTo(note.anchor, review)}
+      onClick={() => {
+        // On a phone the panel is the whole screen, over what this jumps to.
+        if (jumpTo(note.anchor, review) && phone) {
+          setChatOpen(false);
+        }
+      }}
       className={cn("min-w-0 cursor-pointer text-left text-primary hover:underline [overflow-wrap:anywhere]", face)}
     >
       {label}
@@ -88,11 +96,19 @@ function DraftItem({ note, pick }: { note: Message; pick: boolean }) {
         )}
         {note.posted && <Badge tone="outline">{note.posted.pending ? "On GitHub, pending" : "On GitHub"}</Badge>}
         {!editing && (
-          <span className="ml-auto flex gap-3 text-xs">
-            <button type="button" onClick={() => setEditing(true)} className="cursor-pointer text-muted-foreground hover:text-foreground">
+          <span className="ml-auto flex gap-3 text-xs pointer-coarse:gap-6 pointer-coarse:text-sm">
+            <button
+              type="button"
+              onClick={() => setEditing(true)}
+              className="hit cursor-pointer text-muted-foreground hover:text-foreground"
+            >
               Edit
             </button>
-            <button type="button" onClick={() => remove.mutate(note.id)} className="cursor-pointer text-muted-foreground hover:text-danger">
+            <button
+              type="button"
+              onClick={() => remove.mutate(note.id)}
+              className="hit cursor-pointer text-muted-foreground hover:text-danger"
+            >
               Delete
             </button>
           </span>
@@ -125,7 +141,7 @@ function SentItem({ thread, pick, dot }: { thread: ClaudeThread; pick: boolean; 
           onClick={() => setOpen(!open)}
           aria-expanded={open}
           aria-label={open ? "Hide the thread" : "Show the thread"}
-          className="cursor-pointer text-muted-foreground hover:text-foreground"
+          className="hit cursor-pointer text-muted-foreground hover:text-foreground"
         >
           <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
         </button>

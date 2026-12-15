@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { type ReactNode, type TouchEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { Layer } from "shared/payload";
 
 import { ClaudePanel } from "src/components/chat/ClaudePanel";
 import { useChatStore } from "src/components/chat/chat.store";
@@ -10,6 +11,7 @@ import { FileList } from "src/components/guide/DiffTab";
 import { diagramHomes, SectionText } from "src/components/guide/Guide";
 import { lineCounts, pad2, type ShownSection, shownSections, splitPath } from "src/components/guide/visible";
 import { Overview } from "src/components/overview/Overview";
+import { forgetScroll, restoreScroll, useKeptScroll } from "src/components/phone/keptScroll";
 import { ReadyPill } from "src/components/ready/ReadyChips";
 import { ShutdownButton } from "src/components/ShutdownButton";
 import { ShareButton } from "src/components/share/ShareButton";
@@ -22,27 +24,37 @@ import { useLayer, useReview } from "src/queries/review.query";
 import { useSetTicks, useTicks } from "src/queries/ticks.query";
 import { sectionTickKeys, tickKey } from "src/store/ticks.store";
 import { useViewStore } from "src/store/view.store";
-import { parseTarget, sectionElementId } from "src/utils/anchors";
+import { anchorKey, formatHash, parseTarget, sectionElementId } from "src/utils/anchors";
 import { cn } from "src/utils/cn";
 import { indexLayer } from "src/utils/payload";
 
 const TOUCH = "min-h-11";
 
-// The section a jump points into: a section by number, or the first section holding a hunk or file.
-function sectionOf(layer: ReturnType<typeof useLayer>, anchor: string | null) {
+// Which of the shown sections the address points into, and which of its files fills the screen: a section by number
+// shows none, and a file, hunk or line opens the file that holds it. With nothing to point at, the first section.
+function placeOf(layer: Layer, sections: ShownSection[], anchor: string | null): { step: number; file: number | null } {
   const target = anchor ? parseTarget(anchor) : null;
-  if (!layer || !target) {
-    return undefined;
+  if (!target?.file) {
+    return {
+      step: Math.max(
+        0,
+        sections.findIndex(section => section.index === target?.section),
+      ),
+      file: null,
+    };
   }
-  if (target.section !== undefined) {
-    return target.section;
-  }
-  const { owner } = indexLayer(layer);
-  if (target.hunk) {
-    return owner.get(target.hunk);
-  }
-  const at = layer.sections.findIndex(section => section.files.some(part => part.id === target.file));
-  return at < 0 ? undefined : at;
+  // A file can be split across sections, so a line goes by the hunk that holds it.
+  const side = target.line?.startsWith("L") ? 1 : 2;
+  const hunk =
+    target.hunk ??
+    indexLayer(layer)
+      .files.get(target.file)
+      ?.hunks.find(({ lines }) => target.line && lines.some(line => line[side] === Number(target.line?.slice(1))))?.id;
+  const find = (holds: (part: ShownSection["parts"][number]) => boolean) => {
+    const step = sections.findIndex(section => section.parts.some(holds));
+    return step < 0 ? null : { step, file: sections[step]?.parts.findIndex(holds) ?? null };
+  };
+  return (hunk && find(part => part.hunks.includes(hunk))) || find(part => part.id === target.file) || { step: 0, file: null };
 }
 
 // Whether a touch began on something that scrolls sideways itself (a wide diagram, the readers' switch), which keeps
@@ -257,9 +269,16 @@ function PhoneChanges({ layer }: { layer: number }) {
   const setTicks = useSetTicks();
   const sections = useMemo(() => (shown ? shownSections(shown, show, formatting) : []), [shown, show, formatting]);
   const homes = useMemo(() => diagramHomes(shown?.diagrams ?? [], sections), [shown, sections]);
-  const [file, setFile] = useState<number | null>(null);
-  const jumped = sectionOf(shown, anchor);
-  const [at, setAt] = useState(0);
+  const tab = useViewStore(state => state.tab);
+  // The address says which section or file this is, so the browser's Back goes from a file to its section.
+  const { step, file } = useMemo(() => (shown ? placeOf(shown, sections, anchor) : { step: 0, file: null }), [shown, sections, anchor]);
+  const placeName = (to: string | null) => formatHash(layer, tab, to ?? `s${(sections[0]?.index ?? 0) + 1}`);
+  const place = placeName(anchor);
+  useKeptScroll(place);
+  const open = (to: string) => {
+    forgetScroll(placeName(to));
+    setAnchor(to);
+  };
   // Whether the neighbours are drawn beside the section, and how far down to draw them so that their tops show
   // where the reader is looking when the section has been scrolled.
   const [peek, setPeek] = useState<number | null>(null);
@@ -267,25 +286,18 @@ function PhoneChanges({ layer }: { layer: number }) {
   const keep = useRef<number | null>(null);
   // The side the next section slides in from, when the arrows bring it rather than a drag.
   const enter = useRef<1 | -1 | null>(null);
-  // A jump from elsewhere (a link, the ready check, a thread's Show it) opens the section it points into.
-  useEffect(() => {
-    const step = sections.findIndex(section => section.index === jumped);
-    if (step >= 0) {
-      setAt(step);
-      setFile(null);
-    }
-  }, [jumped, sections]);
-  // A file or a section brought by the arrows starts at its top; one dragged in stays where it was dragged to.
+  // A file or a section brought by the arrows starts at its top, and one come back to is where it was left; one dragged
+  // in stays where it was dragged to.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the scroll is to happen whenever these change
   useLayoutEffect(() => {
     if (keep.current === null) {
-      window.scrollTo(0, 0);
+      restoreScroll(place);
     } else {
       window.scrollBy(0, keep.current);
       keep.current = null;
     }
     setPeek(null);
-  }, [file, at]);
+  }, [file, step]);
   // Hooks come before the returns below, so the swipe asks and calls whichever step is current.
   const steps = useRef<{ can: (by: 1 | -1) => boolean; move: (by: 1 | -1, dragged: boolean) => void }>({
     can: () => false,
@@ -310,7 +322,6 @@ function PhoneChanges({ layer }: { layer: number }) {
       </div>
     );
   }
-  const step = Math.min(at, sections.length - 1);
   const current = sections[step];
   if (!current) {
     return null;
@@ -321,13 +332,19 @@ function PhoneChanges({ layer }: { layer: number }) {
     if (next) {
       enter.current = dragged ? null : by;
       keep.current = dragged ? -(peek ?? 0) : null;
-      setFile(null);
       // Not a jump: a jump scrolls the section's top under the header, arrows and all.
-      setAnchor(`s${next.index + 1}`);
+      open(`s${next.index + 1}`);
     }
   };
   steps.current = { can: by => Boolean(sections[step + by]), move };
   const title = current.section.kind === "guide" ? `Section ${pad2(current.index + 1)}` : current.section.title;
+  // A file split across sections has its own hunks in each, so the first of them names the part.
+  const openFile = (index: number) => {
+    const part = current.parts[index];
+    if (part) {
+      open(part.hunks[0] ?? part.id);
+    }
+  };
   if (file !== null && current.parts[file]) {
     return (
       <FileScreen
@@ -335,8 +352,8 @@ function PhoneChanges({ layer }: { layer: number }) {
         title={title}
         part={current.parts[file]}
         section={current.index}
-        onBack={() => setFile(null)}
-        onNext={file + 1 < current.parts.length ? () => setFile(file + 1) : null}
+        onBack={() => setAnchor(`s${current.index + 1}`)}
+        onNext={file + 1 < current.parts.length ? () => openFile(file + 1) : null}
       />
     );
   }
@@ -347,7 +364,7 @@ function PhoneChanges({ layer }: { layer: number }) {
       count={count}
       diagrams={homes.get(part.index) ?? []}
       last={position === sections.length - 1}
-      onOpen={position === step ? setFile : undefined}
+      onOpen={position === step ? openFile : undefined}
       onDone={
         position === step
           ? () => {
@@ -427,6 +444,34 @@ function PhoneChanges({ layer }: { layer: number }) {
   );
 }
 
+// Claude covers the page without changing the address, so it gets an entry of its own for Back to leave it by.
+function useClaudeHistory() {
+  const chatOpen = useChatStore(state => state.chatOpen);
+  const setChatOpen = useChatStore(state => state.setChatOpen);
+  const started = useRef(false);
+  useEffect(() => {
+    if (!started.current) {
+      started.current = true;
+      // A reload on Claude stays there.
+      if (history.state?.claude) {
+        setChatOpen(true);
+      }
+    } else if (Boolean(history.state?.claude) !== chatOpen) {
+      history.pushState({ visited: true, claude: chatOpen }, "", location.hash);
+    }
+  }, [chatOpen, setChatOpen]);
+  useEffect(() => {
+    const follow = () => setChatOpen(Boolean(history.state?.claude));
+    // Each place is put back where it was left, which the browser's own try at it would undo.
+    history.scrollRestoration = "manual";
+    window.addEventListener("popstate", follow);
+    return () => {
+      history.scrollRestoration = "auto";
+      window.removeEventListener("popstate", follow);
+    };
+  }, [setChatOpen]);
+}
+
 function Place({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button
@@ -451,13 +496,29 @@ export function PhoneShell({ layer }: { layer: number }) {
   const owner = useIsOwner();
   const tab = useViewStore(state => state.tab);
   const setTab = useViewStore(state => state.setTab);
-  const { chatOpen, setChatOpen, openDrawer } = useChatStore();
+  const { chatOpen, drawer, focus, setChatOpen, openDrawer } = useChatStore();
+  const anchor = useViewStore(state => state.anchor);
+  useClaudeHistory();
+  const place = chatOpen ? "claude" : tab === "overview" ? "overview" : "changes";
+  // Where the reader was in the changes, for coming back to them from the Overview.
+  const changes = useRef({ layer, tab: "guide" as typeof tab, anchor: null as string | null });
+  if (tab !== "overview") {
+    changes.current = { layer, tab, anchor };
+  }
+  const about = focus === null ? "" : focus.kind === "thread" ? focus.id : anchorKey(focus.anchor);
+  // PhoneChanges keeps its own, by section and file.
+  const name = place === "changes" ? null : place === "claude" ? `claude/${drawer}/${about}` : formatHash(layer, "overview");
+  useKeptScroll(name);
+  useLayoutEffect(() => {
+    if (name !== null) {
+      restoreScroll(name);
+    }
+  }, [name]);
   const { threads, yours } = useThreads();
   if (!shown) {
     return null;
   }
   const open = threads.filter(t => t.root.status !== "draft" && !t.root.resolved).length;
-  const place = chatOpen ? "claude" : tab === "overview" ? "overview" : "changes";
   return (
     <div className="flex min-h-dvh flex-col">
       {/* The title would only ever show cut short here, and the Overview leads with it in full. */}
@@ -501,7 +562,9 @@ export function PhoneShell({ layer }: { layer: number }) {
           on={place === "changes"}
           onClick={() => {
             setChatOpen(false);
-            setTab("guide");
+            if (tab === "overview") {
+              useViewStore.setState(changes.current.layer === layer ? changes.current : { tab: "guide", anchor: null });
+            }
           }}
         >
           Changes

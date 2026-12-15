@@ -43,7 +43,7 @@ export function ReviewedTick({
   }, [partly]);
 
   return (
-    <label className={cn("inline-flex cursor-pointer select-none items-center gap-1.5 text-muted-foreground text-xs", className)}>
+    <label className={cn("hit inline-flex cursor-pointer select-none items-center gap-1.5 text-muted-foreground text-xs", className)}>
       <input
         ref={box}
         type="checkbox"

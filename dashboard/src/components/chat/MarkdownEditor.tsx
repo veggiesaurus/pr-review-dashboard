@@ -11,7 +11,7 @@ import { useEffect, useRef } from "react";
 import type { Person, Skill } from "shared/messages";
 
 import { emojiNow, loadEmoji, matchEmoji } from "src/components/chat/emoji";
-import { outsideCode, suggestRender } from "src/components/chat/suggest";
+import { onScreen, outsideCode, suggestRender } from "src/components/chat/suggest";
 import { PersonFace } from "src/components/links/Github";
 import { useMe } from "src/queries/me.query";
 import { usePeople } from "src/queries/people.query";
@@ -112,6 +112,7 @@ const EmojiPicker = Extension.create({
             .focus()
             .insertContentAt(range, props.emoji ?? "")
             .run(),
+        floatingUi: onScreen,
         render: suggestRender(emojiRow, "Emoji"),
       }),
     ];
@@ -172,6 +173,7 @@ export function MarkdownEditor({
               .map(person => ({ id: String(person.id), label: person.login || person.name || "", person }))
               .filter(item => item.label !== "" && item.label.toLowerCase().startsWith(query.toLowerCase()))
               .slice(0, 8),
+          floatingUi: onScreen,
           render: suggestRender(mentionRow, "People"),
         },
       }),
@@ -189,6 +191,7 @@ export function MarkdownEditor({
               allow: outsideCode,
               items: ({ query }) => matchSkills(latest.current.skills, query),
               command: ({ editor, range, props }) => editor.chain().focus().insertContentAt(range, `/${props.name} `).run(),
+              floatingUi: onScreen,
               render: suggestRender(skillRow, "Skills"),
             }),
           ];

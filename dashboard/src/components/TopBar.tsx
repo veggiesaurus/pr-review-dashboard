@@ -38,7 +38,10 @@ export function PageActions({ owner }: { owner: boolean }) {
     <span className="flex shrink-0 items-center gap-0.5">
       {owner && <ShareButton />}
       {owner && <RebuildButton />}
-      <KeysHelp />
+      {/* A small touch screen gives its room to the rest; ? still opens the keys. */}
+      <span className="max-[860px]:pointer-coarse:hidden">
+        <KeysHelp />
+      </span>
       <ThemeButton />
       {owner && <ShutdownButton />}
     </span>
@@ -80,7 +83,7 @@ export function TopBar({ layer }: { layer: number }) {
           </a>
         ) : null}
         {!stacked && (
-          <h1 className="min-w-32 flex-1 truncate font-serif text-base" title={meta.title}>
+          <h1 className="min-w-32 flex-1 truncate font-serif text-base max-[860px]:min-w-0 max-[700px]:sr-only" title={meta.title}>
             <Prose text={meta.title || "Untitled review"} layer={layer} />
           </h1>
         )}
@@ -93,6 +96,7 @@ export function TopBar({ layer }: { layer: number }) {
         <Segmented
           tabs
           label="Views"
+          className="max-[700px]:ml-auto"
           value={tab === "overview" ? "overview" : "changes"}
           onChange={value => setTab(value === "overview" ? "overview" : changes.current)}
           segments={[
@@ -107,7 +111,9 @@ export function TopBar({ layer }: { layer: number }) {
             <ViewMenu layer={layer} />
           </span>
         )}
-        <Avatars people={others} size="sm" />
+        <span className="flex shrink-0 empty:hidden max-[700px]:hidden">
+          <Avatars people={others} size="sm" />
+        </span>
         <ClaudeButton />
         <PageActions owner={owner} />
       </div>

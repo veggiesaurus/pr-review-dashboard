@@ -16,7 +16,7 @@ export function SuggestList<T>({ id, label, items, active, row, pick }: ListProp
       id={id}
       role="listbox"
       aria-label={label}
-      className="grid min-w-48 max-w-80 gap-0.5 rounded-lg border bg-popover p-1 font-sans text-popover-foreground text-sm shadow-md"
+      className="grid min-w-48 max-w-[min(20rem,calc(100vw-1.5rem))] gap-0.5 rounded-lg border bg-popover p-1 font-sans text-popover-foreground text-sm shadow-md"
     >
       {items.map((item, i) => (
         <button
@@ -51,6 +51,20 @@ const LINKS = ["aria-expanded", "aria-controls", "aria-activedescendant"];
 export const outsideCode = ({ state, range }: { state: EditorState; range: { from: number; to: number } }) =>
   state.doc.resolve(range.from).parent.type.name !== "codeBlock" &&
   !(state.schema.marks.code && state.doc.rangeHasMark(range.from, range.to, state.schema.marks.code));
+
+const EDGE = 12;
+
+// Slides the list along so that it stays on the screen when the cursor is near an edge.
+export const onScreen = {
+  middleware: [
+    {
+      name: "onScreen",
+      fn: ({ x, rects }: { x: number; rects: { floating: { width: number } } }) => ({
+        x: Math.max(EDGE, Math.min(x, document.documentElement.clientWidth - rects.floating.width - EDGE)),
+      }),
+    },
+  ],
+};
 
 // A suggestion's items under the cursor: arrow keys move, Enter or Tab picks, Escape closes.
 export function suggestRender<T>(row: (item: T) => ReactNode, label: string): SuggestionOptions<T, T>["render"] {

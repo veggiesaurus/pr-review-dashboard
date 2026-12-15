@@ -1,6 +1,7 @@
 import type { Layer, ReviewResponse, SummaryReader } from "shared/payload";
 import { formattingOnly, hits } from "src/components/guide/visible";
-import { clearFlash, findTarget, parseTarget, reveal, type Tab, type Target } from "src/utils/anchors";
+import { forgetScroll } from "src/components/phone/keptScroll";
+import { clearFlash, findTarget, formatHash, parseTarget, reveal, type Tab, type Target } from "src/utils/anchors";
 import { indexLayer } from "src/utils/payload";
 import { create } from "zustand";
 
@@ -243,6 +244,7 @@ export const useViewStore = create<ViewState>((set, get) => ({
     if (shown && !formatting && formattingHides(shown, target, tab)) {
       patch.formatting = true;
     }
+    forgetScroll(formatHash(to, tab, patch.anchor));
     set(patch);
     const sameLayer = target.layer === null || target.layer === layer;
     revealWhenDrawn(to, target, before.layer !== to || before.tab !== tab, tab === "guide" && sameLayer ? section : undefined);
