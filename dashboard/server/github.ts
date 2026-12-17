@@ -8,6 +8,7 @@ import type {
   GithubPerson,
   GithubRefInfo,
   GithubRefResponse,
+  PrArtifact,
   Preview,
   Reviewer,
   ReviewState,
@@ -414,6 +415,7 @@ export function parseLive(stdout: string, builtSha: string | null, avatars: Avat
       previews: previews(raw.body ?? "", comments, deployments),
     },
     checks: toChecks(commit?.statusCheckRollup?.contexts.nodes ?? []),
+    artifacts: [],
     error: null,
     at: new Date().toISOString(),
   };
@@ -454,6 +456,47 @@ async function behindBy(runner: Runner, cwd: string, repo: string, base: string,
   }
 }
 
+const artifactsSchema = z.array(
+  z.object({
+    number: z.number().int().positive(),
+    name: z.string(),
+    type: z.string().nullish(),
+    body: z.string().nullish(),
+    commit_oid: z.string().nullish(),
+    creator: userSchema.nullish(),
+    updated_at: z.string().nullish(),
+  }),
+);
+
+// The reports attached to the PR. GitHub lists only the head commit's unless asked for all. They are in preview, so an
+// answer that can't be read is the same as none. ponytail: the first 100, page through them if a PR ever has more.
+async function artifacts(
+  runner: Runner,
+  cwd: string,
+  repo: string,
+  number: number,
+  prUrl: string,
+  avatars: Avatars,
+): Promise<PrArtifact[]> {
+  try {
+    const path = `repos/${repo}/pulls/${number}/artifacts?commit_oid=all&per_page=100`;
+    const result = await runner(["gh", "api", path, "--jq", 'map(if .type == "embedded_html" then .body = null else . end)'], cwd);
+    const found = artifactsSchema.safeParse(parseJson(result.stdout));
+    return (found.success ? found.data : []).map(raw => ({
+      number: raw.number,
+      name: raw.name,
+      url: `${prUrl}/artifacts/${raw.number}`,
+      body: raw.type && raw.type !== "generic" ? null : (raw.body ?? ""),
+      // REST writes an app's login with a [bot] that GraphQL leaves off.
+      author: person(raw.creator && { login: raw.creator.login.replace(/\[bot\]$/, "") }, avatars),
+      updatedAt: raw.updated_at ?? null,
+      commit: raw.commit_oid ?? null,
+    }));
+  } catch {
+    return [];
+  }
+}
+
 const expected = (name: string): Check => ({
   name,
   bucket: "expected",
@@ -472,7 +515,7 @@ export async function githubLive(
   required: string[] = [],
 ): Promise<GithubLive> {
   const { repo, number, headSha } = layer.meta;
-  const empty = (error: string): GithubLive => ({ pr: null, checks: [], error, at: new Date().toISOString() });
+  const empty = (error: string): GithubLive => ({ pr: null, checks: [], artifacts: [], error, at: new Date().toISOString() });
   if (!repo || !REPO.test(repo) || !number) {
     return empty("This review doesn't say which pull request it is.");
   }
@@ -482,8 +525,12 @@ export async function githubLive(
   if (!live) {
     return empty(failure(result, "gh couldn't read the pull request").message);
   }
-  if (live.pr?.mergeState === "BEHIND") {
-    live.pr.behindBy = await behindBy(runner, cwd, repo, live.pr.base, live.pr.headSha);
+  if (live.pr) {
+    const { mergeState, base, headSha: head, url } = live.pr;
+    [live.pr.behindBy, live.artifacts] = await Promise.all([
+      mergeState === "BEHIND" ? behindBy(runner, cwd, repo, base, head) : null,
+      artifacts(runner, cwd, repo, number, url, avatars),
+    ]);
   }
   if (live.pr?.state === "OPEN") {
     const reported = new Set(live.checks.map(check => check.name));
@@ -620,6 +667,7 @@ export const fingerprint = (live: GithubLive) =>
   JSON.stringify({
     pr: live.pr,
     error: live.error,
+    artifacts: live.artifacts,
     checks: [...live.checks].sort((a, b) => `${a.workflow}/${a.name}`.localeCompare(`${b.workflow}/${b.name}`)),
   });
 

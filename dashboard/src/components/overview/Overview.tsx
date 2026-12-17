@@ -1,6 +1,7 @@
 import { Markdown } from "src/components/links/Markdown";
 import { Prose } from "src/components/links/Prose";
 import { LivePanel } from "src/components/live/LivePanel";
+import { Artifacts } from "src/components/overview/Artifacts";
 import { PersonaSummary } from "src/components/overview/PersonaSummary";
 import { PrDetails } from "src/components/overview/PrDetails";
 import { ReadyCheck } from "src/components/ready/ReadyCheck";
@@ -35,6 +36,7 @@ export function Overview({ layer }: { layer: number }) {
             )}
           </div>
         </section>
+        <Artifacts layer={shown} />
         <div className="sm:max-lg:order-2">
           <ReadyCheck layer={layer} />
         </div>

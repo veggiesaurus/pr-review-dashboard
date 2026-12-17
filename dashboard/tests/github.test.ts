@@ -8,6 +8,8 @@ import { limited } from "../server/routes/github";
 import type { GithubLive } from "../shared/live";
 import { loaded } from "./helpers";
 
+const ARTIFACTS = "api repos/acme/shop/pulls/12/artifacts?commit_oid=all&per_page=100 --jq";
+
 type Run = { name: string; status: string; conclusion?: string };
 
 const HEAD = "a".repeat(40);
@@ -77,6 +79,10 @@ function rig(script: (call: number) => { stdout?: unknown; stderr?: string; code
   let now = 0;
   let watching = true;
   const runner: Runner = async cmd => {
+    // Each poll reads the artifacts too; calls counts the polls.
+    if (cmd.slice(1, 4).join(" ") === ARTIFACTS && cmd.length === 5) {
+      return { code: 0, stdout: "[]", stderr: "" };
+    }
     calls.push(cmd);
     const { stdout, stderr = "", code = 0 } = script(calls.length);
     return { code, stdout: stdout === undefined ? "" : JSON.stringify(stdout), stderr };
@@ -237,6 +243,53 @@ describe("the CI poller", () => {
       ["build", "fail"],
       ["lint", "pass"],
     ]);
+  });
+
+  test("lists the PR's artifacts, older commits' included, with Markdown to read here and HTML only as a link", async () => {
+    const creator = { login: "github-actions[bot]", id: 1 };
+    let listed: unknown = [{ number: 1, name: "Coverage", type: "generic", body: "# 91%", commit_oid: "c".repeat(40), creator }];
+    const runner: Runner = async cmd => ({
+      code: 0,
+      stdout: JSON.stringify(cmd.slice(1, 4).join(" ") === ARTIFACTS ? listed : answer(settled)),
+      stderr: "",
+    });
+    const review = new Review(loaded(), async () => loaded());
+    const changes: GithubLive[] = [];
+    const poller = new Poller({
+      review,
+      cwd: "/nowhere",
+      runner,
+      watching: () => true,
+      avatars: new Map(),
+      onChange: (_layer, _before, after) => changes.push(after),
+    });
+    const layer = review.response.layers[0];
+    if (!layer) {
+      throw new Error("no layer");
+    }
+    await poller.get(layer, true);
+    expect(changes).toHaveLength(0);
+
+    listed = [...(listed as unknown[]), { number: 2, name: "Visual diff", type: "embedded_html", body: "<script>alert(1)</script>" }];
+    await poller.get(layer, true);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]?.artifacts).toMatchObject([
+      {
+        name: "Coverage",
+        body: "# 91%",
+        commit: "c".repeat(40),
+        author: { login: "github-actions" },
+        url: "https://github.com/acme/shop/pull/12/artifacts/1",
+      },
+      { name: "Visual diff", body: null, commit: null, author: null, url: "https://github.com/acme/shop/pull/12/artifacts/2" },
+    ]);
+
+    // Still in preview: an answer in another shape hides the list and nothing else.
+    listed = { message: "Not Found", status: "404" };
+    const live = await poller.get(layer, true);
+    expect(live.artifacts).toEqual([]);
+    expect(live.error).toBeNull();
+    expect(live.checks).toHaveLength(2);
   });
 
   test("the session hears once when a check fails and once when the run finishes, naming the check and its link", async () => {
