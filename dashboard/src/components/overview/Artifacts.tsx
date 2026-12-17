@@ -65,7 +65,7 @@ export function Artifacts({ layer }: { layer: Layer }) {
               </Summary>
               <div className="mt-3 pl-5">
                 {artifact.body.trim() ? (
-                  <Markdown source={artifact.body} layer={layer.id} />
+                  <Markdown source={artifact.body} layer={layer.id} uploads />
                 ) : (
                   <p className="text-muted-foreground text-sm">Nothing in it.</p>
                 )}

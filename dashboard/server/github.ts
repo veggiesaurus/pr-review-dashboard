@@ -14,9 +14,10 @@ import type {
   ReviewState,
 } from "../shared/live";
 import type { Layer } from "../shared/payload";
-import { REPO, type Ref } from "../shared/refs";
+import { REPO, type Ref, uploadUrl } from "../shared/refs";
 import { parseJson, type RunResult, run } from "./exec";
 import { flat } from "./format";
+import { fetchAvatar } from "./linear";
 import type { Review } from "./review";
 
 export type Runner = (cmd: string[], cwd: string, timeoutMs?: number) => Promise<RunResult>;
@@ -247,6 +248,21 @@ const MAX_PREVIEWS = 5;
 // GitHub's pictures come from its avatar hosts only, every hop.
 export const isGithubAvatarHost = (host: string) =>
   host === "avatars.githubusercontent.com" || host.endsWith(".githubusercontent.com") || host === "github.com";
+
+// Where GitHub keeps the files pasted into it, every hop.
+const isGithubUploadHost = (host: string) =>
+  host === "github.com" ||
+  host.endsWith(".githubusercontent.com") ||
+  /^github-production-user-asset-[0-9a-z]+\.s3\.amazonaws\.com$/.test(host);
+// GitHub's own limit on a picture.
+const MAX_UPLOAD = 10 * 1024 * 1024;
+
+// A picture pasted into GitHub. A private repo's needs gh's login, which goes to github.com and not on to the store it redirects to.
+export async function fetchUpload(runner: Runner, cwd: string, id: string, fetcher?: typeof fetch) {
+  const said = await runner(["gh", "auth", "token", "--hostname", "github.com"], cwd).catch(() => null);
+  const token = said?.code === 0 ? said.stdout.trim() : "";
+  return fetchAvatar(uploadUrl(id), fetcher, isGithubUploadHost, { limit: MAX_UPLOAD, token });
+}
 
 // A gh that can't start (not installed, a bad cwd) answers like a failed query, so the poller's timer never throws.
 async function graphql(runner: Runner, cwd: string, query: string, vars: Record<string, string | number>): Promise<RunResult> {
@@ -705,6 +721,11 @@ export class Poller {
       return Promise.resolve(entry.live);
     }
     return this.refresh(layer);
+  }
+
+  // The last state, without asking for a newer one.
+  last(layer: Layer): GithubLive | null {
+    return this.entries.get(layer.id)?.live ?? null;
   }
 
   // Called every few seconds; does nothing unless a page is open, and only asks about layers that are due.

@@ -6,7 +6,7 @@ import { ciFrame, githubLive, POLL, Poller, type Runner, requiredChecks } from "
 import { Review } from "../server/review";
 import { limited } from "../server/routes/github";
 import type { GithubLive } from "../shared/live";
-import { loaded } from "./helpers";
+import { loaded, rawReview, setup } from "./helpers";
 
 const ARTIFACTS = "api repos/acme/shop/pulls/12/artifacts?commit_oid=all&per_page=100 --jq";
 
@@ -370,5 +370,54 @@ describe("running gh", () => {
     await Promise.all(calls);
     expect(started).toHaveLength(3);
     expect(peak).toBe(1);
+  });
+});
+
+describe("pictures pasted into GitHub", () => {
+  const [NAMED, ATTACHED, OTHER] = ["1", "2", "3"].map(n => `${n.repeat(8)}-aaaa-bbbb-cccc-dddddddddddd`) as [string, string, string];
+  const address = (id: string) => `https://github.com/user-attachments/assets/${id}`;
+  const STORE = "https://github-production-user-asset-6210df.s3.amazonaws.com/1/shot.png";
+
+  const open = (redirect = STORE, type = "image/png") => {
+    const calls: { url: string; auth: string | null }[] = [];
+    const fetcher = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), auth: new Headers(init?.headers).get("authorization") });
+      return String(url).startsWith("https://github.com/")
+        ? new Response(null, { status: 302, headers: { location: redirect } })
+        : new Response(new Uint8Array([137, 80]), { headers: { "content-type": type } });
+    }) as typeof fetch;
+    const runner: Runner = async cmd => {
+      const artifact = { number: 1, name: "Shots", type: "generic", body: `![after](${address(ATTACHED)})` };
+      const stdout = cmd[1] === "auth" ? "gho_secret\n" : JSON.stringify(cmd.includes("graphql") ? answer(settled) : [artifact]);
+      return { code: 0, stdout, stderr: "" };
+    };
+    const raw = { ...rawReview, meta: { ...rawReview.meta, body: `![before](${address(NAMED)})` } };
+    return { ...setup({ fetcher, runner, raw }), calls };
+  };
+
+  test("only a description's or an artifact's is read, and gh's login goes to github.com alone", async () => {
+    const { page, calls } = open();
+    const shown = await page(`/api/github/upload/${NAMED}`);
+    expect(shown.status).toBe(200);
+    expect(shown.headers.get("content-type")).toBe("image/png");
+    expect(shown.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
+    expect(calls).toEqual([
+      { url: address(NAMED), auth: "Bearer gho_secret" },
+      { url: STORE, auth: null },
+    ]);
+
+    await page("/api/layers/12/github");
+    expect((await page(`/api/github/upload/${ATTACHED}`)).status).toBe(200);
+
+    calls.length = 0;
+    expect((await page(`/api/github/upload/${OTHER}`)).status).toBe(404);
+    expect(calls).toHaveLength(0);
+  });
+
+  test("one that leads off GitHub's own hosts, or isn't a picture, is refused", async () => {
+    const away = open("https://evil.example/shot.png");
+    expect((await away.page(`/api/github/upload/${NAMED}`)).status).toBe(404);
+    expect(away.calls.map(call => call.url)).toEqual([address(NAMED)]);
+    expect((await open(STORE, "video/quicktime").page(`/api/github/upload/${NAMED}`)).status).toBe(404);
   });
 });

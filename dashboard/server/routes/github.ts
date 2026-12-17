@@ -3,10 +3,10 @@ import { Hono } from "hono";
 import { z } from "zod";
 
 import type { AllowedRefs, CiNotify, GithubRefResponse } from "../../shared/live";
-import { REPO, type Ref, refId, SHA } from "../../shared/refs";
+import { REPO, type Ref, refId, SHA, UPLOAD_ID, uploadUrl } from "../../shared/refs";
 import type { AppDeps } from "../app";
 import { run } from "../exec";
-import { type Avatars, ciFrame, githubRef, isGithubAvatarHost, Poller, type Runner } from "../github";
+import { type Avatars, ciFrame, fetchUpload, githubRef, isGithubAvatarHost, Poller, type Runner } from "../github";
 import { type Env, findLayer, only, small } from "../guards";
 import { type Avatar, avatarHeaders, fetchAvatar } from "../linear";
 import { refIndex } from "../refs";
@@ -142,6 +142,17 @@ export function githubRoutes(deps: AppDeps) {
       return c.json({ error: "no picture" }, 404);
     }
     return c.body(avatar.bytes, 200, avatarHeaders(avatar));
+  });
+
+  // A picture pasted into a description or an artifact, and no other: it is read with the owner's login.
+  app.get("/github/upload/:id", async c => {
+    const id = c.req.param("id");
+    const named = (text: string | null) => text?.includes(uploadUrl(id));
+    const shown =
+      UPLOAD_ID.test(id) &&
+      deps.review.response.layers.some(layer => named(layer.meta.body) || poller.last(layer)?.artifacts.some(a => named(a.body)));
+    const picture = shown ? await fetchUpload(runner, deps.repo, id, deps.fetcher) : null;
+    return picture ? c.body(picture.bytes, 200, avatarHeaders(picture)) : c.json({ error: "no picture" }, 404);
   });
 
   return app;

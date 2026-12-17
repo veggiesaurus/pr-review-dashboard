@@ -30,7 +30,7 @@ export function Overview({ layer }: { layer: number }) {
           {/* Set apart as the author's own words, which often open with a heading of their own. */}
           <div className="rounded-lg border bg-card px-4 py-3 shadow-xs">
             {shown.meta.body.trim() ? (
-              <Markdown source={shown.meta.body} layer={layer} />
+              <Markdown source={shown.meta.body} layer={layer} uploads />
             ) : (
               <p className="text-muted-foreground text-sm">No description.</p>
             )}

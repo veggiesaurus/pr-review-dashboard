@@ -4,6 +4,7 @@ import { resolve, sep } from "node:path";
 import { Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { IMAGE_ID } from "../shared/messages";
+import { UPLOAD_ID } from "../shared/refs";
 import type { Runner } from "./comments";
 import { type Env, only } from "./guards";
 import type { People } from "./people";
@@ -67,7 +68,7 @@ export type AppDeps = {
 // What a cookie gets with no key: pictures and font files, which an <img> or a stylesheet asks for and can't put a header on.
 // A screenshot's name is the hash of its content, so it can't be guessed.
 const PICTURE = new RegExp(
-  `^/api/(?:(?:github|linear/[^/]+|layers/\\d+/comments)/avatar/[^/]+|fonts/file/[\\w/.-]+|attachments/${IMAGE_ID.source.slice(1, -1)})$`,
+  `^/api/(?:(?:github|linear/[^/]+|layers/\\d+/comments)/avatar/[^/]+|github/upload/${UPLOAD_ID.source.slice(1, -1)}|fonts/file/[\\w/.-]+|attachments/${IMAGE_ID.source.slice(1, -1)})$`,
 );
 
 // What a share link's holder may reach before signing in, besides the page's files.

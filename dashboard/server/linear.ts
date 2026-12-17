@@ -208,12 +208,13 @@ export async function readUpTo(response: Response, limit: number) {
   }
 }
 
-// Fetched with no credentials, over https only, one hop at a time so a redirect can't change that. allowHost
-// narrows where every hop may go, such as GitHub's avatar hosts.
+// Fetched over https only, one hop at a time so a redirect can't change that. allowHost narrows where every hop may
+// go, such as GitHub's avatar hosts. No credentials are sent but a token given for the first address, to it alone.
 export async function fetchAvatar(
   start: string,
   fetcher: typeof fetch = fetch,
   allowHost: (host: string) => boolean = isPublicHost,
+  { limit = MAX_AVATAR, token }: { limit?: number; token?: string } = {},
 ): Promise<Avatar | null> {
   try {
     let url = new URL(start);
@@ -221,17 +222,18 @@ export async function fetchAvatar(
       if (url.protocol !== "https:" || url.username || url.password || !allowHost(url.hostname)) {
         return null;
       }
-      const response = await fetcher(url, { redirect: "manual", signal: AbortSignal.timeout(10_000) });
+      const headers: Record<string, string> = token && hop === 0 ? { Authorization: `Bearer ${token}` } : {};
+      const response = await fetcher(url, { redirect: "manual", headers, signal: AbortSignal.timeout(10_000) });
       const next = response.headers.get("location");
       if (response.status >= 300 && response.status < 400 && next) {
         url = new URL(next, url);
         continue;
       }
       const kind = IMAGE.exec(response.headers.get("content-type") ?? "")?.[1];
-      if (!response.ok || !kind || Number(response.headers.get("content-length") ?? 0) > MAX_AVATAR) {
+      if (!response.ok || !kind || Number(response.headers.get("content-length") ?? 0) > limit) {
         return null;
       }
-      const bytes = await readUpTo(response, MAX_AVATAR);
+      const bytes = await readUpTo(response, limit);
       // The type is rebuilt from the match, so nothing else the host put in its header reaches the browser.
       return bytes ? { type: `image/${kind}`, bytes } : null;
     }
