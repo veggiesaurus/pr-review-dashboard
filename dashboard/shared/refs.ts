@@ -17,6 +17,15 @@ export type InlinePart =
 
 export const REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
 export const SHA = /^[0-9a-f]{7,40}$/;
+// A file pasted into GitHub, whose name in its address can't be guessed.
+export const UPLOAD_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const UPLOADS = "https://github.com/user-attachments/assets/";
+export const uploadUrl = (id: string) => `${UPLOADS}${id}`;
+
+export function uploadId(url: string): string | null {
+  const id = url.startsWith(UPLOADS) ? url.slice(UPLOADS.length) : "";
+  return UPLOAD_ID.test(id) ? id : null;
+}
 
 const TOKEN = /`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>()[\]`"']+)/g;
 const ANCHOR = /^(\d+:)?f\d+(h\d+)?$/;

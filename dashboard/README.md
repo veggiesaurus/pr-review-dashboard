@@ -41,6 +41,10 @@ On a stack a dropdown in the top bar picks the layer, and the stack panel at the
 
 The live panel shows the PR's state, conflicts, checks and reviewers from GitHub, including checks the trunk's rules require that nothing has reported, and a card for each Linear issue the PR names. Checks are polled only while a page is open: every 20 s while they run, every 3 minutes once settled, every 10 minutes for a closed PR. A switch (off by default) tells the Claude session when checks finish or one fails.
 
+A PR's [artifacts](https://docs.github.com/en/pull-requests/reference/pull-request-artifacts), the reports tools attach to it, are listed under its description with who made each one, when, and whether it was for an older commit. Markdown ones open in the page; HTML ones open on GitHub. They are in public preview there, so if they can't be read the list is left out.
+
+Pictures pasted into GitHub show in the description and in artifacts. They come through the server, which reads them with `gh`'s login so a private repo's show too, and only ones that text holds. Pictures from anywhere else, and videos, are links.
+
 Any PR, issue, commit or Linear key in the PR's own text or Claude's replies is a link with a preview card on hover: state, author and labels for GitHub, and state, priority, assignee, estimate, project, cycle, labels, due date, parent and sub-issues for Linear. The server only looks up references that text holds, never one the page asks for. Profile pictures come through the server, so the page never sees their address and the CSP stays at `img-src 'self' data:`.
 
 ## Talking to Claude

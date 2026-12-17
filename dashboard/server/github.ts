@@ -8,14 +8,16 @@ import type {
   GithubPerson,
   GithubRefInfo,
   GithubRefResponse,
+  PrArtifact,
   Preview,
   Reviewer,
   ReviewState,
 } from "../shared/live";
 import type { Layer } from "../shared/payload";
-import { REPO, type Ref } from "../shared/refs";
+import { REPO, type Ref, uploadUrl } from "../shared/refs";
 import { parseJson, type RunResult, run } from "./exec";
 import { flat } from "./format";
+import { fetchAvatar } from "./linear";
 import type { Review } from "./review";
 
 export type Runner = (cmd: string[], cwd: string, timeoutMs?: number) => Promise<RunResult>;
@@ -247,6 +249,21 @@ const MAX_PREVIEWS = 5;
 export const isGithubAvatarHost = (host: string) =>
   host === "avatars.githubusercontent.com" || host.endsWith(".githubusercontent.com") || host === "github.com";
 
+// Where GitHub keeps the files pasted into it, every hop.
+const isGithubUploadHost = (host: string) =>
+  host === "github.com" ||
+  host.endsWith(".githubusercontent.com") ||
+  /^github-production-user-asset-[0-9a-z]+\.s3\.amazonaws\.com$/.test(host);
+// GitHub's own limit on a picture.
+const MAX_UPLOAD = 10 * 1024 * 1024;
+
+// A picture pasted into GitHub. A private repo's needs gh's login, which goes to github.com and not on to the store it redirects to.
+export async function fetchUpload(runner: Runner, cwd: string, id: string, fetcher?: typeof fetch) {
+  const said = await runner(["gh", "auth", "token", "--hostname", "github.com"], cwd).catch(() => null);
+  const token = said?.code === 0 ? said.stdout.trim() : "";
+  return fetchAvatar(uploadUrl(id), fetcher, isGithubUploadHost, { limit: MAX_UPLOAD, token });
+}
+
 // A gh that can't start (not installed, a bad cwd) answers like a failed query, so the poller's timer never throws.
 async function graphql(runner: Runner, cwd: string, query: string, vars: Record<string, string | number>): Promise<RunResult> {
   const fields = Object.entries(vars).flatMap(([name, value]) => [typeof value === "number" ? "-F" : "-f", `${name}=${value}`]);
@@ -414,6 +431,7 @@ export function parseLive(stdout: string, builtSha: string | null, avatars: Avat
       previews: previews(raw.body ?? "", comments, deployments),
     },
     checks: toChecks(commit?.statusCheckRollup?.contexts.nodes ?? []),
+    artifacts: [],
     error: null,
     at: new Date().toISOString(),
   };
@@ -454,6 +472,47 @@ async function behindBy(runner: Runner, cwd: string, repo: string, base: string,
   }
 }
 
+const artifactsSchema = z.array(
+  z.object({
+    number: z.number().int().positive(),
+    name: z.string(),
+    type: z.string().nullish(),
+    body: z.string().nullish(),
+    commit_oid: z.string().nullish(),
+    creator: userSchema.nullish(),
+    updated_at: z.string().nullish(),
+  }),
+);
+
+// The reports attached to the PR. GitHub lists only the head commit's unless asked for all. They are in preview, so an
+// answer that can't be read is the same as none. ponytail: the first 100, page through them if a PR ever has more.
+async function artifacts(
+  runner: Runner,
+  cwd: string,
+  repo: string,
+  number: number,
+  prUrl: string,
+  avatars: Avatars,
+): Promise<PrArtifact[]> {
+  try {
+    const path = `repos/${repo}/pulls/${number}/artifacts?commit_oid=all&per_page=100`;
+    const result = await runner(["gh", "api", path, "--jq", 'map(if .type == "embedded_html" then .body = null else . end)'], cwd);
+    const found = artifactsSchema.safeParse(parseJson(result.stdout));
+    return (found.success ? found.data : []).map(raw => ({
+      number: raw.number,
+      name: raw.name,
+      url: `${prUrl}/artifacts/${raw.number}`,
+      body: raw.type && raw.type !== "generic" ? null : (raw.body ?? ""),
+      // REST writes an app's login with a [bot] that GraphQL leaves off.
+      author: person(raw.creator && { login: raw.creator.login.replace(/\[bot\]$/, "") }, avatars),
+      updatedAt: raw.updated_at ?? null,
+      commit: raw.commit_oid ?? null,
+    }));
+  } catch {
+    return [];
+  }
+}
+
 const expected = (name: string): Check => ({
   name,
   bucket: "expected",
@@ -472,7 +531,7 @@ export async function githubLive(
   required: string[] = [],
 ): Promise<GithubLive> {
   const { repo, number, headSha } = layer.meta;
-  const empty = (error: string): GithubLive => ({ pr: null, checks: [], error, at: new Date().toISOString() });
+  const empty = (error: string): GithubLive => ({ pr: null, checks: [], artifacts: [], error, at: new Date().toISOString() });
   if (!repo || !REPO.test(repo) || !number) {
     return empty("This review doesn't say which pull request it is.");
   }
@@ -482,8 +541,12 @@ export async function githubLive(
   if (!live) {
     return empty(failure(result, "gh couldn't read the pull request").message);
   }
-  if (live.pr?.mergeState === "BEHIND") {
-    live.pr.behindBy = await behindBy(runner, cwd, repo, live.pr.base, live.pr.headSha);
+  if (live.pr) {
+    const { mergeState, base, headSha: head, url } = live.pr;
+    [live.pr.behindBy, live.artifacts] = await Promise.all([
+      mergeState === "BEHIND" ? behindBy(runner, cwd, repo, base, head) : null,
+      artifacts(runner, cwd, repo, number, url, avatars),
+    ]);
   }
   if (live.pr?.state === "OPEN") {
     const reported = new Set(live.checks.map(check => check.name));
@@ -620,6 +683,7 @@ export const fingerprint = (live: GithubLive) =>
   JSON.stringify({
     pr: live.pr,
     error: live.error,
+    artifacts: live.artifacts,
     checks: [...live.checks].sort((a, b) => `${a.workflow}/${a.name}`.localeCompare(`${b.workflow}/${b.name}`)),
   });
 
@@ -657,6 +721,11 @@ export class Poller {
       return Promise.resolve(entry.live);
     }
     return this.refresh(layer);
+  }
+
+  // The last state, without asking for a newer one.
+  last(layer: Layer): GithubLive | null {
+    return this.entries.get(layer.id)?.live ?? null;
   }
 
   // Called every few seconds; does nothing unless a page is open, and only asks about layers that are due.

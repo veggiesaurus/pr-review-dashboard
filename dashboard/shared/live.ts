@@ -48,9 +48,22 @@ export type LivePr = {
   previews: Preview[];
 };
 
+// A named report attached to the PR. body is its Markdown, and null for an HTML one, which is only ever opened on GitHub.
+// commit is the one it was made for, when it says.
+export type PrArtifact = {
+  number: number;
+  name: string;
+  url: string;
+  body: string | null;
+  author: GithubPerson | null;
+  updatedAt: string | null;
+  commit: string | null;
+};
+
 export type GithubLive = {
   pr: LivePr | null;
   checks: Check[];
+  artifacts: PrArtifact[];
   error: string | null;
   // When the server last asked GitHub.
   at: string;

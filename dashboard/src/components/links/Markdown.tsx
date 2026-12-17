@@ -1,11 +1,11 @@
 import type { Element, ElementContent, Root, RootContent } from "hast";
 import { ImageIcon } from "lucide-react";
 import type { RootContent as MdContent, Nodes as MdNodes, Root as MdRoot, Paragraph, PhrasingContent } from "mdast";
-import { Children, Fragment, type ReactNode, useMemo } from "react";
+import { Children, Fragment, type ReactNode, useMemo, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { splitMentions } from "shared/mentions";
-import { shortRef, splitRefs, urlRef } from "shared/refs";
+import { shortRef, splitRefs, uploadId, urlRef } from "shared/refs";
 
 import { CodeText } from "src/components/diff/CodeText";
 import { useHighlighter } from "src/components/diff/hooks";
@@ -180,18 +180,39 @@ const withMentions = (children: ReactNode, mentioned: Mentioned | undefined) =>
       )
     : children;
 
+// A picture pasted into GitHub, through the server; the link to it when it can't be read, as for a video.
+function Upload({ id, href, alt, children }: { id: string; href: string; alt: string; children: ReactNode }) {
+  const [failed, setFailed] = useState(false);
+  return failed ? (
+    children
+  ) : (
+    <a href={href} target="_blank" rel="noreferrer" title="Open on GitHub" className="inline-block max-w-full">
+      <img
+        src={`/api/github/upload/${id}`}
+        alt={alt}
+        loading="lazy"
+        onError={() => setFailed(true)}
+        className="max-h-[32rem] max-w-full rounded-md border"
+      />
+    </a>
+  );
+}
+
 // A PR or issue description: GitHub's markdown, with raw HTML reduced to its text, links only to https, pictures as links, and the
-// same references as Prose unfurled inside it.
+// same references as Prose unfurled inside it. With uploads, pictures pasted into GitHub show: the server reads only a description's
+// or an artifact's.
 export function Markdown({
   source,
   layer,
   className,
   mentioned,
+  uploads = false,
 }: {
   source: string;
   layer: number;
   className?: string;
   mentioned?: Mentioned;
+  uploads?: boolean;
 }) {
   const repo = useLayer(layer)?.meta.repo || null;
   const goTo = useViewStore(state => state.goTo);
@@ -218,7 +239,8 @@ export function Markdown({
         }
         const ref = urlRef(href);
         const image = "data-image" in props;
-        return (
+        const upload = image && uploads ? uploadId(href) : null;
+        const link = (
           <RefLink
             reference={ref}
             text={
@@ -237,6 +259,13 @@ export function Markdown({
             repo={repo}
             className={LINK}
           />
+        );
+        return upload ? (
+          <Upload id={upload} href={href} alt={String(children)}>
+            {link}
+          </Upload>
+        ) : (
+          link
         );
       },
       span: ({ children, node: _node, ...props }) => {
@@ -300,7 +329,7 @@ export function Markdown({
       ),
       hr: () => <hr className="border-t" />,
     }),
-    [goTo, layer, repo, mentioned],
+    [goTo, layer, repo, mentioned, uploads],
   );
 
   return (

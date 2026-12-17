@@ -6,7 +6,9 @@ import { ciFrame, githubLive, POLL, Poller, type Runner, requiredChecks } from "
 import { Review } from "../server/review";
 import { limited } from "../server/routes/github";
 import type { GithubLive } from "../shared/live";
-import { loaded } from "./helpers";
+import { loaded, rawReview, setup } from "./helpers";
+
+const ARTIFACTS = "api repos/acme/shop/pulls/12/artifacts?commit_oid=all&per_page=100 --jq";
 
 type Run = { name: string; status: string; conclusion?: string };
 
@@ -77,6 +79,10 @@ function rig(script: (call: number) => { stdout?: unknown; stderr?: string; code
   let now = 0;
   let watching = true;
   const runner: Runner = async cmd => {
+    // Each poll reads the artifacts too; calls counts the polls.
+    if (cmd.slice(1, 4).join(" ") === ARTIFACTS && cmd.length === 5) {
+      return { code: 0, stdout: "[]", stderr: "" };
+    }
     calls.push(cmd);
     const { stdout, stderr = "", code = 0 } = script(calls.length);
     return { code, stdout: stdout === undefined ? "" : JSON.stringify(stdout), stderr };
@@ -239,6 +245,53 @@ describe("the CI poller", () => {
     ]);
   });
 
+  test("lists the PR's artifacts, older commits' included, with Markdown to read here and HTML only as a link", async () => {
+    const creator = { login: "github-actions[bot]", id: 1 };
+    let listed: unknown = [{ number: 1, name: "Coverage", type: "generic", body: "# 91%", commit_oid: "c".repeat(40), creator }];
+    const runner: Runner = async cmd => ({
+      code: 0,
+      stdout: JSON.stringify(cmd.slice(1, 4).join(" ") === ARTIFACTS ? listed : answer(settled)),
+      stderr: "",
+    });
+    const review = new Review(loaded(), async () => loaded());
+    const changes: GithubLive[] = [];
+    const poller = new Poller({
+      review,
+      cwd: "/nowhere",
+      runner,
+      watching: () => true,
+      avatars: new Map(),
+      onChange: (_layer, _before, after) => changes.push(after),
+    });
+    const layer = review.response.layers[0];
+    if (!layer) {
+      throw new Error("no layer");
+    }
+    await poller.get(layer, true);
+    expect(changes).toHaveLength(0);
+
+    listed = [...(listed as unknown[]), { number: 2, name: "Visual diff", type: "embedded_html", body: "<script>alert(1)</script>" }];
+    await poller.get(layer, true);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]?.artifacts).toMatchObject([
+      {
+        name: "Coverage",
+        body: "# 91%",
+        commit: "c".repeat(40),
+        author: { login: "github-actions" },
+        url: "https://github.com/acme/shop/pull/12/artifacts/1",
+      },
+      { name: "Visual diff", body: null, commit: null, author: null, url: "https://github.com/acme/shop/pull/12/artifacts/2" },
+    ]);
+
+    // Still in preview: an answer in another shape hides the list and nothing else.
+    listed = { message: "Not Found", status: "404" };
+    const live = await poller.get(layer, true);
+    expect(live.artifacts).toEqual([]);
+    expect(live.error).toBeNull();
+    expect(live.checks).toHaveLength(2);
+  });
+
   test("the session hears once when a check fails and once when the run finishes, naming the check and its link", async () => {
     const r = rig(call => ({ stdout: answer([running, buildFailed, settled][call - 1] ?? settled) }));
     const layer = loaded().response.layers[0];
@@ -317,5 +370,54 @@ describe("running gh", () => {
     await Promise.all(calls);
     expect(started).toHaveLength(3);
     expect(peak).toBe(1);
+  });
+});
+
+describe("pictures pasted into GitHub", () => {
+  const [NAMED, ATTACHED, OTHER] = ["1", "2", "3"].map(n => `${n.repeat(8)}-aaaa-bbbb-cccc-dddddddddddd`) as [string, string, string];
+  const address = (id: string) => `https://github.com/user-attachments/assets/${id}`;
+  const STORE = "https://github-production-user-asset-6210df.s3.amazonaws.com/1/shot.png";
+
+  const open = (redirect = STORE, type = "image/png") => {
+    const calls: { url: string; auth: string | null }[] = [];
+    const fetcher = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), auth: new Headers(init?.headers).get("authorization") });
+      return String(url).startsWith("https://github.com/")
+        ? new Response(null, { status: 302, headers: { location: redirect } })
+        : new Response(new Uint8Array([137, 80]), { headers: { "content-type": type } });
+    }) as typeof fetch;
+    const runner: Runner = async cmd => {
+      const artifact = { number: 1, name: "Shots", type: "generic", body: `![after](${address(ATTACHED)})` };
+      const stdout = cmd[1] === "auth" ? "gho_secret\n" : JSON.stringify(cmd.includes("graphql") ? answer(settled) : [artifact]);
+      return { code: 0, stdout, stderr: "" };
+    };
+    const raw = { ...rawReview, meta: { ...rawReview.meta, body: `![before](${address(NAMED)})` } };
+    return { ...setup({ fetcher, runner, raw }), calls };
+  };
+
+  test("only a description's or an artifact's is read, and gh's login goes to github.com alone", async () => {
+    const { page, calls } = open();
+    const shown = await page(`/api/github/upload/${NAMED}`);
+    expect(shown.status).toBe(200);
+    expect(shown.headers.get("content-type")).toBe("image/png");
+    expect(shown.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
+    expect(calls).toEqual([
+      { url: address(NAMED), auth: "Bearer gho_secret" },
+      { url: STORE, auth: null },
+    ]);
+
+    await page("/api/layers/12/github");
+    expect((await page(`/api/github/upload/${ATTACHED}`)).status).toBe(200);
+
+    calls.length = 0;
+    expect((await page(`/api/github/upload/${OTHER}`)).status).toBe(404);
+    expect(calls).toHaveLength(0);
+  });
+
+  test("one that leads off GitHub's own hosts, or isn't a picture, is refused", async () => {
+    const away = open("https://evil.example/shot.png");
+    expect((await away.page(`/api/github/upload/${NAMED}`)).status).toBe(404);
+    expect(away.calls.map(call => call.url)).toEqual([address(NAMED)]);
+    expect((await open(STORE, "video/quicktime").page(`/api/github/upload/${NAMED}`)).status).toBe(404);
   });
 });
