@@ -72,7 +72,7 @@ The diff is the pull request as pushed. Where the checkout's code differs from i
 
 Messages and reviewed ticks are kept in `prg.db`, a SQLite file in the state file's folder shared by every review started there, each thread with the PR it is about and, in a stack, the stack's number on GitHub. A restart brings them back, a thread shows wherever its PR or its stack is reviewed, and a tick made on one device shows on another. After a reload each thread finds its line again by its code, or is marked as no longer in the diff.
 
-The PR's existing review threads show under their lines. A thread on the whole file, on an earlier version of the code or on a line the diff doesn't show sits at the top of its file's card instead. The owner can also talk on GitHub from the page, as their own `gh` login and never as Claude:
+The PR's existing review threads show under their lines, read again every minute while the page is open, and a listening Claude session is told of each new comment someone else leaves. A thread on the whole file, on an earlier version of the code or on a line the diff doesn't show sits at the top of its file's card instead. The owner can also talk on GitHub from the page, as their own `gh` login and never as Claude:
 
 - Reply under a thread opens one box with Cancel, Post to GitHub, which replies on the thread as the owner's login, and Send to Claude, which sends what is typed to Claude about that line (or file) with the thread quoted ahead of it. Anyone gets Send to Claude; Post to GitHub is the owner's, where GitHub lets that login reply. Resolve or Unresolve settles the thread on GitHub.
 - Each comment shows its reactions. The owner adds one from the smiley button and takes theirs away with a click on it.

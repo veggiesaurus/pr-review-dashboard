@@ -17,6 +17,7 @@ import type { Author } from "../../shared/messages";
 import type { AppDeps } from "../app";
 import {
   buildPreview,
+  commentsFrame,
   githubLogin,
   inlinePlace,
   lineCommentBody,
@@ -37,6 +38,8 @@ import { type Env, findLayer, only, small } from "../guards";
 import { type Avatar, avatarHeaders, fetchAvatar } from "../linear";
 
 const THREADS_CACHE_MS = 60_000;
+// How often the threads are read while a page is open, so the session hears of new comments.
+const WATCH_MS = 60_000;
 const OFF = "Posting to GitHub is off: the server was started with --no-github-comments.";
 const MOVED =
   "The pull request has moved past the commit this guide was built from, so its line numbers may be wrong. Ask Claude to rebuild the guide first.";
@@ -61,6 +64,22 @@ export function commentsRoutes(deps: AppDeps) {
   };
   deps.review.onChange(() => cache.clear());
 
+  // The threads each layer had at the last good read, so every read, the page's or the timer's, can tell the session
+  // what is new. The first read of a layer only sets this.
+  const known = new Map<number, ThreadsRead["threads"]>();
+  const observe = async (layerId: number, read: ThreadsRead) => {
+    const layer = deps.review.layer(layerId);
+    if (read.error || !layer) {
+      return;
+    }
+    const before = known.get(layerId);
+    known.set(layerId, read.threads);
+    const frame = before && deps.store.listening ? commentsFrame(layer, deps.review.stacked, before, read.threads, await loginOf()) : null;
+    if (frame) {
+      deps.store.tell(frame);
+    }
+  };
+
   const threadsOf = (layerId: number, fresh = false) => {
     const layer = deps.review.layer(layerId);
     if (!layer) {
@@ -70,9 +89,22 @@ export function commentsRoutes(deps: AppDeps) {
     if (!entry || fresh || Date.now() - entry.at > THREADS_CACHE_MS) {
       entry = { at: Date.now(), value: readThreads(runner, deps.repo, layer) };
       cache.set(layerId, entry);
+      void entry.value.then(read => observe(layerId, read));
     }
     return entry.value;
   };
+
+  // While a page is open, each PR's threads are read at least once a minute; the cache keeps it to one read.
+  const watch = setInterval(() => {
+    if (deps.store.watching) {
+      for (const layer of deps.review.response.layers) {
+        if (layer.meta.number) {
+          void threadsOf(layer.id);
+        }
+      }
+    }
+  }, WATCH_MS);
+  watch.unref();
 
   app.get("/layers/:layer/comments", async c => {
     const layer = findLayer(deps.review, c.req.param("layer"));
