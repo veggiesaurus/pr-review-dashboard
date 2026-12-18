@@ -421,3 +421,79 @@ describe("pictures pasted into GitHub", () => {
     expect((await open(STORE, "video/quicktime").page(`/api/github/upload/${NAMED}`)).status).toBe(404);
   });
 });
+
+describe("marking a PR ready or draft", () => {
+  const open = (options: { login?: string; state?: string; refuse?: string } = {}) => {
+    const calls: string[][] = [];
+    let draft = true;
+    const runner: Runner = async cmd => {
+      calls.push(cmd);
+      if (cmd.includes("graphql")) {
+        const live = answer(settled);
+        Object.assign(live.data.repository.pullRequest, { isDraft: draft, state: options.state ?? "OPEN" });
+        return { code: 0, stdout: JSON.stringify(live), stderr: "" };
+      }
+      if (cmd[1] === "api" && cmd[2] === "user") {
+        return { code: 0, stdout: JSON.stringify({ login: options.login ?? "Thandi" }), stderr: "" };
+      }
+      if (cmd[1] === "pr" && cmd[2] === "ready") {
+        if (options.refuse) {
+          return { code: 1, stdout: "", stderr: `${options.refuse}\n` };
+        }
+        draft = cmd.includes("--undo");
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      return { code: 0, stdout: "[]", stderr: "" };
+    };
+    const rigged = setup({ runner });
+    const toggle = (body: unknown) => rigged.page("/api/layers/12/github/draft", rigged.post(body));
+    const ready = () => calls.filter(cmd => cmd[1] === "pr");
+    return { ...rigged, toggle, ready };
+  };
+
+  test("the author marks their draft ready, then turns it back, and the answer is GitHub's state after", async () => {
+    const { toggle, ready } = open();
+    const marked = await toggle({ draft: false });
+    expect(marked.status).toBe(200);
+    expect(((await marked.json()) as GithubLive).pr?.isDraft).toBe(false);
+    expect(ready()).toEqual([["gh", "pr", "ready", "12", "--repo", "acme/shop"]]);
+
+    const back = await toggle({ draft: true });
+    expect(((await back.json()) as GithubLive).pr?.isDraft).toBe(true);
+    expect(ready().at(-1)).toEqual(["gh", "pr", "ready", "12", "--repo", "acme/shop", "--undo"]);
+  });
+
+  test("asking for the state it already has runs nothing", async () => {
+    const { toggle, ready } = open();
+    expect((await toggle({ draft: true })).status).toBe(200);
+    expect(ready()).toEqual([]);
+  });
+
+  test("someone else's PR, a closed one, or a bad body is refused before gh writes anything", async () => {
+    const other = open({ login: "sipho" });
+    const refused = await other.toggle({ draft: false });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({ error: "only the pull request's author may do this" });
+    expect(other.ready()).toEqual([]);
+
+    const merged = open({ state: "MERGED" });
+    expect((await merged.toggle({ draft: false })).status).toBe(409);
+    expect(merged.ready()).toEqual([]);
+
+    const bad = open();
+    expect((await bad.toggle({ draft: "no" })).status).toBe(400);
+    expect((await bad.page("/api/layers/99/github/draft", bad.post({ draft: false }))).status).toBe(404);
+    expect(bad.ready()).toEqual([]);
+  });
+
+  test("the session can't, and GitHub's refusal comes back", async () => {
+    const { session, post, ready } = open();
+    expect((await session("/api/layers/12/github/draft", post({ draft: false }))).status).toBe(403);
+    expect(ready()).toEqual([]);
+
+    const refusing = open({ refuse: "GraphQL: Resource not accessible by integration" });
+    const answer = await refusing.toggle({ draft: false });
+    expect(answer.status).toBe(502);
+    expect(await answer.json()).toEqual({ error: "GraphQL: Resource not accessible by integration" });
+  });
+});

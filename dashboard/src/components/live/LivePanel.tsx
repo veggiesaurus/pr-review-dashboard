@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  ChevronDown,
   CircleCheck,
   CircleDashed,
   CircleMinus,
@@ -9,6 +10,7 @@ import {
   LoaderCircle,
   type LucideIcon,
   RefreshCw,
+  Check as Tick,
   TriangleAlert,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -19,9 +21,11 @@ import { GithubAvatar } from "src/components/links/Github";
 import { IssueSummary } from "src/components/links/Issue";
 import { Badge, type Tone } from "src/components/ui/badge";
 import { Button } from "src/components/ui/button";
-import { Switch } from "src/components/ui/switch";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "src/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "src/components/ui/tooltip";
-import { fetchGithub, useCiNotify, useGithub, useLinearIssue, useSetCiNotify } from "src/queries/live.query";
+import { fetchGithub, useGithub, useLinearIssue, useSetDraft } from "src/queries/live.query";
+import { useMe } from "src/queries/me.query";
+import { errorText } from "src/queries/messages.mutation";
 import { useLayer, useReview } from "src/queries/review.query";
 import { cn } from "src/utils/cn";
 import { ago, fullDate } from "src/utils/dates";
@@ -254,23 +258,55 @@ function LinearCard({ issueKey, enabled }: { issueKey: string; enabled: boolean 
   );
 }
 
-function NotifySwitch() {
-  const { data } = useCiNotify();
-  const set = useSetCiNotify();
+// The PR's state. On the user's own open PR it is a menu that moves it between open and draft, as its author may on
+// GitHub; the server checks again.
+function PrState({ layer, pr }: { layer: number; pr: LivePr }) {
+  const me = useMe();
+  const set = useSetDraft(layer);
+  const login = me?.person?.login;
+  const tone = pr.isDraft ? "neutral" : (STATE_TONES[pr.state] ?? "neutral");
+  const label = pr.isDraft ? "Draft" : pr.state.toLowerCase();
+  if (!login || pr.state !== "OPEN" || pr.author?.login.toLowerCase() !== login.toLowerCase()) {
+    return (
+      <Badge tone={tone} className="shrink-0">
+        {label}
+      </Badge>
+    );
+  }
+  const choices = [
+    { draft: false, label: "Open", hint: "Ready for review" },
+    { draft: true, label: "Draft", hint: "Not ready for review" },
+  ];
   return (
-    <div className="flex items-start gap-2.5 text-sm pointer-coarse:min-h-11">
-      <Switch
-        id="ci-notify"
-        checked={data?.on ?? false}
-        onCheckedChange={on => set.mutate(on)}
-        disabled={set.isPending}
-        className="mt-0.5"
-      />
-      <label htmlFor="ci-notify" className="cursor-pointer">
-        Tell Claude when checks finish or one fails
-        <span className="block text-muted-foreground text-xs">Each change wakes the Claude session with one message naming the check.</span>
-      </label>
-    </div>
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild disabled={set.isPending}>
+          <button
+            type="button"
+            className="shrink-0 cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 pointer-coarse:min-h-11"
+            aria-label={`${pr.isDraft ? "Draft" : "Open"}: change whether this pull request is ready for review`}
+            title="Change whether this pull request is ready for review"
+          >
+            <Badge tone={tone} className="hover:brightness-95">
+              {set.isPending ? (set.variables ? "Draft" : "open") : label}
+              {set.isPending ? <LoaderCircle className="motion-safe:animate-spin" /> : <ChevronDown />}
+            </Badge>
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          {choices.map(choice => (
+            <DropdownMenuItem key={choice.label} onSelect={() => choice.draft !== pr.isDraft && set.mutate(choice.draft)} className="gap-2">
+              <Tick className={cn("size-4 shrink-0", choice.draft !== pr.isDraft && "invisible")} />
+              <span className="grid">
+                {choice.label}
+                <span className="text-muted-foreground text-xs">{choice.hint}</span>
+              </span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {set.isError && <p className="basis-full text-danger text-xs">{errorText(set.error)}</p>}
+    </>
   );
 }
 
@@ -323,6 +359,17 @@ export function LivePanel({ layer }: { layer: number }) {
               {i === 0 ? "Preview" : preview.label}
             </a>
           ))}
+          {pr && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="text-muted-foreground text-xs">Checked {ago(live.at)}</span>
+              </TooltipTrigger>
+              <TooltipContent>
+                {fullDate(live.at)}. The server asks again every 20 seconds while checks run and every few minutes once they settle, only
+                while this page is open.
+              </TooltipContent>
+            </Tooltip>
+          )}
           {github && (
             <Button
               variant="ghost"
@@ -347,26 +394,12 @@ export function LivePanel({ layer }: { layer: number }) {
           <>
             <MovedNotice pr={pr} layer={layer} />
             {/* The branches are in the PR's facts just above, so only the state and how it merges are said here. */}
-            <div className="flex items-baseline gap-2 text-sm">
-              <Badge tone={pr.isDraft ? "neutral" : (STATE_TONES[pr.state] ?? "neutral")} className="shrink-0">
-                {pr.isDraft ? "Draft" : pr.state.toLowerCase()}
-              </Badge>
+            <div className="flex flex-wrap items-baseline gap-2 text-sm">
+              <PrState layer={layer} pr={pr} />
               {merge && <span className={cn("min-w-0 font-medium", merge.tone)}>{merge.text}</span>}
             </div>
             <Checks live={live} layer={layer} />
             <Reviewers pr={pr} />
-            <div className="grid gap-2 border-t pt-3">
-              <NotifySwitch />
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span className="w-fit text-muted-foreground text-xs">Checked {ago(live.at)}</span>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {fullDate(live.at)}. The server asks again every 20 seconds while checks run and every few minutes once they settle, only
-                  while this page is open.
-                </TooltipContent>
-              </Tooltip>
-            </div>
           </>
         )}
       </div>
