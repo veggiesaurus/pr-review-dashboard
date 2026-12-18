@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-
+import { Store } from "../server/store";
 import type { Message } from "../shared/messages";
+import type { FeedbackResponse } from "../shared/reviews";
 import { loaded, rawReview, setup } from "./helpers";
 
 // The PR with its hunk's signature, and the same PR after a commit that changes that hunk.
@@ -175,6 +176,120 @@ describe("a review asked for from the page", () => {
     await page("/api/reviews", post({ layer: 12, effort: "xhigh" }));
     const onSameCode = (await (await session("/api/reviews/3/findings", post(findings))).json()) as Message[];
     expect(onSameCode.map(t => t.review?.missed ?? false)).toEqual([true, true, false, false]);
+  });
+});
+
+describe("rating findings and marking what a review missed", () => {
+  test("a vote is the user's, or what became of the finding gives it, and down votes are left out next time", async () => {
+    const { store, frames, page, session, post } = await reviewed();
+    const rate = (id: string, body: unknown) => page(`/api/findings/${id}/rating`, post(body));
+    expect((await rate("m2", { vote: "meh" })).status).toBe(400);
+    expect((await rate("m2", { vote: "down" })).status).toBe(400);
+    expect((await rate("m2", { vote: "down", tag: "bored" })).status).toBe(400);
+    expect((await rate("m1", { vote: "up" })).status).toBe(404);
+    expect((await session("/api/findings/m2/rating", post({ vote: "up" }))).status).toBe(403);
+
+    await rate("m3", { vote: "down", tag: "nit", why: "braces are the formatter's job" });
+    expect(store.find("m3")?.review).toMatchObject({ rating: "noise", ratingTag: "nit", ratingWhy: "braces are the formatter's job" });
+    expect(store.find("m3")?.events?.map(e => e.text)).toEqual(["Rated nit: braces are the formatter's job"]);
+    // A fix rates a finding useful by itself, and a dismissal as a false positive rates it wrong.
+    await session("/api/replies", post({ replyTo: "m2", state: "done", text: "Fixed." }));
+    await page("/api/messages/m4/archive", post({ archived: true, reason: "false-positive" }));
+    // Taking a vote back drops its tag and reason too.
+    await rate("m5", { vote: "down", tag: "wrong", why: "no caller there" });
+    await rate("m5", { vote: null });
+    expect(store.find("m5")?.review?.rating).toBeUndefined();
+    expect(store.find("m5")?.review?.ratingWhy).toBeUndefined();
+    expect(store.find("m5")?.review?.ratingTag).toBeUndefined();
+
+    const feedback = await (await page("/api/feedback")).json();
+    expect(feedback).toEqual({ repos: [{ repo: "acme/shop", ratings: { useful: 1, noise: 1, wrong: 1 }, misses: 0 }], misses: [] });
+
+    await page("/api/reviews", post({ layer: 12, effort: "low" }));
+    const frame = frames.at(-1) ?? "";
+    expect(frame).toContain("or rated them noise or wrong");
+    expect(frame).toContain("    - (noise, nit: braces are the formatter's job) src/slug.ts: the brace is fine");
+    expect(frame).toContain("    - (false positive) src/slug.ts:90: past the end of the file");
+    expect(frame).toContain("don't report them again:\n    - src/other.ts:4: a caller the diff doesn't touch\nThen");
+  });
+
+  test("a line people flagged is marked missed, on the page or on GitHub, and only on a reviewed PR", async () => {
+    const made = setup({ raw: first });
+    const { page, post } = made;
+    const flagged = (await (
+      await page(
+        "/api/messages",
+        post({
+          kind: "chat",
+          text: "This drops tabs too.",
+          anchor: { kind: "line", layer: 12, file: "f1", hunk: "f1h1", side: "R", line: 2 },
+        }),
+      )
+    ).json()) as Message;
+    expect((await page("/api/misses", post({ thread: flagged.id }))).status).toBe(409);
+
+    await page("/api/reviews", post({ layer: 12, effort: "low" }));
+    const general = (await (await page("/api/messages", post({ kind: "chat", text: "Looks fine overall." }))).json()) as Message;
+    expect((await page("/api/misses", post({ thread: general.id }))).status).toBe(400);
+    expect((await page("/api/misses", post({ thread: "m99" }))).status).toBe(404);
+    expect(await (await page("/api/misses", post({ thread: flagged.id }))).json()).toMatchObject({
+      source: flagged.id,
+      repo: "acme/shop",
+      pr: "acme/shop#12",
+      path: "src/slug.ts",
+      line: 2,
+      text: "This drops tabs too.",
+    });
+    const github = {
+      id: "PRRT_1",
+      path: "src/slug.ts",
+      line: 3,
+      text: "@bea: this brace is off",
+      author: "bea",
+      url: "https://github.com/acme/shop/pull/12#discussion_r1",
+    };
+    expect((await page("/api/misses", post({ layer: 12, github }))).status).toBe(201);
+    expect((await made.session("/api/misses", post({ layer: 12, github }))).status).toBe(403);
+
+    const feedback = (await (await page("/api/feedback")).json()) as FeedbackResponse;
+    expect(feedback.repos[0]?.misses).toBe(2);
+    expect(feedback.misses.map(m => [m.source, m.layer]).sort()).toEqual([
+      ["gh:PRRT_1", 12],
+      [flagged.id, 12],
+    ]);
+    expect((await page(`/api/misses/${encodeURIComponent("gh:PRRT_1")}`, { method: "DELETE" })).status).toBe(200);
+    expect((await page(`/api/misses/${encodeURIComponent("gh:PRRT_1")}`, { method: "DELETE" })).status).toBe(404);
+    expect(((await (await page("/api/feedback")).json()) as FeedbackResponse).repos[0]?.misses).toBe(1);
+  });
+
+  test("the ask for REVIEW.md changes carries the ratings and misses, and goes again after a restart", async () => {
+    const { store, frames, page, session, post } = await reviewed();
+    expect((await page("/api/feedback/suggest", post({ layer: 12 }))).status).toBe(409);
+    await page("/api/findings/m3/rating", post({ vote: "down", tag: "handled", why: "the brace is fine" }));
+    await session("/api/replies", post({ replyTo: "m2", state: "done", text: "Fixed." }));
+    const flagged = (await (
+      await page("/api/messages", post({ kind: "chat", text: "Tabs!\nAlso newlines.", anchor: { kind: "file", layer: 12, file: "f1" } }))
+    ).json()) as Message;
+    await page("/api/misses", post({ thread: flagged.id }));
+    expect((await session("/api/feedback/suggest", post({ layer: 12 }))).status).toBe(403);
+    expect((await page("/api/feedback/suggest", post({ layer: 99 }))).status).toBe(400);
+
+    const ask = (await (await page("/api/feedback/suggest", post({ layer: 12 }))).json()) as Message;
+    expect(ask).toMatchObject({ from: "user", kind: "chat", suggest: { repo: "acme/shop" } });
+    const frame = frames.at(-1) ?? "";
+    expect(frame).toStartWith(`[review page] suggest REVIEW.md changes for acme/shop, as chat ${ask.id}, asked for by the owner.`);
+    expect(frame).toContain("1 findings rated useful, 0 noise and 1 wrong, and 1 line people flagged");
+    expect(frame).toContain("git show origin/HEAD:REVIEW.md");
+    expect(frame).toContain("- (wrong, already handled: the brace is fine) src/slug.ts\n    the brace is fine");
+    expect(frame).toContain("- (useful, auto) high severity, src/slug.ts\n    trim() drops a leading tab too");
+    expect(frame).toContain("- missed: acme/shop#12 src/slug.ts, flagged by @olive\n    Tabs!\n    Also newlines.");
+    expect(frame).toContain(`"replyTo":"${ask.id}"`);
+
+    // A session that never heard it gets the same ask, with what it is for, when the server starts again.
+    const again = new Store(store["review"], { db: store["db"] });
+    const resent: string[] = [];
+    again.addSessionSink(f => resent.push(f));
+    expect(resent.some(f => f.startsWith(`[review page] suggest REVIEW.md changes for acme/shop, as chat ${ask.id}`))).toBe(true);
   });
 });
 

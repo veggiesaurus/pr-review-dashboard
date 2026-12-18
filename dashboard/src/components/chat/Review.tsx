@@ -4,6 +4,7 @@ import { fixable, REVIEW_EFFORTS, type ReviewEffort, STANDINGS, standing } from 
 
 import { useChatStore } from "src/components/chat/chat.store";
 import { jumpTo, oneLine, shortLabel } from "src/components/chat/notes";
+import { RateFinding, SuggestReviewMd } from "src/components/chat/Rating";
 import { FindingBadges, SeverityBadge, StateBadge } from "src/components/chat/ThreadBlock";
 import { type ClaudeThread, useThreads } from "src/components/chat/useThreads";
 import { MessageText } from "src/components/links/Markdown";
@@ -12,7 +13,7 @@ import { ButtonGroup } from "src/components/ui/button-group";
 import { Block } from "src/components/ui/disclosure";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "src/components/ui/dropdown-menu";
 import { errorText, useFixRecommended, useRequestReview } from "src/queries/messages.mutation";
-import { useReview } from "src/queries/review.query";
+import { useLayer, useReview } from "src/queries/review.query";
 import { progressKeys, useTickedCount } from "src/store/ticks.store";
 import { cn } from "src/utils/cn";
 
@@ -135,6 +136,7 @@ export function ReviewBlock({ layer, security = false }: { layer: number; securi
   const openThread = useChatStore(state => state.openThread);
   const fix = useFixRecommended();
   const { request, findings } = useLatestReview(layer, security);
+  const repo = useLayer(layer)?.meta.repo;
   const n = request?.root.review?.n;
   if (!request || n === undefined) {
     return null;
@@ -186,6 +188,11 @@ export function ReviewBlock({ layer, security = false }: { layer: number; securi
               )}
             </p>
           )}
+          {answer && repo && !security && (
+            <p className={NOTE}>
+              <SuggestReviewMd layer={layer} repo={repo} />
+            </p>
+          )}
         </>
       }
     >
@@ -211,6 +218,7 @@ export function ReviewBlock({ layer, security = false }: { layer: number; securi
               <SeverityBadge message={root} />
               <StateBadge state={root.state} />
               <FindingBadges message={root} />
+              <RateFinding finding={root} className="ml-1" />
               <button
                 type="button"
                 title="Open this finding's thread"

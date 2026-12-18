@@ -39,3 +39,60 @@ export const DISMISS_TEXT: Record<DismissReason, string> = {
   intentional: "Intentional",
   later: "Fix later",
 };
+
+// How useful the user found a finding, which later reviews and the suggested REVIEW.md changes learn from. The page
+// asks with a thumbs up or down; a down vote picks a tag for why, and each tag says whether the finding was wrong or
+// only noise (true, but not worth raising).
+export const RATINGS = ["useful", "noise", "wrong"] as const;
+export type Rating = (typeof RATINGS)[number];
+export const RATING_TEXT: Record<Rating, string> = { useful: "Useful", noise: "Noise", wrong: "Wrong" };
+
+export const DOWN_TAGS = ["wrong", "handled", "nit", "intended", "out-of-scope"] as const;
+export type DownTag = (typeof DOWN_TAGS)[number];
+export const DOWN_TAG: Record<DownTag, { text: string; hint: string; rating: Exclude<Rating, "useful"> }> = {
+  wrong: { text: "Wrong", hint: "Not true of the code", rating: "wrong" },
+  handled: { text: "Already handled", hint: "The code deals with it elsewhere", rating: "wrong" },
+  nit: { text: "Nit", hint: "Style or taste, not worth raising", rating: "noise" },
+  intended: { text: "Intended", hint: "True, but the code means to do it", rating: "noise" },
+  "out-of-scope": { text: "Out of scope", hint: "True, but not this PR's job", rating: "noise" },
+};
+
+// A finding's rating: the user's own, else what became of it says. A fixed finding was useful, one dismissed as a
+// false positive was wrong, one dismissed as intended was noise, and one put off for later was useful still.
+export type Rated = { rating: Rating; tag?: DownTag; why?: string; auto: boolean };
+const BY_DISMISSAL: Record<DismissReason, Omit<Rated, "auto">> = {
+  "false-positive": { rating: "wrong", tag: "wrong" },
+  intentional: { rating: "noise", tag: "intended" },
+  later: { rating: "useful" },
+};
+export function ratingOf(finding: Pick<Message, "state" | "anchor" | "review">): Rated | null {
+  const { review } = finding;
+  if (review?.rating) {
+    const { rating, ratingTag: tag, ratingWhy: why } = review;
+    return { rating, ...(tag && { tag }), ...(why && { why }), auto: false };
+  }
+  if (review?.dismissed) {
+    return { ...BY_DISMISSAL[review.dismissed], auto: true };
+  }
+  return standing(finding) === "fixed" ? { rating: "useful", auto: true } : null;
+}
+
+// A line people flagged that a review of its PR didn't: a thread started on the page, or a review thread on GitHub.
+// source is the thread's id, the page's own or GitHub's.
+export type Miss = {
+  source: string;
+  repo: string;
+  // The PR as stored records name it, and its layer in this review when it is in it.
+  pr: string;
+  layer?: number;
+  path: string;
+  line: number | null;
+  text: string;
+  author: string | null;
+  url: string | null;
+  at: string;
+};
+
+// What the owner has said of reviews of one repo, over every PR of it this machine has seen.
+export type RepoFeedback = { repo: string; ratings: Record<Rating, number>; misses: number };
+export type FeedbackResponse = { repos: RepoFeedback[]; misses: Miss[] };
