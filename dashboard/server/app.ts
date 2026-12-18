@@ -59,7 +59,7 @@ export type AppDeps = {
   fetcher?: typeof fetch;
   // gh and git go through this, so tests can stand in for them.
   runner?: Runner;
-  // Started with --github-comments: the page may post notes to the pull request as a review.
+  // On unless started with --no-github-comments: the owner's page may post comments and reviews to the pull request.
   githubComments?: boolean;
   onActivity?: () => void;
   onShutdown?: () => void;
