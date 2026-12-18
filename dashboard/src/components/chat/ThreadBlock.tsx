@@ -1,10 +1,23 @@
-import { Check, ChevronDown, ChevronRight, ExternalLink, Pencil, Reply, RotateCcw, Trash2 } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  MessageSquarePlus,
+  Pencil,
+  Reply,
+  RotateCcw,
+  SmilePlus,
+  Trash2,
+} from "lucide-react";
 import { type FormEvent, Fragment, useEffect, useMemo, useRef, useState } from "react";
-import type { GithubComment } from "shared/comments";
+import type { GithubComment, GithubThread } from "shared/comments";
 import type { Anchor, Message, NoteState } from "shared/messages";
+import type { Layer } from "shared/payload";
+import { REACTION_EMOJI, REACTIONS, type ReactionContent } from "shared/reactions";
 import { DISMISS_REASONS, DISMISS_TEXT, fixable, standing } from "shared/reviews";
 
-import { draftText, replyKey, saveDraftText } from "src/components/chat/chat.store";
+import { composerText, draftText, openComposer, replyKey, saveComposerText, saveDraftText } from "src/components/chat/chat.store";
 import { IntentBadge } from "src/components/chat/Intent";
 import { MarkdownEditor } from "src/components/chat/MarkdownEditor";
 import { oneLine, STATE_TEXT, STATE_TONE } from "src/components/chat/notes";
@@ -22,10 +35,11 @@ import { Avatar, AvatarFallback, AvatarImage } from "src/components/ui/avatar";
 import { Badge } from "src/components/ui/badge";
 import { Button } from "src/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "src/components/ui/dropdown-menu";
-import { useComments, useReplyOnGithub, useResolveOnGithub } from "src/queries/comments.query";
+import { useComments, useReactOnGithub, useReplyOnGithub, useResolveOnGithub } from "src/queries/comments.query";
 import { useIsOwner, useMe } from "src/queries/me.query";
 import { errorText, useAddMessage, useArchiveThread, useDeleteDraft, useEditDraft, useMarkSeen } from "src/queries/messages.mutation";
 import { useSession } from "src/queries/messages.query";
+import { useLayer } from "src/queries/review.query";
 import { useViewStore } from "src/store/view.store";
 import { anchorKey } from "src/utils/anchors";
 import { cn } from "src/utils/cn";
@@ -307,8 +321,7 @@ export function ReplyBox({
         placeholder={placeholder}
         skills={kind === "chat"}
       />
-      {/* A follow-up can't be a note: notes start threads, so only a new thread's box offers one. */}
-      <SendControls onSend={submit} onNote={replyTo ? undefined : () => submit("note")} disabled={blocked} sendKeys="↵">
+      <SendControls onSend={submit} disabled={blocked} sendKeys="↵">
         {shots.error && <span className="mr-auto text-danger text-sm">{shots.error}</span>}
         {add.isError && <span className="mr-auto text-danger text-sm">{errorText(add.error, "That didn't go through.")}</span>}
       </SendControls>
@@ -506,7 +519,81 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
 
 const initials = (login: string | null) => (login ?? "?").slice(0, 2).toUpperCase();
 
-function CommentView({ comment, layer }: { comment: GithubComment; layer: number }) {
+const REACTION_NAME: Record<ReactionContent, string> = {
+  THUMBS_UP: "thumbs up",
+  THUMBS_DOWN: "thumbs down",
+  LAUGH: "laugh",
+  HOORAY: "hooray",
+  CONFUSED: "confused",
+  HEART: "heart",
+  ROCKET: "rocket",
+  EYES: "eyes",
+};
+
+// GitHub's reactions on a comment. The owner adds theirs from the picker, and a click on one of theirs takes it away.
+function Reactions({ comment, layer, canReact }: { comment: GithubComment; layer: number; canReact: boolean }) {
+  const react = useReactOnGithub(layer);
+  if (comment.reactions.length === 0 && !canReact) {
+    return null;
+  }
+  const toggle = (content: ReactionContent, on: boolean) => react.mutate({ comment: comment.id, content, on });
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1">
+      {comment.reactions.map(({ content, count, mine }) => (
+        <button
+          key={content}
+          type="button"
+          disabled={!canReact || react.isPending}
+          onClick={() => toggle(content, !mine)}
+          aria-pressed={mine}
+          title={`${REACTION_NAME[content]}${canReact ? (mine ? ", click to take yours away" : ", click to add yours") : ""}`}
+          className={cn(
+            "inline-flex h-6 items-center gap-1 rounded-full border px-2 text-xs tabular-nums pointer-coarse:h-9",
+            mine ? "border-primary/50 bg-primary/10 text-primary" : "bg-background",
+            canReact ? "cursor-pointer hover:border-primary/50" : "cursor-default",
+          )}
+        >
+          <span>{REACTION_EMOJI[content]}</span>
+          {count}
+        </button>
+      ))}
+      {canReact && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-6 pointer-coarse:size-9"
+              aria-label="Add a reaction on GitHub"
+              title="Add a reaction on GitHub"
+            >
+              <SmilePlus className="size-3.5" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="flex gap-0.5 p-1">
+            {REACTIONS.map(content => {
+              const mine = comment.reactions.some(r => r.content === content && r.mine);
+              return (
+                <DropdownMenuItem
+                  key={content}
+                  aria-label={REACTION_NAME[content]}
+                  title={REACTION_NAME[content]}
+                  onSelect={() => toggle(content, !mine)}
+                  className={cn("justify-center px-1.5 text-base", mine && "bg-primary/10")}
+                >
+                  {REACTION_EMOJI[content]}
+                </DropdownMenuItem>
+              );
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {react.isError && <span className="text-danger text-xs">{errorText(react.error, "GitHub didn't take it.")}</span>}
+    </div>
+  );
+}
+
+function CommentView({ comment, layer, canReact }: { comment: GithubComment; layer: number; canReact: boolean }) {
   return (
     <div className="flex gap-2.5">
       <Avatar size="sm" className="mt-0.5">
@@ -526,6 +613,7 @@ function CommentView({ comment, layer }: { comment: GithubComment; layer: number
         <div className="mt-0.5 text-sm [overflow-wrap:anywhere]">
           <Markdown source={comment.body} layer={layer} />
         </div>
+        <Reactions comment={comment} layer={layer} canReact={canReact && !comment.pending} />
       </div>
     </div>
   );
@@ -581,6 +669,31 @@ function GithubReplyBox({ layer, thread, onDone }: { layer: number; thread: stri
   );
 }
 
+// What a GitHub thread is about, for a question to Claude: its line where it has one, else its file.
+function threadAnchor(layer: Layer | undefined, thread: GithubThread): Anchor | null {
+  if (!layer) {
+    return null;
+  }
+  if (thread.place) {
+    const { file, hunk, side, line } = thread.place;
+    return { kind: "line", layer: layer.id, file, hunk, side, line };
+  }
+  const file = layer.files.find(f => f.path === thread.path);
+  return file ? { kind: "file", layer: layer.id, file: file.id } : { kind: "general", layer: layer.id };
+}
+
+// The thread quoted into the message, so Claude reads what was said and where, ahead of what the user asks.
+function quoteThread(thread: GithubThread) {
+  const said = thread.comments
+    .map(c => `**@${c.author ?? "someone"}**${c.url ? ` ([on GitHub](${c.url}))` : ""}:\n${c.body.trim()}`)
+    .join("\n\n");
+  const cut = said.length > 2500 ? `${said.slice(0, 2500)}…` : said;
+  return `${cut
+    .split("\n")
+    .map(line => (line ? `> ${line}` : ">"))
+    .join("\n")}\n\n`;
+}
+
 // A review thread already on the pull request, in GitHub's grey rather than Claude's colour. The owner can reply to
 // it and resolve it there.
 export function GithubThreadBlock({ view, className }: { view: GithubThreadView; className?: string }) {
@@ -595,6 +708,14 @@ export function GithubThreadBlock({ view, className }: { view: GithubThreadView;
   const link = thread.comments.find(c => c.url)?.url;
   const Toggle = open ? ChevronDown : ChevronRight;
   const canResolve = canPost && (thread.resolved ? thread.can.unresolve : thread.can.resolve);
+  const shownLayer = useLayer(layer);
+  const ask = threadAnchor(shownLayer, thread);
+  const askClaude = () => {
+    if (ask) {
+      saveComposerText(ask, quoteThread(thread) + composerText(ask));
+      openComposer(ask);
+    }
+  };
   return (
     <div
       id={`t-gh-${thread.id}`}
@@ -631,12 +752,24 @@ export function GithubThreadBlock({ view, className }: { view: GithubThreadView;
       {open && (
         <div className={cn("grid gap-2.5", toggled && "motion-grow")}>
           {thread.comments.map(comment => (
-            <CommentView key={comment.id} comment={comment} layer={layer} />
+            <CommentView key={comment.id} comment={comment} layer={layer} canReact={canPost} />
           ))}
           {replying && <GithubReplyBox layer={layer} thread={thread.id} onDone={() => setReplying(false)} />}
-          {canPost && !replying && (thread.can.reply || canResolve) && (
+          {!replying && (
             <div className="flex flex-wrap items-center gap-2">
-              {thread.can.reply && (
+              {ask && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="pointer-coarse:h-11"
+                  onClick={askClaude}
+                  title="Quotes this thread in a message to Claude"
+                >
+                  <MessageSquarePlus />
+                  Ask Claude
+                </Button>
+              )}
+              {canPost && thread.can.reply && (
                 <Button size="sm" variant="outline" className="pointer-coarse:h-11" onClick={() => setReplying(true)}>
                   <Reply />
                   Reply on GitHub

@@ -41,6 +41,16 @@ const STATES: Record<string, { icon: LucideIcon; tone: string; label: string }> 
   "issue:closed": { icon: CircleCheck, tone: "text-primary", label: "Closed" },
 };
 
+// The icon GitHub shows for an issue's or pull request's state, by a key such as "pr:merged".
+export function StateIcon({ state, className }: { state: string; className?: string }) {
+  const shown = STATES[state] ?? STATES["issue:open"];
+  if (!shown) {
+    return null;
+  }
+  const Icon = shown.icon;
+  return <Icon className={cn("size-3.5 shrink-0", shown.tone, className)} aria-label={shown.label} />;
+}
+
 export function GithubAvatar({ person, size = "xs" }: { person: GithubPerson; size?: "xs" | "sm" }) {
   return (
     <Avatar size={size}>

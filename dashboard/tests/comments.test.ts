@@ -18,6 +18,11 @@ function threadsJson(head = HEAD, pending = 0) {
     createdAt: "2026-11-10T09:00:00Z",
     url: `https://github.com/acme/shop/pull/12#discussion_${id}`,
     state: "SUBMITTED",
+    reactionGroups: [
+      { content: "THUMBS_UP", viewerHasReacted: true, reactors: { totalCount: 2 } },
+      { content: "EYES", viewerHasReacted: false, reactors: { totalCount: 0 } },
+      { content: "SOMETHING_NEW", viewerHasReacted: false, reactors: { totalCount: 1 } },
+    ],
   });
   const thread = (id: string, line: number | null, side: string, outdated: boolean) => ({
     id,
@@ -75,9 +80,23 @@ function stub(options: { head?: string; pending?: number; refuse?: string } = {}
         if (options.refuse) {
           return { code: 1, stdout: JSON.stringify({ errors: [{ message: "Resource not accessible" }] }), stderr: "" };
         }
+        if (query.includes("Reaction(")) {
+          const verb = query.includes("removeReaction") ? "removeReaction" : "addReaction";
+          return out(JSON.stringify({ data: { [verb]: { reaction: { content: "HEART" } } } }));
+        }
         return out(query.includes("unresolve") ? RESOLVED("unresolveReviewThread", false) : RESOLVED("resolveReviewThread", true));
       }
       return out(threadsJson(options.head, options.pending));
+    }
+    if (cmd[2]?.startsWith("repos/acme/shop/issues")) {
+      return out(
+        JSON.stringify([
+          { number: 14, title: "Slugs drop accents", state: "open" },
+          { number: 12, title: "Trim titles", state: "open", draft: true, pull_request: { merged_at: null } },
+          { number: 9, title: "Old\nslug", state: "closed", state_reason: "not_planned" },
+          { number: 8, title: "Blog paths", state: "closed", pull_request: { merged_at: "2026-11-01T00:00:00Z" } },
+        ]),
+      );
     }
     if (cmd[2] === "user") {
       return out(JSON.stringify({ login: "angus", id: 1 }));
@@ -412,5 +431,41 @@ describe("commenting on GitHub from the page", () => {
     );
     const resolved = await page("/api/layers/12/comments/threads/t1/resolve", post({ resolved: true }));
     expect(((await resolved.json()) as { error: string }).error).toBe("GitHub refused it: Resource not accessible");
+  });
+});
+
+describe("reactions and the # list", () => {
+  test("reactions anyone made come with each comment, the login's own marked; unknown kinds are left out", async () => {
+    const { page } = setup({ runner: stub().runner, githubComments: true });
+    const read = (await (await page("/api/layers/12/comments")).json()) as CommentsResponse;
+    expect(read.threads[0]?.comments[0]?.reactions).toEqual([{ content: "THUMBS_UP", count: 2, mine: true }]);
+  });
+
+  test("the owner adds or takes away a reaction, only on a comment of this PR", async () => {
+    const fake = stub();
+    const { page, post } = setup({ runner: fake.runner, githubComments: true });
+    expect((await page("/api/layers/12/comments/reactions", post({ comment: "t1c", content: "HEART", on: true }))).status).toBe(200);
+    expect((await page("/api/layers/12/comments/reactions", post({ comment: "t1c", content: "HEART", on: false }))).status).toBe(200);
+    const [add, remove] = fake.mutations();
+    expect(add?.cmd).toEqual(expect.arrayContaining(["id=t1c", "content=HEART"]));
+    expect(add?.cmd.find(arg => arg.startsWith("query="))).toContain("addReaction");
+    expect(remove?.cmd.find(arg => arg.startsWith("query="))).toContain("removeReaction");
+    expect((await page("/api/layers/12/comments/reactions", post({ comment: "elsewhere", content: "HEART", on: true }))).status).toBe(404);
+    expect((await page("/api/layers/12/comments/reactions", post({ comment: "t1c", content: "SMILE", on: true }))).status).toBe(400);
+    expect(fake.mutations()).toHaveLength(2);
+  });
+
+  test("# lists the repo's recent issues and PRs with GitHub's state, read once in a while", async () => {
+    const fake = stub();
+    const { page } = setup({ runner: fake.runner, githubComments: true });
+    const list = await (await page("/api/layers/12/issues")).json();
+    expect(list).toEqual([
+      { number: 14, title: "Slugs drop accents", state: "issue:open" },
+      { number: 12, title: "Trim titles", state: "pr:draft" },
+      { number: 9, title: "Old slug", state: "issue:not-planned" },
+      { number: 8, title: "Blog paths", state: "pr:merged" },
+    ]);
+    await page("/api/layers/12/issues");
+    expect(fake.calls.filter(call => call.cmd[2]?.startsWith("repos/acme/shop/issues"))).toHaveLength(1);
   });
 });

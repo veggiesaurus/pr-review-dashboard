@@ -1,6 +1,9 @@
 import { z } from "zod";
 
 import { anchorSchema } from "./messages";
+import { REACTIONS, type ReactionContent } from "./reactions";
+
+export { REACTION_EMOJI, REACTIONS, type ReactionContent } from "./reactions";
 
 // GitHub's review threads on a layer's pull request, read through gh, and notes posted there as a review.
 
@@ -14,7 +17,13 @@ export type GithubComment = {
   url: string | null;
   // In a review the viewer hasn't submitted yet, so only they can see it.
   pending: boolean;
+  // GitHub's reactions on it that anyone has made, in GitHub's order; mine is the gh login's own.
+  reactions: Reaction[];
 };
+
+export type Reaction = { content: ReactionContent; count: number; mine: boolean };
+export const reactSchema = z.object({ comment: z.string().regex(/^[A-Za-z0-9_=-]{1,100}$/), content: z.enum(REACTIONS), on: z.boolean() });
+export type ReactRequest = z.input<typeof reactSchema>;
 
 // Where the page shows a thread: a line of the layer's diff, as a line anchor would name it.
 export type ThreadPlace = { file: string; hunk: string; side: "L" | "R"; line: number; endLine?: number };
@@ -51,6 +60,9 @@ export type CommentsResponse = {
   error: string | null;
   at: string;
 };
+
+// An issue or pull request of the repo, for the # list: state is a key of the page's state icons, such as "pr:merged".
+export type IssueOption = { number: number; title: string; state: string };
 
 export type GithubUser = { login: string; name: string | null; avatar: boolean };
 

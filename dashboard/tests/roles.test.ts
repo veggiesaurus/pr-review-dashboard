@@ -16,6 +16,8 @@ const OWNER_ONLY = [
   ["POST", "/api/layers/12/comments/line"],
   ["POST", "/api/layers/12/comments/threads/t1/reply"],
   ["POST", "/api/layers/12/comments/threads/t1/resolve"],
+  ["POST", "/api/layers/12/comments/reactions"],
+  ["GET", "/api/layers/12/issues"],
   ["PUT", "/api/github/notify"],
   ["GET", "/api/share"],
   ["POST", "/api/share"],

@@ -1,8 +1,18 @@
 import { createHash } from "node:crypto";
 
 import { z } from "zod";
-
-import type { GithubThread, GithubUser, InlinePlace, PostMode, PostPreview, ReviewComment, ThreadPlace } from "../shared/comments";
+import type {
+  GithubThread,
+  GithubUser,
+  InlinePlace,
+  IssueOption,
+  PostMode,
+  PostPreview,
+  ReactionContent,
+  ReviewComment,
+  ThreadPlace,
+} from "../shared/comments";
+import { REACTIONS } from "../shared/comments";
 import { mentionPattern } from "../shared/mentions";
 import type { LineAnchor, Message, Person } from "../shared/messages";
 import type { Layer } from "../shared/payload";
@@ -26,7 +36,12 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
         totalCount
         nodes {
           id isResolved isOutdated path line startLine diffSide subjectType viewerCanReply viewerCanResolve viewerCanUnresolve
-          comments(first: 50) { nodes { id databaseId author { login avatarUrl } body createdAt url state } }
+          comments(first: 50) {
+            nodes {
+              id databaseId author { login avatarUrl } body createdAt url state
+              reactionGroups { content viewerHasReacted reactors { totalCount } }
+            }
+          }
         }
       }
     }
@@ -70,6 +85,11 @@ const threadsSchema = z.object({
                     createdAt: z.string(),
                     url: z.string().nullish(),
                     state: z.string().nullish(),
+                    reactionGroups: z
+                      .array(
+                        z.object({ content: z.string(), viewerHasReacted: z.boolean(), reactors: z.object({ totalCount: z.number() }) }),
+                      )
+                      .nullish(),
                   }),
                 ),
               }),
@@ -201,6 +221,12 @@ export async function readThreads(run: Runner, cwd: string, layer: Layer): Promi
         at: comment.createdAt,
         url: comment.url?.startsWith("https://") ? comment.url : null,
         pending: comment.state === "PENDING",
+        reactions: (comment.reactionGroups ?? []).flatMap(group => {
+          const content = REACTIONS.find(known => known === group.content);
+          return content && group.reactors.totalCount > 0
+            ? [{ content, count: group.reactors.totalCount, mine: group.viewerHasReacted }]
+            : [];
+        }),
       };
     });
     const thread = {
@@ -231,6 +257,45 @@ export async function readThreads(run: Runner, cwd: string, layer: Layer): Promi
     people: [...people.values()],
     error: null,
   };
+}
+
+const issuesSchema = z.array(
+  z.object({
+    number: z.number().int().positive(),
+    title: z.string(),
+    state: z.string(),
+    state_reason: z.string().nullish(),
+    draft: z.boolean().nullish(),
+    pull_request: z.object({ merged_at: z.string().nullish() }).nullish(),
+  }),
+);
+
+// The repo's 100 most recently updated issues and pull requests, for # in a box.
+export async function readIssueList(run: Runner, cwd: string, repo: string): Promise<IssueOption[] | null> {
+  const result = await run(["gh", "api", `repos/${repo}/issues?state=all&sort=updated&direction=desc&per_page=100`], cwd);
+  const parsed = issuesSchema.safeParse(parseJson(result.stdout));
+  if (result.code !== 0 || !parsed.success) {
+    return null;
+  }
+  return parsed.data.map(item => {
+    const closed = item.state === "closed";
+    const state = item.pull_request
+      ? item.pull_request.merged_at
+        ? "pr:merged"
+        : closed
+          ? "pr:closed"
+          : item.draft
+            ? "pr:draft"
+            : "pr:open"
+      : !closed
+        ? "issue:open"
+        : item.state_reason === "not_planned"
+          ? "issue:not-planned"
+          : item.state_reason === "completed"
+            ? "issue:completed"
+            : "issue:closed";
+    return { number: item.number, title: item.title.replace(/[\r\n]+/g, " ").slice(0, 300), state };
+  });
 }
 
 const userSchema = z.object({ login: z.string().regex(/^[A-Za-z0-9-]{1,39}$/) });
@@ -429,6 +494,28 @@ const RESOLVE = (verb: "resolveReviewThread" | "unresolveReviewThread") =>
 const resolvedSchema = z.object({
   data: z.record(z.string(), z.object({ thread: z.object({ id: z.string(), isResolved: z.boolean() }) }).nullable()),
 });
+
+const reactedSchema = z.object({ data: z.record(z.string(), z.object({ reaction: z.object({ content: z.string() }) }).nullable()) });
+
+// Adds or takes away the gh login's own reaction on a comment, by the comment's node id.
+export async function setReaction(run: Runner, cwd: string, subject: string, content: ReactionContent, on: boolean) {
+  const verb = on ? "addReaction" : "removeReaction";
+  const query = `mutation($id: ID!, $content: ReactionContent!) { ${verb}(input: {subjectId: $id, content: $content}) { reaction { content } } }`;
+  const result = await run(
+    ["gh", "api", "graphql", "-f", `query=${query}`, "-f", `id=${subject}`, "-f", `content=${content}`],
+    cwd,
+    30_000,
+  );
+  const parsed = reactedSchema.safeParse(parseJson(result.stdout));
+  if (result.code !== 0 || !parsed.success || !parsed.data.data[verb]) {
+    const said = z.object({ errors: z.array(z.object({ message: z.string() })).min(1) }).safeParse(parseJson(result.stdout));
+    return {
+      ok: false as const,
+      error: (said.success ? said.data.errors[0]?.message : result.stderr.trim())?.slice(0, 300) || "gh api graphql failed",
+    };
+  }
+  return { ok: true as const };
+}
 
 export async function setResolved(run: Runner, cwd: string, threadId: string, resolved: boolean) {
   const verb = resolved ? "resolveReviewThread" : "unresolveReviewThread";

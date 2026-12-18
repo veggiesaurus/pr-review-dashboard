@@ -4,10 +4,12 @@ import { Hono } from "hono";
 import {
   type CommentResult,
   type CommentsResponse,
+  type IssueOption,
   lineCommentSchema,
   type PostPreview,
   postSchema,
   previewSchema,
+  reactSchema,
   resolveSchema,
   threadReplySchema,
 } from "../../shared/comments";
@@ -21,8 +23,10 @@ import {
   postLineComment,
   postReply,
   postReview,
+  readIssueList,
   readThreads,
   repoOf,
+  setReaction,
   setResolved,
   type ThreadsRead,
   unpingTyped,
@@ -89,6 +93,28 @@ export function commentsRoutes(deps: AppDeps) {
       at: new Date().toISOString(),
     };
     return c.json(body);
+  });
+
+  // The repo's recent issues and pull requests for # in the owner's boxes, kept five minutes.
+  const issueLists = new Map<string, { at: number; value: Promise<IssueOption[] | null> }>();
+  app.get("/layers/:layer/issues", only("owner"), async c => {
+    const layer = findLayer(deps.review, c.req.param("layer"));
+    const repo = layer ? repoOf(layer) : null;
+    if (!repo) {
+      return c.json({ error: "this layer has no repo on GitHub" }, 404);
+    }
+    let entry = issueLists.get(repo);
+    if (!entry || Date.now() - entry.at > 5 * 60_000) {
+      entry = { at: Date.now(), value: readIssueList(runner, deps.repo, repo) };
+      issueLists.set(repo, entry);
+    }
+    const list = await entry.value;
+    // No list is only no suggestions: # still writes a reference by hand.
+    if (!list) {
+      issueLists.delete(repo);
+      return c.json([]);
+    }
+    return c.json(list);
   });
 
   // By login, and only for someone who wrote one of the threads read for this layer.
@@ -307,6 +333,25 @@ export function commentsRoutes(deps: AppDeps) {
       return c.json({ error: "Already posting to GitHub." }, 409);
     }
     return result.status === 200 ? c.json({ resolved }) : c.json({ error: result.error }, result.status);
+  });
+
+  app.post("/layers/:layer/comments/reactions", only("owner"), small, zValidator("json", reactSchema), async c => {
+    if (!deps.githubComments) {
+      return c.json({ error: OFF }, 403);
+    }
+    const { comment, content, on } = c.req.valid("json");
+    const layer = findLayer(deps.review, c.req.param("layer"));
+    if (!layer?.meta.number) {
+      return c.json({ error: "this layer has no pull request" }, 404);
+    }
+    // Only a comment read for this pull request, so the page can't react to anything else of the login's.
+    const read = (await threadsOf(layer.id)) as ThreadsRead;
+    if (!read.threads.some(thread => thread.comments.some(one => one.id === comment))) {
+      return c.json({ error: "That comment isn't on this pull request any more." }, 404);
+    }
+    const done = await setReaction(runner, deps.repo, comment, content, on);
+    cache.delete(layer.id);
+    return done.ok ? c.json({ on }) : c.json({ error: `GitHub refused it: ${done.error}` }, 502);
   });
 
   return app;
