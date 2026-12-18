@@ -243,6 +243,8 @@ m33 about #12 src/posts.ts:R4@63268a7 | return `/blog/${slugify(title)}`;
     +  return `${prefix}/${slugify(title)}`;
 ```
 
+On a stack, a fix of a finding, whether from Fix this or from Fix recommended, also says which branch each finding's layer is, and asks you to check which branch is checked out in the clone. Fix only the findings on that layer. For one on another layer, change nothing and answer with a reply that has no state, so it stays open and the user can press Fix again once they've checked out its branch: uncommitted fixes can't follow a checkout, and moving between branches is the user's call.
+
 After a rebuild at a new head, every finding still open goes back to you, whether or not its own file changed. Like a batch of notes, a re-check or a fix too long for one frame comes in parts, headed `[review page] re-check, part 2 of 3` or `[review page] fix of review 3, part 2 of 3`:
 
 ```

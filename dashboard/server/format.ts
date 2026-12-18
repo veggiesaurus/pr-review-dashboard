@@ -57,7 +57,16 @@ const FIX_FIELDS =
 
 // One frame is one notification in the session, so each carries the ids Claude needs to answer.
 // finding is the review finding a follow-up answers, quoted so the session needn't remember what it wrote.
-export function chatFrame(message: Message, scope: string, reopened = false, finding?: Message, dir?: string, posts: Message[] = []) {
+// branchRule, on a stack, says which branch a finding's fix belongs on.
+export function chatFrame(
+  message: Message,
+  scope: string,
+  reopened = false,
+  finding?: Message,
+  dir?: string,
+  posts: Message[] = [],
+  branchRule?: string,
+) {
   const follow = message.replyTo ? `, following up on ${message.replyTo}${reopened ? " (reopened)" : ""}` : "";
   const answer = message.answer ? ", the owner answering your question" : "";
   const lines = [
@@ -65,6 +74,7 @@ export function chatFrame(message: Message, scope: string, reopened = false, fin
     ...(byGuest(message.author) || posts.some(post => byGuest(post.author)) ? [GUEST_RULE] : []),
     about(message),
     ...(finding ? [indent(`the finding: ${clip(finding.text, 1200)}`, "    "), ...patchOf(finding, "its proposed patch")] : []),
+    ...(finding && branchRule ? [branchRule] : []),
     ...shots(message, dir),
     // One line each, deeper than the user's text, so no line of a post can pass for the sender's words.
     ...posts.map(
@@ -155,6 +165,17 @@ function reviewTail(
     `with every finding, most severe first, "severity" high, medium or low, "recommended" true on the ones worth acting on,${scope.layerRule} and "patch" (a few lines of unified diff) only when the fix is that small (an empty list when there are none),`,
     `and POST /api/replies {"replyTo":"${message.id}","state":"answered","text":"which findings to act on and why"}.`,
   ];
+}
+
+// On a stack a fix belongs on its layer's branch, and uncommitted changes can't follow a checkout, so a finding on a
+// layer that isn't checked out is left for the user to check out first. Branch names are quoted as data.
+export function branchRule(layers: { number: number | null; head: string; headSha: string }[], repo?: string) {
+  const clone = repo ? flat(repo) : "the clone";
+  const where = layers.map(layer => `#${layer.number ?? "?"} is branch ${flat(layer.head)} at ${layer.headSha.slice(0, 12)}`).join("; ");
+  return (
+    `On a stack a fix goes on its own layer's branch: ${where}. Check which is checked out in ${clone} (git -C ${clone} branch --show-current). ` +
+    'Fix only the findings on that layer. For one on another layer, change nothing and answer {"replyTo":"<id>","text":"This is on #N: check out its branch and press Fix again."}, which leaves it open.'
+  );
 }
 
 // A review request names its target and says how the findings come back, since the page never sees the skill's report.
@@ -285,10 +306,11 @@ export function tryFrames(asks: Message[], scope: string) {
 }
 
 // The findings the user asked to have fixed in one go, answered one by one as a batch of notes is.
-export function fixFrames(findings: Message[], n: number, scope: string) {
+export function fixFrames(findings: Message[], n: number, scope: string, branchRule?: string) {
   const intro =
     `[review page] fix ${findings.length} recommended ${findings.length === 1 ? "finding" : "findings"} of review ${n} on ${flat(scope)}. ` +
     "Fix each in the working tree and leave it unstaged. " +
+    (branchRule ? `${branchRule} ` : "") +
     'For each, POST /api/replies {"replyTo":"<id>","state":"working"} when you start it, then ' +
     `{"replyTo":"<id>","state":"done"|"declined","text":"what you changed, or why not"}. ${FIX_FIELDS}`;
   return inParts(intro, findings.map(findingItem), `fix of review ${n}`);

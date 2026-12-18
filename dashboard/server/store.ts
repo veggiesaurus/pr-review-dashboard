@@ -23,6 +23,7 @@ import { leftOpen, openNote } from "../shared/turn";
 import { findingAnchor, reanchor, resolveAnchor } from "./anchors";
 import { openDb } from "./db";
 import {
+  branchRule,
   chatFrame,
   fixFrames,
   fixNotesFrames,
@@ -306,7 +307,17 @@ export class Store {
       const told = thread.findLastIndex(m => m !== message && (m.from === "claude" || m.kind !== "post"));
       const posts = thread.slice(told + 1).filter(m => m.kind === "post" && m.from === "user");
       this.deliver(
-        [chatFrame(message, scopeOf(this.review), reopened, this.findingOf(message), this.options.attachments, posts)],
+        [
+          chatFrame(
+            message,
+            scopeOf(this.review),
+            reopened,
+            this.findingOf(message),
+            this.options.attachments,
+            posts,
+            this.branchRuleFor([this.findingOf(message)]),
+          ),
+        ],
         [message.id],
       );
     }
@@ -363,6 +374,16 @@ export class Store {
     this.deliver([this.reviewFrameFor(message)], [message.id]);
     this.notify("messages");
     return message;
+  }
+
+  // On a stack, which branch each finding's fix belongs on; nothing for a single PR.
+  private branchRuleFor(findings: (Message | undefined)[]) {
+    if (!this.review.response.stack) {
+      return undefined;
+    }
+    const ids = new Set(findings.flatMap(finding => (finding ? [this.layerOf(finding.anchor)?.id] : [])));
+    const layers = this.review.response.layers.filter(layer => ids.has(layer.id)).map(layer => layer.meta);
+    return layers.length ? branchRule(layers, this.options.repo) : undefined;
   }
 
   private layerOf(anchor: Message["anchor"]) {
@@ -524,7 +545,7 @@ export class Store {
         ),
       );
       this.deliver(
-        fixFrames(findings, n, scopeOf(this.review)),
+        fixFrames(findings, n, scopeOf(this.review), this.branchRuleFor(findings)),
         asks.map(ask => ask.id),
       );
       this.notify("messages");
@@ -630,7 +651,9 @@ export class Store {
       return notesFrames([ask], ask.batch, scope, this.options.attachments);
     }
     return [
-      ask.review && !ask.replyTo ? this.reviewFrameFor(ask) : chatFrame(ask, scope, false, this.findingOf(ask), this.options.attachments),
+      ask.review && !ask.replyTo
+        ? this.reviewFrameFor(ask)
+        : chatFrame(ask, scope, false, this.findingOf(ask), this.options.attachments, [], this.branchRuleFor([this.findingOf(ask)])),
     ];
   }
 

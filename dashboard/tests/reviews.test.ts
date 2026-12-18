@@ -296,6 +296,10 @@ describe("a review of the whole stack", () => {
     expect(await (await page("/api/reviews/1/fix", post({ layer: 11 }))).json()).toEqual({ sent: 1 });
     expect(frames.at(-1)).toContain("#11 src/slug.ts:R2@bbbbbbb");
     expect(frames.at(-1)).not.toContain("on the top");
+    // A fix goes on its layer's branch, which may not be the one checked out.
+    expect(frames.at(-1)).toContain(`On a stack a fix goes on its own layer's branch: #11 is branch abc-11-trim at ${"b".repeat(12)}.`);
+    expect(frames.at(-1)).toContain("check out its branch and press Fix again");
+    expect(frames.at(-1)).not.toContain("abc-12-posts");
     expect(await (await page("/api/reviews/1/fix", { method: "POST" })).json()).toEqual({ sent: 1 });
   });
 });
