@@ -138,6 +138,8 @@ export type Message = {
     sigs?: string[];
     // On a request for the whole stack: its layers, bottom first. Each finding is on the layer whose line it is about.
     stack?: number[];
+    // On a request: it ran the security-review skill rather than code-review.
+    security?: boolean;
     // On a finding: what Claude says of it, and the change it proposes.
     severity?: Severity;
     recommended?: boolean;
@@ -194,6 +196,8 @@ export const archiveSchema = z.object({ archived: z.boolean(), reason: z.enum(DI
 export const reviewRequestSchema = z.union([
   z.object({ layer, effort: z.enum(REVIEW_EFFORTS) }),
   z.object({ stack: z.literal(true), effort: z.enum(REVIEW_EFFORTS) }),
+  // The security-review skill has no effort, and on a stack covers every layer.
+  z.object({ security: z.literal(true) }),
 ]);
 export type ReviewRequest = z.infer<typeof reviewRequestSchema>;
 // Fix recommended on a review of the whole stack fixes one layer's findings at a time.

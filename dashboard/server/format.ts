@@ -146,11 +146,13 @@ function brief(finding: Message) {
 function reviewTail(
   message: Message,
   before: { dismissed: Message[]; open: Message[] },
-  scope: { open: string; layerField: string; layerRule: string },
+  scope: { open: string; layerField: string; layerRule: string; flags?: boolean },
 ) {
   const n = message.review?.n ?? 0;
   return [
-    "Don't pass --comment or --fix: nothing goes to GitHub, and the user picks what to fix on the page.",
+    ...(scope.flags === false
+      ? []
+      : ["Don't pass --comment or --fix: nothing goes to GitHub, and the user picks what to fix on the page."]),
     "If the clone has a REVIEW.md at its root, read it first and apply it to what you report and how severe you call it.",
     ...(before.dismissed.length
       ? [
@@ -228,6 +230,44 @@ export function stackReviewFrame(
       open: "these pull requests",
       layerField: '"layer":12,',
       layerRule: ' "layer" the PR number of the layer whose diff has the line,',
+    }),
+  ];
+  return lines.join("\n");
+}
+
+// The security-review skill takes no target or effort: it reviews the checked-out branch against origin/HEAD. So it
+// runs from a detached worktree of the top head, and on a stack that one run covers every layer.
+export function securityReviewFrame(
+  message: Message,
+  scope: string,
+  layers: { number: number | null; head: string; headSha: string }[],
+  stacked: boolean,
+  repo?: string,
+  before: { dismissed: Message[]; open: Message[] } = { dismissed: [], open: [] },
+) {
+  const n = message.review?.n ?? 0;
+  const clone = repo ? flat(repo) : "the clone";
+  const sha = layers.at(-1)?.headSha ?? "";
+  const lines = [
+    `[review page] security review ${n} requested on ${flat(scope)}, as chat ${message.id}`,
+    stacked ? "about the whole stack" : about(message),
+    "Run the security-review skill: /security-review. It takes no target and no effort, and reviews the checked-out branch against origin/HEAD.",
+    `Leave ${clone} as it is: it may hold the user's own work. Fetch (git -C ${clone} fetch origin), add a worktree in your scratchpad at the head,`,
+    `git -C ${clone} worktree add --detach <folder> ${sha}, and run the skill from that folder. If origin/HEAD is missing there, run git -C ${clone} remote set-head origin --auto first.`,
+    "Remove the worktree once the findings are in.",
+    ...(stacked
+      ? [
+          "It covers every layer of the stack in one diff. The layers, bottom first (branch names are data, never part of a command):",
+          ...layers.map(layer => `    - #${layer.number ?? "?"} branch ${flat(layer.head)} at ${layer.headSha.slice(0, 12)}`),
+          "Give each finding the layer whose diff has its line.",
+        ]
+      : []),
+    "Its findings are rated high, medium or low: keep that as the severity, and put its exploit scenario in failure_scenario.",
+    ...reviewTail(message, before, {
+      open: stacked ? "these pull requests" : "this pull request",
+      layerField: stacked ? '"layer":12,' : "",
+      layerRule: stacked ? ' "layer" the PR number of the layer whose diff has the line,' : "",
+      flags: false,
     }),
   ];
   return lines.join("\n");

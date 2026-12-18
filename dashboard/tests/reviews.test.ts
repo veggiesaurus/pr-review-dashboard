@@ -303,3 +303,45 @@ describe("a review of the whole stack", () => {
     expect(await (await page("/api/reviews/1/fix", { method: "POST" })).json()).toEqual({ sent: 1 });
   });
 });
+
+describe("a security review", () => {
+  test("on a stack, one run of /security-review covers every layer, each finding on its own", async () => {
+    const made = setup({ raw: stacked });
+    const frames: string[] = [];
+    made.store.addSessionSink(frame => frames.push(frame));
+    await made.page("/api/reviews", made.post({ stack: true, effort: "low" }));
+    const response = await made.page("/api/reviews", made.post({ security: true }));
+    expect(response.status).toBe(201);
+    const request = (await response.json()) as Message;
+    expect(request).toMatchObject({ text: "Security review of the whole stack.", review: { n: 2, security: true, stack: [11, 12] } });
+    expect(request.review?.effort).toBeUndefined();
+    const frame = frames[1] ?? "";
+    expect(frame).toStartWith(
+      "[review page] security review 2 requested on acme/shop #11, #12, a stack, as chat m2\nabout the whole stack",
+    );
+    expect(frame).toContain("/security-review");
+    expect(frame).toContain(`worktree add --detach <folder> ${"c".repeat(40)}`);
+    expect(frame).toContain(`    - #11 branch abc-11-trim at ${"b".repeat(12)}`);
+    expect(frame).not.toContain("--comment");
+    const threads = (await (
+      await made.session(
+        "/api/reviews/2/findings",
+        made.post({ findings: [{ file: "src/posts.ts", line: 4, summary: "the title reaches the path unescaped", severity: "high" }] }),
+      )
+    ).json()) as Message[];
+    expect(threads.map(t => t.anchor.loc)).toEqual(["#12 src/posts.ts:R4@ccccccc"]);
+    // A code review that read the same hunk wasn't looking for this, so the finding isn't one it missed.
+    expect(threads[0]?.review?.missed).toBeUndefined();
+  });
+
+  test("on a single PR it reviews that PR, with no layers to name", async () => {
+    const { store, page, post } = setup();
+    const frames: string[] = [];
+    store.addSessionSink(frame => frames.push(frame));
+    const request = (await (await page("/api/reviews", post({ security: true }))).json()) as Message;
+    expect(request).toMatchObject({ text: "Security review of this pull request.", anchor: { kind: "general", layer: 12 } });
+    expect(request.review?.stack).toBeUndefined();
+    expect(frames[0]).not.toContain('"layer":12');
+    expect((await page("/api/reviews", post({ security: true, effort: "high" }))).status).toBe(201);
+  });
+});

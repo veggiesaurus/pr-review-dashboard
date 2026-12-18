@@ -31,6 +31,7 @@ import {
   recheckFrames,
   recheckThreadFrames,
   reviewFrame,
+  securityReviewFrame,
   stackReviewFrame,
   tryFrames,
 } from "./format";
@@ -386,12 +387,55 @@ export class Store {
     return layers.length ? branchRule(layers, this.options.repo) : undefined;
   }
 
+  // The user asks for the security-review skill. It reviews the checked-out branch against the default branch, so
+  // on a stack one run covers every layer; each finding goes on the layer whose line it is about.
+  requestSecurityReview(): Message | null {
+    const { stack, layers } = this.review.response;
+    const top = layers.at(-1);
+    const anchor = resolveAnchor(this.review, stack ? { kind: "general" } : { kind: "general", layer: top?.id });
+    if (!top || !anchor) {
+      return null;
+    }
+    const last = this.db.query<{ n: number | null }, []>("select max(review) as n from messages").get();
+    const sigs = layers.flatMap(layer => layer.files.flatMap(file => file.hunks.map(hunk => hunk.sig)));
+    const message = this.insert({
+      from: "user",
+      kind: "chat",
+      text: stack ? "Security review of the whole stack." : "Security review of this pull request.",
+      anchor,
+      status: "sent",
+      state: "open",
+      resolved: false,
+      review: { n: (last?.n ?? 0) + 1, sigs, security: true, ...(stack && { stack: layers.map(layer => layer.id) }) },
+      at: new Date().toISOString(),
+    });
+    this.deliver([this.reviewFrameFor(message)], [message.id]);
+    this.notify("messages");
+    return message;
+  }
+
   private layerOf(anchor: Message["anchor"]) {
     return "layer" in anchor && anchor.layer !== undefined ? this.review.layer(anchor.layer) : undefined;
   }
 
   private reviewFrameFor(request: Message) {
     const { stack } = this.review.response;
+    if (request.review?.security) {
+      const covered = new Set(request.review.stack ?? [this.layerOf(request.anchor)?.id ?? -1]);
+      const layers = this.review.response.layers.filter(layer => covered.has(layer.id));
+      const before = {
+        dismissed: layers[0] ? this.dismissedIn(layers[0].meta.repo) : [],
+        open: this.openFindings().filter(m => m.review?.n !== request.review?.n && covered.has(this.layerOf(m.anchor)?.id ?? -1)),
+      };
+      return securityReviewFrame(
+        request,
+        scopeOf(this.review),
+        layers.map(layer => layer.meta),
+        stack !== null,
+        this.options.repo,
+        before,
+      );
+    }
     if (request.review?.stack && stack) {
       const covered = new Set(request.review.stack);
       const before = {
@@ -429,11 +473,16 @@ export class Store {
     if (!request || covered.length === 0) {
       return null;
     }
-    // What earlier reviews of each PR read: a finding on a hunk they had too is one they missed.
+    // What earlier reviews of the same kind read on each PR: a finding on a hunk they had too is one they missed.
+    const security = Boolean(request.review?.security);
     const earlier = (layer: number) =>
       new Set(
         this.messages.flatMap(m =>
-          m.from === "user" && m.review && m.review.n < n && (m.review.stack?.includes(layer) || this.layerOf(m.anchor)?.id === layer)
+          m.from === "user" &&
+          m.review &&
+          m.review.n < n &&
+          Boolean(m.review.security) === security &&
+          (m.review.stack?.includes(layer) || this.layerOf(m.anchor)?.id === layer)
             ? (m.review.sigs ?? [])
             : [],
         ),

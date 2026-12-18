@@ -30,9 +30,9 @@ export const useArchiveThread = () =>
 
 export const useMarkSeen = () => useMessagesMutation((id: string) => api.post(`messages/${id}/seen`).json<Message>());
 
-// One PR by its layer, or the whole stack.
+// One PR by its layer, the whole stack, or a security review, which covers the whole stack.
 export const useRequestReview = () =>
-  useMessagesMutation((request: { layer: number; effort: ReviewEffort } | { stack: true; effort: ReviewEffort }) =>
+  useMessagesMutation((request: { layer: number; effort: ReviewEffort } | { stack: true; effort: ReviewEffort } | { security: true }) =>
     api.post("reviews", { json: request }).json<Message>(),
   );
 

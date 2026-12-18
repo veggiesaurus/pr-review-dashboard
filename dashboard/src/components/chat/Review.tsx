@@ -1,4 +1,4 @@
-import { Crosshair, Ellipsis, Layers, MessagesSquare, ScanSearch } from "lucide-react";
+import { Crosshair, Ellipsis, Layers, MessagesSquare, ScanSearch, ShieldCheck } from "lucide-react";
 import type { Message } from "shared/messages";
 import { fixable, REVIEW_EFFORTS, type ReviewEffort, STANDINGS, standing } from "shared/reviews";
 
@@ -22,13 +22,17 @@ const layerOf = (message: Message) => ("layer" in message.anchor ? message.ancho
 // Whether a request covers a layer: a review of that PR, or of the whole stack it is in.
 const covers = (request: Message, layer: number) => layerOf(request) === layer || (request.review?.stack?.includes(layer) ?? false);
 
-// The newest review of one PR, or with layer undefined of the whole stack, that hasn't been archived: the user's
+// The newest code review, or security review, of one PR, or with layer undefined of the whole stack, that hasn't been archived: the user's
 // request and Claude's findings on that PR (on every layer for the stack), those the user dismissed among them, in
 // the order of where they stand.
-function useLatestReview(layer: number | undefined) {
+function useLatestReview(layer: number | undefined, security = false) {
   const { threads, archived } = useThreads();
   const request = threads.findLast(
-    t => t.root.review && t.root.from === "user" && (layer === undefined ? t.root.review.stack !== undefined : covers(t.root, layer)),
+    t =>
+      t.root.review &&
+      t.root.from === "user" &&
+      Boolean(t.root.review.security) === security &&
+      (layer === undefined ? t.root.review.stack !== undefined : covers(t.root, layer)),
   );
   const findings = [...threads, ...archived.filter(t => t.root.review?.dismissed)]
     .filter(
@@ -102,16 +106,43 @@ export function ReviewButton({ layer }: { layer?: number }) {
   );
 }
 
+// Asks Claude to run the security-review skill. It reviews against the default branch, so on a stack one run covers
+// every layer, and the button asks for that wherever it is.
+export function SecurityButton({ layer }: { layer: number }) {
+  const { request } = useLatestReview(layer, true);
+  const ask = useRequestReview();
+  const stack = (useReview().data?.layers.length ?? 0) > 1;
+  const running = request && !request.root.resolved ? request.root.review?.n : undefined;
+  const label =
+    running !== undefined ? `Security review ${running} running…` : stack ? "Security review of the whole stack" : "Security review";
+  if (!useIsOwner()) {
+    return null;
+  }
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className="px-2"
+      disabled={running !== undefined || ask.isPending}
+      title={ask.isError ? errorText(ask.error, "That didn't go through.") : label}
+      aria-label={label}
+      onClick={() => ask.mutate({ security: true })}
+    >
+      <ShieldCheck className={cn(ask.isError && "text-danger")} />
+    </Button>
+  );
+}
+
 const NOTE = "mt-1.5 text-sm text-muted-foreground";
 
 // What the latest review found, in the same list as the other things to settle: Claude's recommendation, how many
 // findings stand where, then each with where it is, whether Claude says to act on it, and what has become of it.
-export function ReviewBlock({ layer }: { layer: number }) {
+export function ReviewBlock({ layer, security = false }: { layer: number; security?: boolean }) {
   const review = useReview().data;
   const openThread = useChatStore(state => state.openThread);
   const fix = useFixRecommended();
   const owner = useIsOwner();
-  const { request, findings } = useLatestReview(layer);
+  const { request, findings } = useLatestReview(layer, security);
   const n = request?.root.review?.n;
   if (!request || n === undefined) {
     return null;
@@ -133,14 +164,15 @@ export function ReviewBlock({ layer }: { layer: number }) {
               ? "good"
               : "quiet"
       }
-      title={`Claude's review${ofStack ? " of the stack" : ""}${answer ? ` (${findings.length}${ofStack ? " on this PR" : ""})` : ""}`}
+      title={`Claude's ${security ? "security " : ""}review${ofStack ? " of the stack" : ""}${answer ? ` (${findings.length}${ofStack ? " on this PR" : ""})` : ""}`}
       note={
         <>
           {answer ? (
             <MessageText text={answer.text} layer={layer} className={NOTE} />
           ) : (
             <p className={NOTE}>
-              Claude is reviewing {ofStack ? "the whole stack" : "this pull request"}. Findings show here as they arrive.
+              {security ? "Claude is running a security review of" : "Claude is reviewing"}{" "}
+              {ofStack ? "the whole stack" : "this pull request"}. Findings show here as they arrive.
             </p>
           )}
           {answer && findings.length === 0 && (

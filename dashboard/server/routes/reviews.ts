@@ -13,6 +13,10 @@ export function reviewsRoutes({ store }: AppDeps) {
   // The user asks Claude to review one PR, or the whole stack; the request is a thread, and the session is told how to answer.
   app.post("/reviews", only("owner"), small, zValidator("json", reviewRequestSchema), c => {
     const asked = c.req.valid("json");
+    if ("security" in asked) {
+      const request = store.requestSecurityReview();
+      return request ? c.json(request, 201) : c.json({ error: "there is no pull request to review" }, 400);
+    }
     if ("stack" in asked) {
       const request = store.requestStackReview(asked.effort);
       return request ? c.json(request, 201) : c.json({ error: "this review isn't a stack" }, 400);
