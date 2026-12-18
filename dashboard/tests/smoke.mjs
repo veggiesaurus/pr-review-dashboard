@@ -1636,7 +1636,9 @@ try {
         .getByRole("button", { name: /Escape the slug first/ })
         .first();
       // Says what the panel shows instead, for a run where the thread doesn't turn up.
-      await item.waitFor({ timeout: 10_000 }).catch(async () => console.log(`panel shows: ${JSON.stringify(await panel().innerText())}`));
+      await item
+        .waitFor({ timeout: 10_000 })
+        .catch(async () => console.log(`page shows: ${JSON.stringify((await page.locator("body").textContent()).slice(0, 3000))}`));
       await item.click();
     };
     await check(
