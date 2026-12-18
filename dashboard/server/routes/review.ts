@@ -36,18 +36,9 @@ export function reviewRoutes(deps: AppDeps) {
     return c.json({ ok: true, layers: layers.length, files: layers.reduce((n, layer) => n + layer.files.length, 0), renderError });
   });
 
-  app.get("/me", only("owner", "guest"), c => {
-    const author = c.get("author");
-    const sharing = deps.guestCode() !== null;
-    if (!author) {
-      return c.json<Me>({ role: "owner", person: null, sharing });
-    }
-    const { role, ...person } = author;
-    return c.json<Me>({ role, person, sharing });
-  });
+  app.get("/me", only("owner"), c => c.json<Me>({ person: c.get("author") }));
 
   // What the checkout of this layer's branch has that the reviewed head doesn't, for the page to draw in place.
-  // Guests never see unpushed code; the session, on this machine already, keeps it.
   app.get("/layers/:layer/local", only("owner", "session"), async c => {
     const layer = findLayer(review, c.req.param("layer"));
     return layer

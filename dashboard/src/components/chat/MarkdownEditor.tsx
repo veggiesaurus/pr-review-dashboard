@@ -16,8 +16,7 @@ import { matchIssues } from "src/components/chat/issues";
 import { onScreen, outsideCode, suggestRender } from "src/components/chat/suggest";
 import { PersonFace, StateIcon } from "src/components/links/Github";
 import { useIssueList } from "src/queries/comments.query";
-import { useIsOwner, useMe } from "src/queries/me.query";
-import { usePeople } from "src/queries/people.query";
+import { useMe } from "src/queries/me.query";
 import { useLayer } from "src/queries/review.query";
 import { useSkills } from "src/queries/skills.query";
 import { useViewStore } from "src/store/view.store";
@@ -38,9 +37,9 @@ type Props = {
   placeholder: string;
   autoFocus?: boolean;
   className?: string;
-  // Off where what is typed doesn't reach Claude, as in a post between people.
+  // Off where what is typed doesn't reach Claude.
   skills?: boolean;
-  // A box whose text can go to GitHub: @ also offers these GitHub users, after the people on the review.
+  // A box whose text can go to GitHub: @ also offers these GitHub users, the only people it offers; without them @ offers nothing.
   github?: { layer: number; people: GithubUser[] };
 };
 
@@ -55,7 +54,7 @@ const CONTENT = cn(
 
 type Mentionable = { id: string; label: string; person: Person; picture?: string | null };
 
-// Written as the plain @handle the server looks for, and above the send keys so Enter picks from the list.
+// Written as the plain @handle, as GitHub reads one, and above the send keys so Enter picks from the list.
 const PlainMention = Mention.extend({
   priority: 1001,
   renderMarkdown: node => `@${node.attrs?.label ?? ""}`,
@@ -164,28 +163,23 @@ export function MarkdownEditor({
   github,
 }: Props) {
   // The editor is made once; the latest handlers are read through this.
-  const me = useMe()?.person?.id;
-  const reviewers = usePeople().filter(p => p.id !== me);
+  const me = useMe()?.person?.login.toLowerCase();
   const known = useSkills();
   const skills = offerSkills ? known : [];
-  // #12 offers the repo's issues and pull requests, for the owner, whose gh reads them.
+  // #12 offers the repo's issues and pull requests, which the owner's gh reads.
   const shown = useViewStore(state => state.layer);
   const issueLayer = github?.layer ?? shown;
-  const owner = useIsOwner();
   const repoOnGithub = Boolean(useLayer(issueLayer)?.capabilities.github);
-  const issues = useIssueList(issueLayer, owner && repoOnGithub) ?? [];
-  const onReview: Mentionable[] = reviewers.map(person => ({ id: String(person.id), label: person.login || person.name || "", person }));
-  const taken = new Set(reviewers.map(p => p.login.toLowerCase()).filter(Boolean));
+  const issues = useIssueList(issueLayer, repoOnGithub) ?? [];
   // Each written as the plain @login GitHub pings.
-  const onGithub: Mentionable[] = (github?.people ?? [])
-    .filter(p => !taken.has(p.login.toLowerCase()))
+  const people: Mentionable[] = (github?.people ?? [])
+    .filter(p => p.login.toLowerCase() !== me)
     .map(p => ({
       id: `gh-${p.login}`,
       label: p.login,
       person: { id: 0, login: p.login, name: p.name, avatar: "" },
       picture: p.avatar ? `/api/layers/${github?.layer}/comments/avatar/${encodeURIComponent(p.login)}` : null,
     }));
-  const people = [...onReview, ...onGithub];
   const latest = useRef({ onChange, onSend, onEscape, onFiles, sendKey, people, skills, issues });
   latest.current = { onChange, onSend, onEscape, onFiles, sendKey, people, skills, issues };
 

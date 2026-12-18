@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Runner } from "../server/comments";
 import type { CommentsResponse, PostPreview } from "../shared/comments";
 import type { Message } from "../shared/messages";
-import { addedLine, GUEST_CODE, setup } from "./helpers";
+import { addedLine, setup } from "./helpers";
 
 type Call = { cmd: string[]; input?: string };
 
@@ -201,14 +201,6 @@ describe("posting notes as a review", () => {
     expect(shown.comments.map(comment => comment.body)).toEqual(["nit: rename this", "question: rename this", "rename this"]);
   });
 
-  test("a typed-name guest's mention goes without its @, so GitHub pings no one; a GitHub login keeps it", async () => {
-    const { page, post, people } = await withNotes();
-    people.issue({ id: -5, login: "", name: "Alex Smith", avatar: "" });
-    await page("/api/messages", post({ kind: "note", text: "@Alex Smith and @gus, see", anchor: addedLine }));
-    const shown = (await (await preview(page, post, { ids: ["m5"], mode: "pending" })).json()) as PostPreview;
-    expect(shown.comments.map(comment => comment.body)).toEqual(["Alex Smith and @gus, see"]);
-  });
-
   test("posts exactly what was shown, as a pending review by default, and marks the notes", async () => {
     const { page, post, store, calls, posts } = await withNotes();
     const shown = (await (await preview(page, post, { ids: ["m1", "m2"], mode: "pending" })).json()) as PostPreview;
@@ -284,22 +276,6 @@ describe("posting notes as a review", () => {
     expect([...moved.posts(), ...busy.posts()]).toEqual([]);
   });
 
-  test("a guest's draft never shows in the owner's preview or goes to GitHub", async () => {
-    const fake = stub();
-    const { page, guest, post, store } = setup({ runner: fake.runner, githubComments: true, guestCode: () => GUEST_CODE });
-    await guest("/api/messages", post({ kind: "note", text: "the guest's unsent thought", anchor: addedLine }));
-    const response = await preview(page, post, { ids: ["m1"], mode: "now" });
-    const text = await response.text();
-    expect(text).not.toContain("unsent thought");
-    const shown = JSON.parse(text) as PostPreview;
-    expect(shown.refused).toEqual([{ id: "m1", reason: "not one of your notes" }]);
-    const posted = await page("/api/layers/12/comments/post", post({ ids: ["m1"], mode: "now", confirm: shown.confirm }));
-    expect(posted.status).toBe(400);
-    expect(fake.posts()).toEqual([]);
-    expect(store.find("m1")).toMatchObject({ status: "draft" });
-    expect((store.find("m1") as Message).posted).toBeUndefined();
-  });
-
   test("GitHub's refusal is passed on and the notes stay as they were", async () => {
     const { page, post, store } = await withNotes({ refuse: JSON.stringify({ message: "Validation Failed" }) });
     const shown = (await (await preview(page, post, { ids: ["m1"], mode: "now" })).json()) as PostPreview;
@@ -313,11 +289,11 @@ describe("posting notes as a review", () => {
 describe("commenting on GitHub from the page", () => {
   const COMMENT = { id: 9, html_url: "https://github.com/acme/shop/pull/12#discussion_r9" };
 
-  test("the owner is told it can post, under which login, and who an @ can name; guests aren't", async () => {
+  test("the owner is told it can post, under which login, and who an @ can name", async () => {
     const fake = stub();
     const fetcher = (async () =>
       new Response(new Uint8Array([137, 80, 78, 71]), { headers: { "content-type": "image/png" } })) as unknown as typeof fetch;
-    const { page, guest } = setup({ runner: fake.runner, fetcher, githubComments: true, guestCode: () => GUEST_CODE });
+    const { page } = setup({ runner: fake.runner, fetcher, githubComments: true });
     const owner = (await (await page("/api/layers/12/comments")).json()) as CommentsResponse;
     expect(owner).toMatchObject({ canPost: true, login: "angus" });
     expect(owner.people).toEqual([
@@ -325,8 +301,6 @@ describe("commenting on GitHub from the page", () => {
       { login: "hubber", name: null, avatar: true },
     ]);
     expect(owner.threads[0]?.can).toEqual({ reply: true, resolve: true, unresolve: false });
-    const theirs = (await (await guest("/api/layers/12/comments")).json()) as CommentsResponse;
-    expect(theirs).toMatchObject({ canPost: false, login: null, people: [] });
     expect((await page("/api/layers/12/comments/avatar/hubber")).status).toBe(200);
   });
 
@@ -354,14 +328,6 @@ describe("commenting on GitHub from the page", () => {
       start_line: 1,
       start_side: "RIGHT",
     });
-  });
-
-  test("a typed-name guest's @ is dropped and a GitHub login's kept", async () => {
-    const fake = stub();
-    const { page, post, people } = setup({ runner: fake.runner, githubComments: true });
-    people.issue({ id: -5, login: "", name: "Alex Smith", avatar: "" });
-    await page("/api/layers/12/comments/line", post({ anchor: addedLine, body: "@Alex Smith and @octo, see" }));
-    expect(JSON.parse(fake.posts()[0]?.input ?? "").body).toBe("Alex Smith and @octo, see");
   });
 
   test("nothing goes for a line outside the diff, a moved PR, the session, or with --no-github-comments", async () => {

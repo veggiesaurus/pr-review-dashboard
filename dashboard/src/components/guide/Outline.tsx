@@ -4,10 +4,8 @@ import { jumpTo } from "src/components/chat/notes";
 import { FileList } from "src/components/guide/DiffTab";
 import { diagramHomes, SectionText } from "src/components/guide/Guide";
 import { pad2, type ShownSection, shownSections } from "src/components/guide/visible";
-import { Avatars } from "src/components/presence/Avatars";
 import { Resizer } from "src/components/ui/resizer";
 import { Segmented } from "src/components/ui/segmented";
-import { usePresenceList } from "src/queries/presence.query";
 import { useLayer, useReview } from "src/queries/review.query";
 import { sectionTickKeys, useTickedCount } from "src/store/ticks.store";
 import { useViewStore } from "src/store/view.store";
@@ -16,7 +14,6 @@ import { cn } from "src/utils/cn";
 function Row({ layer, shown, count, here }: { layer: number; shown: ShownSection; count: number; here: boolean }) {
   const review = useLayer(layer);
   const goTo = useViewStore(state => state.goTo);
-  const readers = usePresenceList().filter(entry => entry.layer === layer && entry.tab === "guide" && entry.section === shown.index);
   const keys = review ? sectionTickKeys(review, shown.index) : [];
   const done = useTickedCount(keys) === keys.length && keys.length > 0;
   const { index, section } = shown;
@@ -42,7 +39,6 @@ function Row({ layer, shown, count, here }: { layer: number; shown: ShownSection
           {section.title}
           {risky && <span className="ml-1.5 font-bold text-warning">!</span>}
         </span>
-        {readers.length > 0 && <Avatars people={readers} size="sm" />}
       </button>
       {here && (
         <div className="motion-grow px-2 pt-1 pb-3">

@@ -24,7 +24,6 @@ import { Summary } from "src/components/ui/disclosure";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "src/components/ui/empty";
 import { Resizer } from "src/components/ui/resizer";
 import { Segmented } from "src/components/ui/segmented";
-import { useIsOwner } from "src/queries/me.query";
 import { errorText, useAddMessage, useArchiveReview, useArchiveThread, useSendDrafts } from "src/queries/messages.mutation";
 import { useSession } from "src/queries/messages.query";
 import { useAnswerPermission, usePermissions } from "src/queries/permissions.query";
@@ -48,9 +47,8 @@ function useShow(anchor: Anchor | null, outdated?: boolean) {
   };
 }
 
-// What a row's context menu offers: the thread's own buttons, without opening it. A guest can only be shown the place.
+// What a row's context menu offers: the thread's own buttons, without opening it.
 function ThreadMenu({ thread: { root, replies }, show }: { thread: ClaudeThread; show: (() => void) | null }) {
-  const owner = useIsOwner();
   const add = useAddMessage();
   const archive = useArchiveThread();
   const archiveReview = useArchiveReview();
@@ -63,7 +61,7 @@ function ThreadMenu({ thread: { root, replies }, show }: { thread: ClaudeThread;
           Show it
         </ContextMenuItem>
       )}
-      {owner && root.from === "claude" && root.review && !root.archived && fixable(root, replies) && (
+      {root.from === "claude" && root.review && !root.archived && fixable(root, replies) && (
         <>
           <ContextMenuItem onSelect={() => add.mutate({ kind: "chat", text: "Fix this.", replyTo: root.id })}>
             <Wrench />
@@ -84,13 +82,11 @@ function ThreadMenu({ thread: { root, replies }, show }: { thread: ClaudeThread;
           </ContextMenuSub>
         </>
       )}
-      {owner && (
-        <ContextMenuItem onSelect={() => archive.mutate({ id: root.id, archived: !root.archived })}>
-          {root.archived ? <ArchiveRestore /> : <Archive />}
-          {root.archived ? "Unarchive" : "Archive"}
-        </ContextMenuItem>
-      )}
-      {owner && n !== undefined && !root.archived && (
+      <ContextMenuItem onSelect={() => archive.mutate({ id: root.id, archived: !root.archived })}>
+        {root.archived ? <ArchiveRestore /> : <Archive />}
+        {root.archived ? "Unarchive" : "Archive"}
+      </ContextMenuItem>
+      {n !== undefined && !root.archived && (
         <ContextMenuItem onSelect={() => archiveReview.mutate(n)}>
           <Archive />
           Archive all of review {n}
@@ -100,11 +96,10 @@ function ThreadMenu({ thread: { root, replies }, show }: { thread: ClaudeThread;
   );
 }
 
-// The owner archives a thread from its row's context menu, or on a touch screen by swiping the row left; the archive
+// The user archives a thread from its row's context menu, or on a touch screen by swiping the row left; the archive
 // button in the thread does it too.
 function ThreadItem({ thread, active }: { thread: ClaudeThread; active: boolean }) {
   const openThread = useChatStore(state => state.openThread);
-  const owner = useIsOwner();
   const archive = useArchiveThread();
   const { root, replies } = thread;
   const show = useShow(root.anchor, root.anchor.outdated);
@@ -112,7 +107,7 @@ function ThreadItem({ thread, active }: { thread: ClaudeThread; active: boolean 
   // Keeps a long press from opening the menu over a swipe; preventDefault on pointerdown would stop taps in Safari.
   const touched = useRef(false);
   const swipe = useSwipeAway(
-    owner && !root.archived ? () => archive.mutate({ id: root.id, archived: true }, { onError: () => swipe.reset() }) : null,
+    !root.archived ? () => archive.mutate({ id: root.id, archived: true }, { onError: () => swipe.reset() }) : null,
   );
   return (
     <li className="relative overflow-hidden rounded-md">
@@ -131,7 +126,7 @@ function ThreadItem({ thread, active }: { thread: ClaudeThread; active: boolean 
       <ContextMenu open={menuOpen} onOpenChange={open => setMenuOpen(open && !touched.current)}>
         <ContextMenuTrigger
           asChild
-          disabled={root.status === "draft" || !(owner || show)}
+          disabled={root.status === "draft"}
           onPointerDown={event => {
             touched.current = event.pointerType === "touch";
           }}
@@ -184,7 +179,6 @@ function ThreadList({
   const setFocus = useChatStore(state => state.setFocus);
   const active = focus?.kind === "thread" ? focus.id : null;
   const archiveReview = useArchiveReview();
-  const owner = useIsOwner();
   // A review's request and findings are listed together, newest review first.
   const reviews = [...new Set(threads.flatMap(t => t.root.review?.n ?? []))].sort((a, b) => b - a);
   return (
@@ -225,18 +219,16 @@ function ThreadList({
           <div key={`review-${n}`}>
             <h3 className="flex items-center px-2 font-medium text-muted-foreground text-xs">
               Review {n} ({mine.length})
-              {owner && (
-                <button
-                  type="button"
-                  className="hit ml-auto cursor-pointer hover:text-foreground"
-                  title={`Archive every thread of review ${n}`}
-                  aria-label={`Archive every thread of review ${n}`}
-                  disabled={archiveReview.isPending}
-                  onClick={() => archiveReview.mutate(n)}
-                >
-                  <Archive className="size-3.5" />
-                </button>
-              )}
+              <button
+                type="button"
+                className="hit ml-auto cursor-pointer hover:text-foreground"
+                title={`Archive every thread of review ${n}`}
+                aria-label={`Archive every thread of review ${n}`}
+                disabled={archiveReview.isPending}
+                onClick={() => archiveReview.mutate(n)}
+              >
+                <Archive className="size-3.5" />
+              </button>
             </h3>
             <ul className="mt-1 grid gap-0.5">
               {mine.map(thread => (
@@ -339,7 +331,7 @@ function Pane({ threads, archived, focus }: { threads: ClaudeThread[]; archived:
   );
 }
 
-// The oldest permission prompt the session is stopped at, which the owner may answer here instead of in the terminal.
+// The oldest permission prompt the session is stopped at, which the user may answer here instead of in the terminal.
 export function PermissionBar({ info }: { info: PermissionsInfo }) {
   const answer = useAnswerPermission();
   const [expanded, setExpanded] = useState(false);
@@ -378,29 +370,25 @@ export function PermissionBar({ info }: { info: PermissionsInfo }) {
       )}
       {prompt.description && <span className="truncate text-muted-foreground">{prompt.description}</span>}
       {rest.length > 0 && <span className="text-muted-foreground">and {rest.length} more</span>}
-      {info.answerable ? (
-        <span className="flex gap-2">
-          <Button
-            size="sm"
-            disabled={!ready || answer.isPending}
-            aria-label={`Allow: ${prompt.text}${prompt.code ? ` ${prompt.code}` : ""}`}
-            onClick={() => choose("allow")}
-          >
-            Allow
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!ready || answer.isPending}
-            aria-label={`Deny: ${prompt.text}${prompt.code ? ` ${prompt.code}` : ""}`}
-            onClick={() => choose("deny")}
-          >
-            Deny
-          </Button>
-        </span>
-      ) : (
-        <span className="text-muted-foreground">Answer on this computer or in the terminal.</span>
-      )}
+      <span className="flex gap-2">
+        <Button
+          size="sm"
+          disabled={!ready || answer.isPending}
+          aria-label={`Allow: ${prompt.text}${prompt.code ? ` ${prompt.code}` : ""}`}
+          onClick={() => choose("allow")}
+        >
+          Allow
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!ready || answer.isPending}
+          aria-label={`Deny: ${prompt.text}${prompt.code ? ` ${prompt.code}` : ""}`}
+          onClick={() => choose("deny")}
+        >
+          Deny
+        </Button>
+      </span>
       {answer.isError && <span className="text-danger">{errorText(answer.error)}</span>}
     </span>
   );
@@ -410,7 +398,6 @@ export function PermissionBar({ info }: { info: PermissionsInfo }) {
 export function useClaudeStatus(connected: boolean) {
   const { threads } = useThreads();
   const { data: session } = useSession();
-  const owner = useIsOwner();
   const permissions = usePermissions();
   const listening = connected && Boolean(session?.listening);
   // What the session last said it is doing, while it's listening.
@@ -418,9 +405,8 @@ export function useClaudeStatus(connected: boolean) {
   // With nothing said, a thread that waits on an answer still shows Claude at work.
   const waiting = threads.flatMap(t => awaited(t.root, t.replies) ?? []).at(-1);
   const busy = listening && (activity !== null || waiting !== undefined);
-  // The prompt is in the owner's terminal, so only the owner can act on it.
-  const prompting = connected && owner && (permissions?.prompts.length ?? 0) > 0;
-  const attention = connected && owner && !prompting ? (session?.attention ?? null) : null;
+  const prompting = connected && (permissions?.prompts.length ?? 0) > 0;
+  const attention = connected && !prompting ? (session?.attention ?? null) : null;
   const text = !connected
     ? "Lost the server"
     : attention
@@ -487,7 +473,6 @@ export function ClaudePanel({ page = false }: { page?: boolean }) {
   const { threads, archived, yours, drafts, latestReply } = useThreads();
   const send = useSendDrafts();
   const archive = useArchiveThread();
-  const owner = useIsOwner();
   const connected = useChatStore(state => state.connected);
   const { chatOpen, drawer, focus, composer, setChatOpen, openDrawer, setFocus, openThread } = useChatStore();
   const status = useClaudeStatus(connected);
@@ -548,7 +533,7 @@ export function ClaudePanel({ page = false }: { page?: boolean }) {
             <h2 className="font-serif text-xl">Claude</h2>
           )}
           <span className="ml-auto flex items-center gap-1">
-            {owner && shown && (
+            {shown && (
               <Button
                 variant="ghost"
                 size="icon"

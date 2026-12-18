@@ -8,7 +8,6 @@ import { MessageText } from "src/components/links/Markdown";
 import { TriedAnswer } from "src/components/ready/Tried";
 import { Button } from "src/components/ui/button";
 import { Block, type BlockTone } from "src/components/ui/disclosure";
-import { useIsOwner } from "src/queries/me.query";
 import { errorText, useRequestAction } from "src/queries/messages.mutation";
 import { useReview } from "src/queries/review.query";
 import { cn } from "src/utils/cn";
@@ -41,9 +40,6 @@ export function ActionButton({ layer, skill }: { layer: number; skill: SkillActi
   const ask = useRequestAction();
   const running = request !== undefined && !request.root.resolved;
   const label = running ? BUTTON[skill].running : BUTTON[skill].label;
-  if (!useIsOwner()) {
-    return null;
-  }
   return (
     <Button
       size="sm"

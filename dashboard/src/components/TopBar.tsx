@@ -3,18 +3,15 @@ import type { Layer } from "shared/payload";
 
 import { ClaudeButton } from "src/components/chat/ClaudePanel";
 import { RebuildButton } from "src/components/chat/RebuildButton";
+import { DeviceButton } from "src/components/devices/DeviceButton";
 import { KeysHelp } from "src/components/guide/Keyboard";
 import { ViewMenu } from "src/components/guide/ViewMenu";
 import { Prose } from "src/components/links/Prose";
-import { Avatars } from "src/components/presence/Avatars";
 import { ReadyPill } from "src/components/ready/ReadyChips";
 import { ShutdownButton } from "src/components/ShutdownButton";
-import { ShareButton } from "src/components/share/ShareButton";
 import { LayerNav } from "src/components/stack/LayerNav";
 import { ThemeButton } from "src/components/ThemeButton";
 import { Segmented } from "src/components/ui/segmented";
-import { useIsOwner } from "src/queries/me.query";
-import { usePresenceList } from "src/queries/presence.query";
 import { useLayer, useReview } from "src/queries/review.query";
 import { progressFiles, useReviewedCount } from "src/store/ticks.store";
 import { useViewStore } from "src/store/view.store";
@@ -33,17 +30,17 @@ function Progress({ layer }: { layer: Layer }) {
   );
 }
 
-export function PageActions({ owner }: { owner: boolean }) {
+export function PageActions() {
   return (
     <span className="flex shrink-0 items-center gap-0.5">
-      {owner && <ShareButton />}
-      {owner && <RebuildButton />}
+      <DeviceButton />
+      <RebuildButton />
       {/* A small touch screen gives its room to the rest; ? still opens the keys. */}
       <span className="max-[860px]:pointer-coarse:hidden">
         <KeysHelp />
       </span>
       <ThemeButton />
-      {owner && <ShutdownButton />}
+      <ShutdownButton />
     </span>
   );
 }
@@ -55,8 +52,6 @@ export function TopBar({ layer }: { layer: number }) {
   const stacked = Boolean(useReview().data?.stack);
   const tab = useViewStore(state => state.tab);
   const setTab = useViewStore(state => state.setTab);
-  const owner = useIsOwner();
-  const others = usePresenceList();
   // Changes opens by section or by file, whichever was last used.
   const changes = useRef<Tab>("guide");
   if (tab !== "overview") {
@@ -111,11 +106,8 @@ export function TopBar({ layer }: { layer: number }) {
             <ViewMenu layer={layer} />
           </span>
         )}
-        <span className="flex shrink-0 empty:hidden max-[700px]:hidden">
-          <Avatars people={others} size="sm" />
-        </span>
         <ClaudeButton />
-        <PageActions owner={owner} />
+        <PageActions />
       </div>
     </header>
   );
