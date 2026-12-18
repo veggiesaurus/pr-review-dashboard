@@ -7,13 +7,13 @@ import { IntentPicker } from "src/components/chat/Intent";
 import { MarkdownEditor } from "src/components/chat/MarkdownEditor";
 import { describe } from "src/components/chat/notes";
 import { Screenshots, useScreenshots } from "src/components/chat/Screenshots";
-import { SendControls, useSendKind } from "src/components/chat/SendControls";
+import { SendControls } from "src/components/chat/SendControls";
 import { Button } from "src/components/ui/button";
 import { errorText, useAddMessage } from "src/queries/messages.mutation";
 import { useReview } from "src/queries/review.query";
 import { anchorKey } from "src/utils/anchors";
 
-// Text sent now, to Claude or for reviewers, or a note kept as a draft for the batch. What is typed is kept in this
+// Text sent to Claude now, or a note kept as a draft for the batch. What is typed is kept in this
 // browser as it is typed, so a reload doesn't lose it.
 // bare leaves out the line saying what it is about, for where the drawer already says so.
 export function Composer({
@@ -30,7 +30,6 @@ export function Composer({
   const [text, setText] = useState(() => composerText(anchor));
   const [intent, setIntent] = useState<NoteIntent>();
   const close = useChatStore(state => state.closeComposer);
-  const kind = useSendKind();
   const review = useReview().data;
   const add = useAddMessage();
   const shots = useScreenshots();
@@ -46,7 +45,7 @@ export function Composer({
     saveComposerText(anchor, "");
     close();
   };
-  const submit = (kind: "note" | "chat" | "post") => {
+  const submit = (kind: "note" | "chat") => {
     if (!empty && !add.isPending && !shots.uploading) {
       add.mutate(
         { kind, text, anchor, ...(kind === "note" && intent && { intent }), ...(shots.images.length && { images: shots.images }) },
@@ -72,7 +71,7 @@ export function Composer({
         autoFocus={autoFocus}
         value={text}
         onChange={update}
-        onSend={() => submit(kind)}
+        onSend={() => submit("chat")}
         onEscape={close}
         onFiles={shots.take}
         sendKey="mod-enter"
@@ -81,7 +80,7 @@ export function Composer({
         className="[&_.ProseMirror]:min-h-16"
       />
       <Screenshots ids={shots.images} onRemove={shots.remove} />
-      <SendControls onSend={submit} onNote={() => submit("note")} disabled={blocked}>
+      <SendControls onSend={() => submit("chat")} onNote={() => submit("note")} disabled={blocked}>
         <IntentPicker value={intent} onChange={setIntent} />
         {shots.uploading && <span className="text-muted-foreground text-sm">Attaching…</span>}
         {shots.error && <span className="text-danger text-sm">{shots.error}</span>}

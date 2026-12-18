@@ -27,7 +27,7 @@ test("a frame goes again until the session is heard from, through a dropped sock
   first.stop();
   expect(store.messages.map(m => m.status)).toEqual(["delivered", "sent"]);
 
-  const unanswered = ["[review page] chat m2 from the owner on acme/shop#12 at aaaaaaa", "[review page] the checks went red"];
+  const unanswered = ["[review page] chat m2 on acme/shop#12 at aaaaaaa", "[review page] the checks went red"];
   const second = listen(store);
   expect(heads(second.frames)).toEqual(unanswered);
   second.stop();
@@ -51,7 +51,7 @@ test("a thread left as being worked on is offered again to the next session, and
 
   const { frames } = listen(store);
   expect(frames).toHaveLength(1);
-  expect(frames[0]).toStartWith("[review page] chat m1 from the owner on acme/shop#12 at aaaaaaa\nabout src/slug.ts:R2@aaaaaaa");
+  expect(frames[0]).toStartWith("[review page] chat m1 on acme/shop#12 at aaaaaaa\nabout src/slug.ts:R2@aaaaaaa");
   expect(frames[0]).toEndWith("carry on if that was you)");
   expect(store.messages[0]).toMatchObject({
     state: "open",
@@ -61,7 +61,7 @@ test("a thread left as being worked on is offered again to the next session, and
   // The session that took it up again dies with the server; the next one is asked once more.
   store.heard();
   store.addReply({ replyTo: "m1", state: "working" });
-  expect(heads(listen(new Store(review, { db })).frames)).toEqual(["[review page] chat m1 from the owner on acme/shop#12 at aaaaaaa"]);
+  expect(heads(listen(new Store(review, { db })).frames)).toEqual(["[review page] chat m1 on acme/shop#12 at aaaaaaa"]);
 });
 
 test("a fix or a re-check too long for one frame comes in parts that leave no finding out", async () => {

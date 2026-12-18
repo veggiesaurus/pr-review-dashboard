@@ -4,11 +4,11 @@ import {
   type Activity,
   type AnchorKind,
   type Attention,
-  type Author,
   type Finding,
   type Message,
   type NewMessage,
   type NoteState,
+  type Person,
   type Push,
   type Reply,
   type SessionInfo,
@@ -23,7 +23,6 @@ import { leftOpen, openNote } from "../shared/turn";
 import { findingAnchor, reanchor, resolveAnchor } from "./anchors";
 import { openDb } from "./db";
 import { chatFrame, fixFrames, fixNotesFrames, notesFrames, recheckFrames, recheckThreadFrames, reviewFrame, tryFrames } from "./format";
-import { Presence } from "./presence";
 import type { Review } from "./review";
 
 // A frame for the session and the messages it carries; n is its row, kept until the session is heard from.
@@ -34,9 +33,7 @@ const STATE_NOTES: Partial<Record<NoteState, string>> = { done: "Marked done", d
 // What a thread has to be about for a new head to be able to deal with it: something in the change itself.
 const ON_THE_CHANGE: AnchorKind[] = ["line", "hunk", "file", "section", "tell", "annotation", "claim"];
 
-// A draft is its author's alone. No author is the owner, who sent every message before there were guests.
-const whose = (author?: Author | null) => (author?.role === "guest" ? author.id : "owner");
-const draftOf = (message: Message, author: Author | null) => message.status === "draft" && whose(message.author) === whose(author);
+const isDraft = (message: Message) => message.status === "draft";
 
 // The review as the session's frames name it, as the skill's page does.
 function scopeOf(review: Review) {
@@ -70,7 +67,6 @@ export type StoreOptions = {
 
 export class Store {
   messages: Message[] = [];
-  readonly presence = new Presence();
 
   private pending: Pending[] = [];
   // Written to a session that hasn't been heard from since: they go again if it leaves without a word.
@@ -229,18 +225,7 @@ export class Store {
     return this.messages.find(m => m.id === id);
   }
 
-  // What one person's page shows: everything sent, and their own drafts.
-  messagesFor(author: Author | null): Message[] {
-    return this.messages.filter(m => m.status !== "draft" || draftOf(m, author)).map(m => this.viewFor(m, author));
-  }
-
-  // A thread's seen mark is the reader's own; other people's marks stay off the wire.
-  viewFor(message: Message, author: Author | null): Message {
-    const { seenBy, ...rest } = message;
-    return author?.role === "guest" ? { ...rest, seen: seenBy?.[author.id] } : rest;
-  }
-
-  addUserMessage(input: NewMessage, author: Author | null, mentions: number[] = []): Message | null | "owner-only" {
+  addUserMessage(input: NewMessage, author: Person | null): Message | null {
     const parent = input.replyTo ? this.root(input.replyTo) : undefined;
     if (parent === null || parent?.status === "draft") {
       return null;
@@ -249,22 +234,14 @@ export class Store {
     if (anchor === null) {
       return null;
     }
-    const guest = author?.role === "guest";
-    // The question standing on the thread is the last one Claude asked, whatever it said after.
-    const asked = parent && this.messages.findLast(m => (m.id === parent.id || m.replyTo === parent.id) && m.from === "claude" && m.ask);
-    const ownerAnswer = Boolean(input.answer && asked?.ask?.some(question => question.owner));
-    if (ownerAnswer && guest) {
-      return "owner-only";
-    }
-    const kind = parent ? (input.kind === "post" ? "post" : "chat") : input.kind;
-    // A follow-up goes at once, and reopens a thread the session had settled; a post is for people only.
-    const reopened = parent !== undefined && kind !== "post" && settled(parent.state);
+    const kind = parent ? "chat" : input.kind;
+    // A follow-up goes at once, and reopens a thread the session had settled.
+    const reopened = parent !== undefined && settled(parent.state);
     if (parent && reopened) {
       this.setState(parent, "open");
       this.log(parent, "note", "Reopened by a follow-up");
     }
-    // Archiving and dismissing are the owner's, so a guest's follow-up leaves them as they are.
-    if (parent && !guest && kind !== "post") {
+    if (parent) {
       parent.archived = undefined;
       if (parent.review?.dismissed) {
         parent.review = { ...parent.review, dismissed: undefined };
@@ -275,7 +252,6 @@ export class Store {
       {
         from: "user",
         ...(author && { author }),
-        ...(ownerAnswer && { answer: true }),
         kind,
         text: input.text,
         anchor,
@@ -285,20 +261,13 @@ export class Store {
         resolved: false,
         ...(kind === "note" && input.intent && { intent: input.intent }),
         ...(input.images?.length && { images: input.images }),
-        ...(mentions.length && { mentions }),
         ...(head && { head }),
         at: new Date().toISOString(),
       },
       parent,
     );
     if (kind === "chat") {
-      const thread = parent ? this.messages.filter(m => m.id === parent.id || m.replyTo === parent.id) : [];
-      const told = thread.findLastIndex(m => m !== message && (m.from === "claude" || m.kind !== "post"));
-      const posts = thread.slice(told + 1).filter(m => m.kind === "post" && m.from === "user");
-      this.deliver(
-        [chatFrame(message, scopeOf(this.review), reopened, this.findingOf(message), this.options.attachments, posts)],
-        [message.id],
-      );
+      this.deliver([chatFrame(message, scopeOf(this.review), reopened, this.findingOf(message), this.options.attachments)], [message.id]);
     }
     this.notify("messages");
     return message;
@@ -516,7 +485,7 @@ export class Store {
     return this.messages.filter(m => m.replyTo === root.id);
   }
 
-  // The owner asks for every note left open to be fixed, a guest's among them; they go to the session in one frame.
+  // The user asks for every note left open to be fixed; they go to the session in one frame.
   fixOpenNotes() {
     const notes = this.messages
       .filter(m => !m.replyTo && openNote(m, this.repliesTo(m)))
@@ -585,67 +554,38 @@ export class Store {
     return thread?.from === "claude" && thread.review ? thread : undefined;
   }
 
-  editDraft(id: string, text: string, author: Author | null, mentions: number[] = []) {
-    const draft = this.messages.find(m => m.id === id && draftOf(m, author));
+  editDraft(id: string, text: string) {
+    const draft = this.messages.find(m => m.id === id && isDraft(m));
     if (!draft) {
       return null;
     }
     draft.text = text;
-    draft.mentions = mentions.length ? mentions : undefined;
     draft.edited = new Date().toISOString();
     this.notify("messages");
     return draft;
   }
 
   // Reviewed ticks for this review's PRs. They are kept by PR, so the same PR in another review shows them too.
-  // The owner's keys are stored bare; a guest's carry their id in front.
-  ticksFor(author: Author | null): string[] {
+  // Keys an older review kept for a guest carry the guest's id in front, so they match no scope and stay unread.
+  ticksFor(): string[] {
     const mine = this.tickScopes();
-    const prefix = this.tickPrefix(author);
     return this.db
       .query<{ key: string }, []>("select key from ticks")
       .all()
       .map(row => row.key)
-      .filter(key => key.startsWith(prefix))
-      .map(key => key.slice(prefix.length))
       .filter(key => mine.some(scope => key.startsWith(scope)));
   }
 
-  setTicks(keys: string[], done: boolean, author: Author | null) {
+  setTicks(keys: string[], done: boolean) {
     const mine = this.tickScopes();
-    const prefix = this.tickPrefix(author);
     const change = this.db.query(done ? "insert or ignore into ticks (key) values (?)" : "delete from ticks where key = ?");
     this.db.transaction(() => {
       for (const key of keys.filter(key => mine.some(scope => key.startsWith(scope)))) {
-        change.run(prefix + key);
+        change.run(key);
       }
     })();
     this.notify("ticks");
-    return this.ticksFor(author);
-  }
-
-  // Everyone else's ticks for this review's PRs, by who made them: null for the owner, else a guest's id.
-  ticksOfOthers(author: Author | null): { guest: number | null; keys: string[] }[] {
-    const mine = this.tickScopes();
-    const own = this.tickPrefix(author);
-    const by = new Map<string, string[]>();
-    for (const { key } of this.db.query<{ key: string }, []>("select key from ticks").all()) {
-      const prefix = /^g-?\d+:/.exec(key)?.[0] ?? "";
-      const bare = key.slice(prefix.length);
-      if (prefix !== own && mine.some(scope => bare.startsWith(scope))) {
-        by.set(prefix, [...(by.get(prefix) ?? []), bare]);
-      }
-    }
-    return [...by].map(([prefix, keys]) => ({ guest: prefix ? Number(prefix.slice(1, -1)) : null, keys }));
-  }
-
-  // A guest who has left is still named by what they wrote here.
-  authorOf(id: number) {
-    return this.messages.find(m => m.author?.id === id)?.author ?? null;
-  }
-
-  private tickPrefix(author: Author | null) {
-    return author?.role === "guest" ? `g${author.id}:` : "";
+    return this.ticksFor();
   }
 
   private tickScopes() {
@@ -653,19 +593,14 @@ export class Store {
   }
 
   // The thread has been on the user's screen, so nothing in it so far is news to them.
-  markSeen(id: string, author: Author | null) {
+  markSeen(id: string) {
     const thread = this.root(id);
     if (!thread || thread.status === "draft") {
       return null;
     }
-    const last = this.messages.findLast(m => m.id === thread.id || m.replyTo === thread.id)?.id;
-    if (author?.role === "guest") {
-      thread.seenBy = { ...thread.seenBy, [author.id]: last as string };
-    } else {
-      thread.seen = last;
-    }
+    thread.seen = this.messages.findLast(m => m.id === thread.id || m.replyTo === thread.id)?.id;
     this.notify("messages");
-    return this.viewFor(thread, author);
+    return thread;
   }
 
   setArchived(id: string, archived: boolean, reason?: DismissReason) {
@@ -684,15 +619,15 @@ export class Store {
     return thread;
   }
 
-  deleteDraft(id: string, author: Author | null) {
+  deleteDraft(id: string) {
     const before = this.messages.length;
-    this.messages = this.messages.filter(m => !(m.id === id && draftOf(m, author)));
+    this.messages = this.messages.filter(m => !(m.id === id && isDraft(m)));
     this.notify("messages");
     return this.messages.length < before;
   }
 
-  sendDrafts(author: Author | null) {
-    const drafts = this.messages.filter(m => draftOf(m, author)).sort(this.pageOrder());
+  sendDrafts() {
+    const drafts = this.messages.filter(isDraft).sort(this.pageOrder());
     if (drafts.length > 0) {
       const last = this.db.query<{ batch: number | null }, []>("select max(body ->> '$.batch') as batch from messages").get();
       const batch = (last?.batch ?? 0) + 1;

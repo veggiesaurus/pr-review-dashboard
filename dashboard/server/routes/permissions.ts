@@ -11,7 +11,7 @@ export function permissionsRoutes(deps: AppDeps) {
   const { permissions } = deps;
   const app = new Hono<Env>();
 
-  const info = (answerable: boolean): PermissionsInfo => ({ prompts: permissions.list(), answerable });
+  const info = (): PermissionsInfo => ({ prompts: permissions.list() });
 
   // The hook's own calls first, so "clear" is never read as an id.
   app.post("/permissions/clear", only("session"), small, zValidator("json", permissionClearSchema), c => {
@@ -32,18 +32,15 @@ export function permissionsRoutes(deps: AppDeps) {
     return c.json({});
   });
 
-  app.get("/permissions", only("owner"), c => c.json(info(!c.get("tunnel"))));
+  app.get("/permissions", only("owner"), c => c.json(info()));
 
   app.post("/permissions/:id", only("owner"), small, zValidator("json", permissionAnswerSchema), c => {
-    if (c.get("tunnel")) {
-      return c.json({ error: "answer this on this computer or in the terminal, not through the share link" }, 403);
-    }
     if (!permissions.answer(c.req.param("id"), c.req.valid("json").behavior)) {
       return c.json({ error: "that prompt is no longer waiting" }, 409);
     }
     // Whatever the terminal's notification said is answered too.
     deps.store.setAttention("");
-    return c.json(info(true));
+    return c.json(info());
   });
 
   return app;

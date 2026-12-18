@@ -14,7 +14,6 @@ import { emojiNow, loadEmoji, matchEmoji } from "src/components/chat/emoji";
 import { onScreen, outsideCode, suggestRender } from "src/components/chat/suggest";
 import { PersonFace } from "src/components/links/Github";
 import { useMe } from "src/queries/me.query";
-import { usePeople } from "src/queries/people.query";
 import { useSkills } from "src/queries/skills.query";
 import { cn } from "src/utils/cn";
 
@@ -33,8 +32,10 @@ type Props = {
   placeholder: string;
   autoFocus?: boolean;
   className?: string;
-  // Off where what is typed doesn't reach Claude, as in a post between people.
+  // Off where what is typed doesn't reach Claude.
   skills?: boolean;
+  // Who @ offers; without anyone, @ offers nothing.
+  people?: Person[];
 };
 
 const CONTENT = cn(
@@ -47,8 +48,9 @@ const CONTENT = cn(
 );
 
 type Mentionable = { id: string; label: string; person: Person };
+const NO_ONE: Person[] = [];
 
-// Written as the plain @handle the server looks for, and above the send keys so Enter picks from the list.
+// Written as the plain @handle, as GitHub reads one, and above the send keys so Enter picks from the list.
 const PlainMention = Mention.extend({
   priority: 1001,
   renderMarkdown: node => `@${node.attrs?.label ?? ""}`,
@@ -146,10 +148,11 @@ export function MarkdownEditor({
   autoFocus,
   className,
   skills: offerSkills = true,
+  people: offered = NO_ONE,
 }: Props) {
   // The editor is made once; the latest handlers are read through this.
   const me = useMe()?.person?.id;
-  const people = usePeople().filter(p => p.id !== me);
+  const people = offered.filter(p => p.id !== me);
   const known = useSkills();
   const skills = offerSkills ? known : [];
   const latest = useRef({ onChange, onSend, onEscape, onFiles, sendKey, people, skills });

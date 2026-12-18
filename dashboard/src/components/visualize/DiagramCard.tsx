@@ -18,7 +18,6 @@ import { PartPanel } from "src/components/visualize/PartPanel";
 import { usePartStore } from "src/components/visualize/parts";
 import { diagramKind, KINDS, type Mark, marksIn } from "src/components/visualize/source";
 import { useLocalChanges } from "src/queries/local.query";
-import { useIsOwner } from "src/queries/me.query";
 import { useAddMessage } from "src/queries/messages.mutation";
 import { useMessages } from "src/queries/messages.query";
 import { useLayer, useReview } from "src/queries/review.query";
@@ -277,12 +276,8 @@ function CheckButton({ layer, index }: { layer: number; index: number }) {
   const threads = useThreadsAbout(anchor);
   const add = useAddMessage();
   const openThread = useChatStore(state => state.openThread);
-  const owner = useIsOwner();
   const running = threads.find(t => t.root.text === CHECK && (t.root.state === "open" || t.root.state === "working"));
   const busy = running?.root.state === "working";
-  if (!owner) {
-    return null;
-  }
   const label = busy
     ? "Claude is checking this diagram; open its thread"
     : running

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { describePrompt, Permissions } from "../server/permissions";
-import { GUEST_CODE, setup, TUNNEL } from "./helpers";
+import { setup } from "./helpers";
 
 const later = () => new Date(Date.now() + 60_000).toISOString();
 
@@ -173,8 +173,8 @@ describe("permission routes", () => {
   test("the owner lists and answers a request, and the session's wait gets the answer", async () => {
     const { session, page, post } = setup();
     const { id } = (await (await session("/api/permissions", post(request))).json()) as { id: string };
-    const listed = (await (await page("/api/permissions")).json()) as { prompts: { id: string; code: string }[]; answerable: boolean };
-    expect(listed).toMatchObject({ prompts: [{ id, code: "ls" }], answerable: true });
+    const listed = (await (await page("/api/permissions")).json()) as { prompts: { id: string; code: string }[] };
+    expect(listed).toMatchObject({ prompts: [{ id, code: "ls" }] });
 
     const waiting = session(`/api/permissions/${id}/wait`);
     const answered = await page(`/api/permissions/${id}`, post({ behavior: "allow" }));
@@ -201,26 +201,4 @@ describe("permission routes", () => {
     expect(await response.json()).toHaveProperty("error");
   });
 
-  test("a guest can neither list nor answer", async () => {
-    const { guest, session, post } = setup({ guestCode: () => GUEST_CODE });
-    const { id } = (await (await session("/api/permissions", post(request))).json()) as { id: string };
-    expect((await guest("/api/permissions")).status).toBe(403);
-    expect((await guest(`/api/permissions/${id}`, post({ behavior: "allow" }))).status).toBe(403);
-    expect((await guest("/api/permissions", post(request))).status).toBe(403);
-  });
-
-  test("on the tunnel the owner sees answerable false, and an answer is 403", async () => {
-    const { app, session, post, share } = setup();
-    const { id } = (await (await session("/api/permissions", post(request))).json()) as { id: string };
-    await share.start();
-    expect(share.host).toBe(TUNNEL);
-    const headers = { host: TUNNEL, origin: `https://${TUNNEL}`, cookie: `prg_4321=${"c".repeat(48)}`, "x-prg-key": "l".repeat(48) };
-    const listed = await app.request("/api/permissions", { headers });
-    expect(await listed.json()).toMatchObject({ answerable: false });
-    const answered = await app.request(`/api/permissions/${id}`, {
-      ...post({ behavior: "allow" }),
-      headers: { ...headers, "content-type": "application/json" },
-    });
-    expect(answered.status).toBe(403);
-  });
 });

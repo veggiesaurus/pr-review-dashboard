@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { ciFrame } from "../server/github";
-import { COOKIE, GUEST, GUEST_CODE, HOST, LINK, loaded, ORIGIN, PORT, rawReview, setup, TOKEN, TUNNEL } from "./helpers";
+import { COOKIE, HOST, LINK, loaded, ORIGIN, PORT, rawReview, setup, TOKEN } from "./helpers";
 
 describe("who may call", () => {
   test("a request that names another host or comes from another site is refused before anything else", async () => {
@@ -34,9 +34,8 @@ describe("who may call", () => {
   });
 
   test("the owner can make a single-use link for another device, and nobody else can", async () => {
-    const { app, page, session, guest } = setup({ guestCode: () => GUEST_CODE });
+    const { app, page, session } = setup();
     expect((await session("/api/owner-link", { method: "POST" })).status).toBe(403);
-    expect((await guest("/api/owner-link", { method: "POST" })).status).toBe(403);
     const made = await page("/api/owner-link", { method: "POST" });
     expect(made.status).toBe(200);
     const { links } = (await made.json()) as { links: { label: string; url: string }[] };
@@ -106,12 +105,11 @@ describe("who may call", () => {
     expect((await page("/api/reload", { method: "POST" })).status).toBe(403);
   });
 
-  test("the owner can stop the server from the page and the session is told why; a guest can't", async () => {
+  test("the owner can stop the server from the page and the session is told why", async () => {
     let stopped = 0;
-    const { page, guest, store } = setup({ guestCode: () => GUEST_CODE, onShutdown: () => stopped++ });
+    const { page, store } = setup({ onShutdown: () => stopped++ });
     const heard: string[] = [];
     store.addSessionSink(frame => heard.push(frame));
-    expect((await guest("/api/shutdown", { method: "POST" })).status).toBe(403);
     expect((await page("/api/shutdown", { method: "POST" })).status).toBe(200);
     await Bun.sleep(80);
     expect(stopped).toBe(1);
@@ -125,45 +123,12 @@ describe("who may call", () => {
   });
 
   test("a cookie write with no Origin isn't from the page", async () => {
-    const { app, post, people } = setup({ guestCode: () => GUEST_CODE });
+    const { app, post } = setup();
     const response = await app.request("/api/messages", {
       ...post({ kind: "chat", text: "hi" }),
       headers: { host: HOST, cookie: `prg_${PORT}=${COOKIE}`, "content-type": "application/json" },
     });
     expect(response.status).toBe(403);
-    const guest = await app.request("/api/messages", {
-      ...post({ kind: "chat", text: "hi" }),
-      headers: {
-        host: HOST,
-        cookie: `prg_guest_${PORT}=${people.issue(GUEST)}`,
-        "x-prg-key": GUEST_CODE,
-        "content-type": "application/json",
-      },
-    });
-    expect(guest.status).toBe(403);
-  });
-
-  test("the tunnel's host is let in over https while sharing, and not at all otherwise", async () => {
-    const { app, share } = setup();
-    const owner = { host: TUNNEL, origin: `https://${TUNNEL}`, cookie: `prg_${PORT}=${COOKIE}`, "x-prg-key": LINK };
-    const ask = (headers: Record<string, string> = {}) => app.request("/api/review", { headers: { ...owner, ...headers } });
-    expect((await ask()).status).toBe(403);
-
-    await share.start();
-    const shared = await ask();
-    expect(shared.status).toBe(200);
-    expect(shared.headers.get("content-security-policy")).toContain(`wss://${TUNNEL}`);
-    expect((await ask({ origin: `http://${TUNNEL}` })).status).toBe(403);
-    expect((await app.request("/api/review", { headers: { host: TUNNEL, authorization: `Bearer ${TOKEN}` } })).status).toBe(401);
-
-    const opened = await app.request(`/?t=${LINK}`, { headers: { host: TUNNEL } });
-    expect(opened.status).toBe(200);
-    expect(opened.headers.get("set-cookie")).toContain("Secure");
-    const local = setup().app;
-    expect((await local.request(`/?t=${LINK}`, { headers: { host: HOST } })).headers.get("set-cookie")).not.toContain("Secure");
-
-    share.stop();
-    expect((await ask()).status).toBe(403);
   });
 
   test("a caller with no credential doesn't keep the server from going idle", async () => {
@@ -201,7 +166,7 @@ describe("what the session reads", () => {
     await page("/api/messages/send", { method: "POST" });
 
     expect(frames).toHaveLength(2);
-    expect(margin(frames[0] ?? "")).toEqual([expect.stringMatching(/^\[review page\] chat m1 from @olive \(owner\) on /)]);
+    expect(margin(frames[0] ?? "")).toEqual([expect.stringMatching(/^\[review page\] chat m1 on /)]);
     expect(margin(frames[1] ?? "")).toEqual([expect.stringMatching(/^\[review page\] batch 1: /), expect.stringMatching(/^m2 about /)]);
   });
 
