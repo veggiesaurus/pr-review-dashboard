@@ -13,19 +13,17 @@ const built = resolve(process.argv[2] ?? join(here, "build"));
 const tmp = mkdtempSync(join(tmpdir(), "prg-smoke-"));
 const fx = join(tmp, "fx");
 const servers = [];
-// A tunnel and a GitHub login that need no network: the owner is "owner" and may check collaborators on o/r.
+// A GitHub login that needs no network: the owner is "owner".
 const bin = join(tmp, "bin");
 mkdirSync(bin);
 const fake = (name, body) => {
   writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
   chmodSync(join(bin, name), 0o755);
 };
-fake("cloudflared", 'echo "https://quiet-river-1234.trycloudflare.com" >&2\nexec sleep 600');
 fake(
   "gh",
   `case "$*" in
   "api user --jq "*) echo '{"id":1,"login":"owner","name":"Owner","avatar":"https://avatars.githubusercontent.com/u/1"}' ;;
-  "api repos/o/r/collaborators/"*) exit 0 ;;
   *) echo "gh: not signed in" >&2; exit 1 ;;
 esac`,
 );
@@ -45,7 +43,7 @@ async function serve(name, data) {
   const state = join(tmp, `${name}.json`);
   const child = spawn("bun", ["run", "server/index.ts", "--state", state, "--data", data, "--repo", join(fx, "repo"), "--static", built], {
     cwd: here,
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, PRG_GITHUB_CLIENT_ID: "test", CLAUDE_CONFIG_DIR: join(tmp, "claude") },
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: join(tmp, "claude") },
     stdio: ["ignore", "ignore", "inherit"],
   });
   const server = { child, state };
@@ -1346,56 +1344,19 @@ try {
   await page.close();
   console.log("page ok");
 
-  // The same person on a second page is not shown to themselves. A guest can't reach a tunnel host from here, so one
-  // is faked at the presence endpoint and the walk checks how the page draws and uses it.
   await open(work.link);
   await tab("Sections");
   await page.waitForSelector(SECTION);
-  const other = await ownerPage(work.link);
-  const second = other.tab;
-  await second.goto(other.url);
-  await second.getByRole("banner").waitFor();
-  await page.waitForTimeout(1200);
-  await check(
-    "the same person on two pages shows no avatar",
-    () => count("[data-presence]"),
-    n => n === 0,
-  );
-  await second.close();
-  const { layers } = await (await fetch(`${work.origin}/api/review`, { headers: { Authorization: `Bearer ${work.token}` } })).json();
-  const guest = { id: 2, login: "gus", name: null, avatar: "https://avatars.githubusercontent.com/u/2" };
-  const entry = {
-    person: guest,
-    role: "guest",
-    layer: layers[0].id,
-    tab: "guide",
-    section: 1,
-    hidden: false,
-    since: new Date().toISOString(),
-  };
-  const dot = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAHuJ5PwAAAABJRU5ErkJggg==", "base64");
-  await page.route("**/api/github/avatar/gus", route => route.fulfill({ body: dot, contentType: "image/png" }));
-  await page.route("**/api/presence", route => route.fulfill({ json: [entry] }));
-  await page.reload();
-  await page.waitForSelector(SECTION);
   const rail = outline().getByRole("list", { name: "Sections" });
-  await check(
-    "the outline shows the guest beside their section",
-    () => rail.locator("button[aria-label^='02'] [data-presence=gus]").count(),
-    n => n === 1,
-  );
-  await page.evaluate(() => window.scrollTo({ top: 0 }));
-  await rail.locator("[data-presence=gus]").click();
-  await check(
-    "clicking the guest lands on their section",
-    () => page.evaluate(() => window.scrollY),
-    y => y > 0,
-  );
   // Each diagram is in the outline where the page draws it, above its section, and a click there scrolls to it.
   await check(
     "the outline lists a diagram just above the section the page draws it above",
     () => rail.evaluate(list => [...list.querySelectorAll(":scope > li")].map(item => item.textContent.trim())),
     rows => rows.indexOf("Post modules") >= 0 && rows.indexOf("Post modules") < rows.findIndex(row => row.startsWith("01")),
+  );
+  // Diagrams draw after the page does and push what is below them down, so wait for them before scrolling to one.
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll("article[data-diagram]")].every(card => card.querySelector(".prg-diagram svg")),
   );
   await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight }));
   await rail.getByRole("button", { name: "Post modules" }).click();
@@ -1419,30 +1380,14 @@ try {
   await check("and a double click on the edge puts it back", outlineWidth, width => Math.abs(width - narrow) <= 2);
   await page.close();
 
-  // Sharing, from the owner's side, on the stack, which is the review that knows its repo. The tunnel is a fake.
+  // Open elsewhere makes a new single-use owner link for this computer.
   await open(stack.link);
-  await page.getByRole("button", { name: "Share", exact: true }).click();
-  await page.getByRole("button", { name: "Start sharing" }).click();
-  await check(
-    "Share shows a link ending in the guest code",
-    () => page.getByRole("textbox", { name: "Share link" }).inputValue(),
-    link => /^https:\/\/quiet-river-1234\.trycloudflare\.com\/\?g=[0-9a-f]+$/.test(link),
-  );
-  await check("and says guests see every thread", () => page.getByText("Guests will see every thread on this review").count());
+  await page.getByRole("button", { name: "Open on another device" }).click();
   await page.getByRole("button", { name: "Make a link" }).click();
   await check(
-    "Make a link gives a new single-use owner link here and on the tunnel",
-    async () => [
-      await page.getByRole("textbox", { name: "This computer" }).inputValue(),
-      await page.getByRole("textbox", { name: "The share tunnel" }).inputValue(),
-    ],
-    ([here, tunnel]) => /\/\?t=[0-9a-f]{48}$/.test(here) && !here.endsWith(new URL(stack.link).search) && tunnel.startsWith("https://"),
-  );
-  await page.getByRole("button", { name: "Stop sharing" }).click();
-  await check(
-    "Stop sharing clears the link",
-    () => page.getByRole("textbox", { name: "Share link" }).count(),
-    n => n === 0,
+    "Make a link gives a new single-use owner link",
+    () => page.getByRole("textbox", { name: "This computer" }).inputValue(),
+    here => /\/\?t=[0-9a-f]{48}$/.test(here) && !here.endsWith(new URL(stack.link).search),
   );
   await page.close();
 
@@ -1455,52 +1400,12 @@ try {
   );
   await page.close();
 
-  // The tunnel is the only host a share link works on, so here an old code gets the server's own page.
-  page = await browser.newPage();
-  const old = await page.goto(`${work.origin}/?g=old`);
-  await check(
-    "a share link with an old code gets 401",
-    async () => old.status(),
-    status => status === 401,
-  );
-  await check("and a page saying to ask for a new one", () =>
-    page.getByText("ask whoever shared it with you for a new one", { exact: false }).count(),
-  );
-  await page.close();
-
-  // A guest can't reach a tunnel host from here, so the owner's page is told it is a guest.
   await asSession("replies", {
     replyTo: (await said()).find(m => m.text === "Is this safe to merge?").id,
     text: "Shall I merge it?",
-    ask: [{ question: "Merge now?", options: ["Yes", "No"], owner: true }],
+    ask: [{ question: "Merge now?", options: ["Yes", "No"] }],
   });
-  const asGuest = {
-    role: "guest",
-    person: { id: 2, login: "gus", name: null, avatar: "https://avatars.githubusercontent.com/u/2" },
-    sharing: true,
-  };
-  const asOwner = await ownerPage(work.link);
-  page = asOwner.tab;
-  await page.route("**/api/me", route => route.fulfill({ json: asGuest }));
-  await page.goto(asOwner.url);
-  await page.getByRole("banner").waitFor();
-  await check(
-    "a guest has no Rebuild or Share button",
-    () => page.getByRole("button", { name: /^(Rebuild|Share)/ }).count(),
-    n => n === 0,
-  );
-  await claude("Threads");
-  await threadList()
-    .getByRole("button", { name: /Is this safe to merge/ })
-    .click();
-  await check("an owner-only question shows a guest that it waits on the owner", () => page.getByText("Waiting on @owner").count());
-  await check(
-    "and offers no options",
-    () => page.getByRole("radio", { name: "Yes" }).count(),
-    n => n === 0,
-  );
   await asSession("replies", { replyTo: (await said()).find(m => m.text === "Is this safe to merge?").id, text: "Merged." });
-  await page.close();
 
   // The same page at a phone's width. Its socket goes through the walk, which can then drop it.
   await open(work.link, "", { width: 390, height: 844 });
@@ -1685,8 +1590,6 @@ try {
       n => n === 0,
     );
 
-    // The owner ticks the routine section. A guest can't reach a tunnel host from here, so the owner's page is told it
-    // is a guest whose own ticks are none and who sees the owner's.
     await tab("Sections");
     await page.waitForSelector(SECTION);
     // A section's text is in the outline, opened under the section picked there.
@@ -1715,51 +1618,12 @@ try {
       ],
       ([second, steps]) => second === 1 && steps === 0,
     );
-    await outline().locator("input[data-tick='section']").check();
-    const ownTicks = await (await fetch(`${work.origin}/api/ticks`, { headers: auth })).json();
-    await page.close();
-    const guestView = await ownerPage(work.link);
-    page = guestView.tab;
-    const owner = { id: 1, login: "owner", name: "Owner", avatar: "" };
-    await page.route("**/api/me", route =>
-      route.fulfill({ json: { role: "guest", person: { id: 2, login: "gus", name: null, avatar: "" }, sharing: true } }),
-    );
-    await page.route("**/api/ticks/people", route => route.fulfill({ json: [{ role: "owner", person: owner, keys: ownTicks }] }));
-    await page.route("**/api/ticks", route => (route.request().method() === "GET" ? route.fulfill({ json: [] }) : route.continue()));
-    await page.goto(guestView.url);
-    await page.getByRole("banner").waitFor();
-    const look = page
-      .getByRole("region", { name: "Before you mark it ready" })
-      .locator("details", { hasText: "Where a second look matters" });
-    await check("a guest is told where a second look matters", () => look.getByText("Old /posts links stop resolving.").count());
-    await check("and how much the owner has reviewed", () =>
-      look.getByText("The owner has reviewed 1 of 2 sections.", { exact: false }).count(),
-    );
-    await tab("Sections");
-    await page.waitForSelector(SECTION);
-    const routine = page.locator("section[data-section='1']");
-    await outline().getByRole("button", { name: /^02 / }).click();
-    await check("a routine section says who reviewed it", () => outline().getByText("@owner (owner) has reviewed this").count());
-    await check(
-      "and its cards start folded for a guest, saying why",
-      async () => [
-        await routine.locator(`${CARD} > details[open]`).count(),
-        await routine.getByText("The owner has reviewed this.", { exact: true }).count(),
-      ],
-      ([open, why]) => open === 0 && why >= 1,
-    );
-    await check(
-      "while the section that needs a careful read stays open",
-      () => page.locator(`section[data-section='0'] ${CARD} > details[open]`).count(),
-      n => n >= 1,
-    );
-    await page.unroute("**/api/me");
     await page.close();
   }
-  console.log("evidence and second look ok");
+  console.log("evidence ok");
 
   {
-    // A note Claude won't act on without the owner waits on the owner, who can have every such note fixed at once.
+    // A note Claude asks about first waits on the user, who can have every such note fixed at once.
     // The fix then says where the change is and what was run to check it.
     await open(work.link);
     const ownerKey = new URL(work.link).searchParams.get("t");
@@ -1775,7 +1639,7 @@ try {
     await asSession("replies", {
       replyTo: note.id,
       text: "That changes how every link is built.",
-      ask: [{ question: "Change it?", options: ["Yes", "No"], owner: true }],
+      ask: [{ question: "Change it?", options: ["Yes", "No"] }],
     });
     const mine = () => panel().locator(`#t-${note.id}`);
     const openMine = async () => {
@@ -1799,12 +1663,6 @@ try {
     );
     await openMine();
     await check("and the thread says it is the reader's turn", () => mine().getByText("Your turn", { exact: true }).count());
-    await asOwner("messages", { kind: "post", text: "Looking at this now.", replyTo: note.id });
-    await check(
-      "a post under Claude's question leaves it standing",
-      async () => [await mine().getByText("Looking at this now.").count(), await mine().getByText("Change it?").isVisible()],
-      ([posted, asked]) => posted === 1 && asked,
-    );
     await page.keyboard.press("Escape");
 
     await claude("Notes");

@@ -8,7 +8,6 @@ import { Prose } from "src/components/links/Prose";
 import { useChecks, useConflicts } from "src/components/ready/checks";
 import { ChipRow, layerChips } from "src/components/ready/ReadyChips";
 import { Block, CARD, Summary } from "src/components/ui/disclosure";
-import { useIsOwner } from "src/queries/me.query";
 import { useReview } from "src/queries/review.query";
 import { useViewStore } from "src/store/view.store";
 import { cn } from "src/utils/cn";
@@ -86,7 +85,6 @@ export function StackPanel() {
   const review = useReview().data;
   const phone = usePhone();
   const current = useViewStore(state => state.layer);
-  const owner = useIsOwner();
   const stack = review?.stack;
   if (!review || !stack) {
     return null;
@@ -102,7 +100,7 @@ export function StackPanel() {
         <h2 className="font-serif text-xl">Stack of {review.layers.length} PRs</h2>
       </Summary>
       <div className="mt-3 grid gap-3">
-        {owner && review.layers.length > 1 && (
+        {review.layers.length > 1 && (
           // One review of every layer, with code-review's --stack; each layer's ready check shows its share of the findings.
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
             <p className="text-muted-foreground text-sm">Claude can review every layer in one run, each finding on the layer it's about.</p>

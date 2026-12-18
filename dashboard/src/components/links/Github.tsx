@@ -60,9 +60,11 @@ export function GithubAvatar({ person, size = "xs" }: { person: GithubPerson; si
   );
 }
 
-export const handleOf = (person: Person) => (person.login ? `@${person.login}` : (person.name ?? "a guest"));
+// Someone with no login is a guest who typed a name on a review shared before sharing was taken out.
+export const handleOf = (person: Person) => (person.login ? `@${person.login}` : (person.name ?? "someone"));
 
-// Someone reading the review. A guest who only typed a name has no GitHub picture.
+// A GitHub user's picture, through the server, with their initials until it loads or where it can't.
+// Someone with no login, a guest who typed a name on a review shared before sharing was taken out, has none.
 // src is where the picture is served when it isn't the server's usual one for the login.
 export function PersonFace({ person, size = "xs", src }: { person: Person; size?: "xs" | "sm"; src?: string | null }) {
   const picture = src === undefined ? (person.login ? `/api/github/avatar/${person.login}` : null) : src;

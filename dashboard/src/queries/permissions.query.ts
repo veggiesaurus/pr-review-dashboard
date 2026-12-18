@@ -2,13 +2,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PermissionsInfo } from "shared/messages";
 
 import { api } from "src/queries/api";
-import { useIsOwner } from "src/queries/me.query";
 
-// Only the owner is sent a prompt's content.
-export const usePermissions = () => {
-  const owner = useIsOwner();
-  return useQuery({ queryKey: ["permissions"], queryFn: () => api.get("permissions").json<PermissionsInfo>(), enabled: owner }).data;
-};
+export const usePermissions = () =>
+  useQuery({ queryKey: ["permissions"], queryFn: () => api.get("permissions").json<PermissionsInfo>() }).data;
 
 export function useAnswerPermission() {
   const queryClient = useQueryClient();

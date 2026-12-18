@@ -2,7 +2,6 @@ import { type CSSProperties, useEffect, useMemo, useState } from "react";
 
 import { ClaudePanel } from "src/components/chat/ClaudePanel";
 import { useChatStore } from "src/components/chat/chat.store";
-import { MentionCard } from "src/components/chat/MentionCard";
 import { useThreads } from "src/components/chat/useThreads";
 import { usePhone, useWide } from "src/components/diff/hooks";
 import { DiffTab } from "src/components/guide/DiffTab";
@@ -15,14 +14,11 @@ import { FilterNote, ViewMenu } from "src/components/guide/ViewMenu";
 import { shownSections } from "src/components/guide/visible";
 import { Overview } from "src/components/overview/Overview";
 import { PhoneShell } from "src/components/phone/PhoneShell";
-import { SignIn } from "src/components/share/SignIn";
 import { TopBar } from "src/components/TopBar";
 import { Segmented } from "src/components/ui/segmented";
 import { useCurrentSection } from "src/hooks/useCurrentSection";
 import { useHashSync } from "src/hooks/useHashSync";
 import { useLiveSocket } from "src/hooks/useLiveSocket";
-import { usePresence } from "src/hooks/usePresence";
-import { errorText } from "src/queries/messages.mutation";
 import { useLayer, useReview } from "src/queries/review.query";
 import { useViewStore } from "src/store/view.store";
 import { cn } from "src/utils/cn";
@@ -53,7 +49,7 @@ function columns(changes: boolean, panel: boolean) {
 
 export function App() {
   const connected = useLiveSocket();
-  const { data, isPending, isError, error } = useReview();
+  const { data, isPending, isError } = useReview();
   const phone = usePhone();
   const wide = useWide();
   useHashSync(data);
@@ -69,12 +65,11 @@ export function App() {
   const formatting = useViewStore(state => state.formatting);
   const sections = useMemo(() => (shown ? shownSections(shown, show, formatting) : []), [shown, show, formatting]);
   const current = useCurrentSection(sections);
-  usePresence(connected, layer, tab, current);
   const setConnected = useChatStore(state => state.setConnected);
   useEffect(() => setConnected(connected), [connected, setConnected]);
   const panel = useChatStore(state => state.chatOpen);
 
-  // The tab says how many threads wait on its reader, so a page left open needn't be looked at to know.
+  // The tab says how many threads wait on the user, so a page left open needn't be looked at to know.
   const waiting = useThreads().yours.length;
   useEffect(() => {
     if (data && shown) {
@@ -82,10 +77,6 @@ export function App() {
     }
   }, [data, shown, waiting]);
 
-  // A guest who has opened the share link but not signed in is told so by every call.
-  if (isError && errorText(error, "") === "sign in") {
-    return <SignIn />;
-  }
   if (isPending || isError || !shown) {
     return (
       <main className="p-6">
@@ -99,7 +90,6 @@ export function App() {
       <>
         <PhoneShell layer={shown.id} />
         <JumpTo layer={shown.id} />
-        <MentionCard />
       </>
     );
   }
@@ -147,7 +137,6 @@ export function App() {
         <ClaudePanel />
       </div>
       <JumpTo layer={shown.id} />
-      <MentionCard />
     </div>
   );
 }

@@ -3,16 +3,12 @@ import type { Message } from "shared/messages";
 import type { FeedbackResponse, Miss, Rating } from "shared/reviews";
 
 import { api } from "src/queries/api";
-import { useIsOwner } from "src/queries/me.query";
 import { useMessages } from "src/queries/messages.query";
 
 const KEY = ["feedback"];
 
-// How this review's repos' findings were rated and what their reviews missed. Only the owner rates or marks.
-export const useFeedback = () => {
-  const owner = useIsOwner();
-  return useQuery({ queryKey: KEY, queryFn: () => api.get("feedback").json<FeedbackResponse>(), enabled: owner }).data;
-};
+// How this review's repos' findings were rated and what their reviews missed.
+export const useFeedback = () => useQuery({ queryKey: KEY, queryFn: () => api.get("feedback").json<FeedbackResponse>() }).data;
 
 // The miss marked on a thread, by the page's id or GitHub's.
 export function useMiss(source: string): Miss | undefined {

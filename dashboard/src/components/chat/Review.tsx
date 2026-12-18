@@ -12,7 +12,6 @@ import { Button } from "src/components/ui/button";
 import { ButtonGroup } from "src/components/ui/button-group";
 import { Block } from "src/components/ui/disclosure";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "src/components/ui/dropdown-menu";
-import { useIsOwner } from "src/queries/me.query";
 import { errorText, useFixRecommended, useRequestReview } from "src/queries/messages.mutation";
 import { useLayer, useReview } from "src/queries/review.query";
 import { progressKeys, useTickedCount } from "src/store/ticks.store";
@@ -64,9 +63,6 @@ export function ReviewButton({ layer }: { layer?: number }) {
   const busy = running !== undefined || ask.isPending;
   const what = stack ? "the whole stack" : "this pull request";
   const send = (effort: ReviewEffort) => ask.mutate(layer === undefined ? { stack: true, effort } : { layer, effort });
-  if (!useIsOwner()) {
-    return null;
-  }
   return (
     <span className="flex flex-wrap items-center justify-end gap-2">
       {ask.isError && <span className="text-danger text-sm">{errorText(ask.error, "That didn't go through.")}</span>}
@@ -116,9 +112,6 @@ export function SecurityButton({ layer }: { layer: number }) {
   const running = request && !request.root.resolved ? request.root.review?.n : undefined;
   const label =
     running !== undefined ? `Security review ${running} running…` : stack ? "Security review of the whole stack" : "Security review";
-  if (!useIsOwner()) {
-    return null;
-  }
   return (
     <Button
       size="sm"
@@ -142,7 +135,6 @@ export function ReviewBlock({ layer, security = false }: { layer: number; securi
   const review = useReview().data;
   const openThread = useChatStore(state => state.openThread);
   const fix = useFixRecommended();
-  const owner = useIsOwner();
   const { request, findings } = useLatestReview(layer, security);
   const repo = useLayer(layer)?.meta.repo;
   const n = request?.root.review?.n;
@@ -183,7 +175,7 @@ export function ReviewBlock({ layer, security = false }: { layer: number; securi
           {findings.length > 0 && (
             <p className={cn(NOTE, "flex flex-wrap items-center gap-x-3 gap-y-1.5")}>
               {counts.map(c => `${c.count} ${c.name}`).join(", ")}
-              {owner && toFix > 0 && (
+              {toFix > 0 && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -196,7 +188,7 @@ export function ReviewBlock({ layer, security = false }: { layer: number; securi
               )}
             </p>
           )}
-          {owner && answer && repo && !security && (
+          {answer && repo && !security && (
             <p className={NOTE}>
               <SuggestReviewMd layer={layer} repo={repo} />
             </p>

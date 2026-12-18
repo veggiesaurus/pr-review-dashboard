@@ -72,15 +72,6 @@ export function sourceRoutes(deps: AppDeps) {
       return c.json({ error: "the review doesn't link to that" }, 404);
     }
 
-    // A guest was checked against the reviewed repo at sign-in, and against no other.
-    const who = c.get("who");
-    if (repo && who !== "owner" && who !== "session") {
-      const login = c.get("author")?.login;
-      if (!login || !(await source.collaborator(login, repo))) {
-        return c.json({ error: `you don't have access to ${query.data.repo}` }, 403);
-      }
-    }
-
     const file = await source.read(repo, sha, path);
     if ("error" in file) {
       return c.json({ error: file.error }, file.status);

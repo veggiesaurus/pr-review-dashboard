@@ -16,7 +16,6 @@ import {
   useSuggestReviewMd,
   useUnmarkMiss,
 } from "src/queries/feedback.query";
-import { useIsOwner } from "src/queries/me.query";
 import { errorText } from "src/queries/messages.mutation";
 import { cn } from "src/utils/cn";
 
@@ -42,8 +41,7 @@ export function RateFinding({ finding, className }: { finding: Message; classNam
   const rate = useRateFinding();
   const [asking, setAsking] = useState<Rating | null>(null);
   const [why, setWhy] = useState("");
-  const owner = useIsOwner();
-  if (!owner || finding.from !== "claude" || !finding.review) {
+  if (finding.from !== "claude" || !finding.review) {
     return null;
   }
   const current = ratingOf(finding);
@@ -130,12 +128,11 @@ export function RateFinding({ finding, className }: { finding: Message; classNam
 // Marks a thread people started on the code as something a review of its PR should have found, or takes that back.
 // Only offered once a review of the PR was asked for.
 export function MissButton({ source, request, layer }: { source: string; request: MissRequest; layer: number | undefined }) {
-  const owner = useIsOwner();
   const reviewed = useReviewed(layer);
   const miss = useMiss(source);
   const mark = useMarkMiss();
   const unmark = useUnmarkMiss();
-  if (!owner || !reviewed) {
+  if (!reviewed) {
     return null;
   }
   const busy = mark.isPending || unmark.isPending;

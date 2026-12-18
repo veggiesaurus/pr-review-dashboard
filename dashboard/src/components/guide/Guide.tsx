@@ -14,8 +14,7 @@ import { stepEvidence, stepsFor } from "src/components/ready/tries";
 import { DiagramCard } from "src/components/visualize/DiagramCard";
 import { useMessages } from "src/queries/messages.query";
 import { useLayer } from "src/queries/review.query";
-import { useOthersTicks } from "src/queries/ticks.query";
-import { namesOf, reviewedBy, sectionTickKeys, tickKey } from "src/store/ticks.store";
+import { tickKey } from "src/store/ticks.store";
 import { useViewStore } from "src/store/view.store";
 import { sectionElementId } from "src/utils/anchors";
 import { cn } from "src/utils/cn";
@@ -48,7 +47,6 @@ export function SectionText({
   files?: boolean;
 }) {
   const review = useLayer(layer);
-  const others = useOthersTicks();
   const { data: messages = [] } = useMessages();
   const { index, section, parts } = shown;
   if (!review) {
@@ -60,7 +58,6 @@ export function SectionText({
     step: review.try[at] ?? "",
     ...stepEvidence(messages, layer, at),
   }));
-  const reviewers = reviewedBy(others, sectionTickKeys(review, index));
   const files = indexLayer(review).files;
   const text = section.kind === "guide" ? section : { ...CLOSING[section.kind], risk: "" };
   return (
@@ -73,11 +70,6 @@ export function SectionText({
         )}
         <ReviewedTick layer={layer} section={index} />
         <AskClaude anchor={{ kind: "section", layer, index }} label="Ask Claude" />
-        {reviewers.length > 0 && (
-          <span className="basis-full">
-            {namesOf(reviewers)} {reviewers.length === 1 ? "has" : "have"} reviewed this
-          </span>
-        )}
       </div>
       {text.risk && (
         <p className="rounded-md border-warning border-l-2 bg-warning/10 px-3 py-2 text-sm">

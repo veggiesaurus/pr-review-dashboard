@@ -6,6 +6,7 @@ import { ClaudePanel, PermissionBar, useClaudeStatus } from "src/components/chat
 import { useChatStore } from "src/components/chat/chat.store";
 import { RebuildButton } from "src/components/chat/RebuildButton";
 import { useThreads } from "src/components/chat/useThreads";
+import { DeviceButton } from "src/components/devices/DeviceButton";
 import { FileCard } from "src/components/diff/FileCard";
 import { FileList } from "src/components/guide/DiffTab";
 import { diagramHomes, SectionText } from "src/components/guide/Guide";
@@ -15,12 +16,10 @@ import { Overview } from "src/components/overview/Overview";
 import { forgetScroll, restoreScroll, useKeptScroll } from "src/components/phone/keptScroll";
 import { ReadyPill } from "src/components/ready/ReadyChips";
 import { ShutdownButton } from "src/components/ShutdownButton";
-import { ShareButton } from "src/components/share/ShareButton";
 import { LayerNav } from "src/components/stack/LayerNav";
 import { ThemeButton } from "src/components/ThemeButton";
 import { Button } from "src/components/ui/button";
 import { DiagramCard } from "src/components/visualize/DiagramCard";
-import { useIsOwner } from "src/queries/me.query";
 import { useLayer, useReview } from "src/queries/review.query";
 import { useSetTicks, useTicks } from "src/queries/ticks.query";
 import { sectionTickKeys, tickKey } from "src/store/ticks.store";
@@ -532,7 +531,6 @@ function Place({ on, onClick, children }: { on: boolean; onClick: () => void; ch
 export function PhoneShell({ layer }: { layer: number }) {
   const shown = useLayer(layer);
   const stacked = Boolean(useReview().data?.stack);
-  const owner = useIsOwner();
   const tab = useViewStore(state => state.tab);
   const setTab = useViewStore(state => state.setTab);
   const { chatOpen, drawer, focus, setChatOpen, openDrawer } = useChatStore();
@@ -576,10 +574,10 @@ export function PhoneShell({ layer }: { layer: number }) {
         )}
         <div className="flex shrink-0 items-center gap-0.5">
           <ReadyPill layer={layer} icon />
-          {owner && <ShareButton />}
-          {owner && <RebuildButton />}
+          <DeviceButton />
+          <RebuildButton />
           <ThemeButton />
-          {owner && <ShutdownButton />}
+          <ShutdownButton />
         </div>
       </header>
       <main className="min-w-0 flex-1 overflow-x-clip px-4 pt-3">

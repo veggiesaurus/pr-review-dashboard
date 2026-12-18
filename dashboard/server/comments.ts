@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { z } from "zod";
+
 import type {
   GithubThread,
   GithubUser,
@@ -13,8 +14,7 @@ import type {
   ThreadPlace,
 } from "../shared/comments";
 import { REACTIONS } from "../shared/comments";
-import { mentionPattern } from "../shared/mentions";
-import type { LineAnchor, Message, Person } from "../shared/messages";
+import type { LineAnchor, Message } from "../shared/messages";
 import type { Layer } from "../shared/payload";
 import { resolveAnchor } from "./anchors";
 import { parseJson, type RunResult } from "./exec";
@@ -121,12 +121,6 @@ const LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 export function repoOf(layer: Layer) {
   const repo = layer.meta.repo ?? "";
   return REPO.test(repo) ? repo : null;
-}
-
-// The repo under review, from its first PR or its stack: guests must be collaborators on it.
-export function reviewedRepo(review: Review) {
-  const { stack, layers } = review.response;
-  return [layers[0]?.meta.repo, stack?.repo].find(name => name && REPO.test(name)) ?? null;
 }
 
 // The line of this layer's diff a thread is on. GitHub numbers LEFT in the base and RIGHT in the head; a comment on
@@ -307,28 +301,6 @@ export async function githubLogin(run: Runner, cwd: string) {
 }
 
 // A note as an inline comment, only on a line of this layer's diff as the server finds it now.
-// A typed name is no GitHub account, so its @ would ping whoever has that login; GitHub logins keep theirs.
-function unping(text: string, mentions: number[] = [], people: Person[] = []) {
-  const typed = people.filter(p => p.id < 0 && p.name && mentions.includes(p.id)).map(p => p.name as string);
-  return typed.length
-    ? text.replace(
-        mentionPattern(
-          typed.sort((a, b) => b.length - a.length),
-          "giu",
-        ),
-        "$1",
-      )
-    : text;
-}
-
-// A comment typed straight to GitHub: any typed-name guest's @ goes, as it does for a posted note.
-export const unpingTyped = (text: string, people: Person[]) =>
-  unping(
-    text,
-    people.filter(p => p.id < 0).map(p => p.id),
-    people,
-  );
-
 // Where on GitHub a line of this layer's diff is, as path, line and side; or why it can't take a comment.
 export function inlinePlace(review: Review, layer: Layer, line: LineAnchor): InlinePlace | string {
   if (line.layer !== layer.id) {
@@ -349,7 +321,7 @@ export function inlinePlace(review: Review, layer: Layer, line: LineAnchor): Inl
   return { path: found.path, line: end, side, ...(end !== line.line && { startLine: line.line, startSide: side }) };
 }
 
-function toComment(review: Review, layer: Layer, note: Message | undefined, people: Person[]): ReviewComment | string {
+function toComment(review: Review, layer: Layer, note: Message | undefined): ReviewComment | string {
   if (note?.from !== "user" || note.kind !== "note" || note.replyTo) {
     return "not one of your notes";
   }
@@ -386,7 +358,7 @@ function toComment(review: Review, layer: Layer, note: Message | undefined, peop
     id: note.id,
     ...place,
     // A nit and a question say so, as reviewers write them; a fix is what a review comment asks for anyway.
-    body: unping(note.intent && note.intent !== "fix" ? `${note.intent}: ${note.text}` : note.text, note.mentions, people),
+    body: note.intent && note.intent !== "fix" ? `${note.intent}: ${note.text}` : note.text,
   };
 }
 
@@ -411,7 +383,7 @@ export function buildPreview(
   layer: Layer,
   notes: (id: string) => Message | undefined,
   request: { ids: string[]; mode: PostMode; summary: string },
-  context: { login: string; head: string | null; pendingReviews: number; people?: Person[] },
+  context: { login: string; head: string | null; pendingReviews: number },
 ): PostPreview | string {
   const repo = repoOf(layer);
   const number = layer.meta.number;
@@ -425,7 +397,7 @@ export function buildPreview(
   const comments: ReviewComment[] = [];
   const refused: PostPreview["refused"] = [];
   for (const id of new Set(request.ids)) {
-    const comment = toComment(review, layer, notes(id), context.people ?? []);
+    const comment = toComment(review, layer, notes(id));
     if (typeof comment === "string") {
       refused.push({ id, reason: comment });
     } else {
