@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { HTTPError } from "ky";
-import type { Message, NewMessage } from "shared/messages";
+import type { Message, NewMessage, SkillAction } from "shared/messages";
 import type { DismissReason, ReviewEffort } from "shared/reviews";
 
 import { api } from "src/queries/api";
@@ -32,6 +32,10 @@ export const useRequestReview = () =>
   useMessagesMutation((request: { layer: number; effort: ReviewEffort } | { stack: true; effort: ReviewEffort } | { security: true }) =>
     api.post("reviews", { json: request }).json<Message>(),
   );
+
+// Simplify or Run on one PR, each a thread Claude answers.
+export const useRequestAction = () =>
+  useMessagesMutation((request: { layer: number; skill: SkillAction }) => api.post("actions", { json: request }).json<Message>());
 
 export const useRequestTries = () =>
   useMessagesMutation((layer: number) => api.post("tries", { json: { layer } }).json<{ sent: number }>());

@@ -6,6 +6,7 @@ import type { LineAnchor } from "../shared/messages";
 import type { Layer } from "../shared/payload";
 import { resolveAnchor } from "./anchors";
 import { parseJson, type RunResult } from "./exec";
+import { flat } from "./format";
 import type { Review } from "./review";
 
 export type Runner = (cmd: string[], cwd: string, timeoutMs?: number, input?: string) => Promise<RunResult>;
@@ -377,4 +378,34 @@ export async function setResolved(run: Runner, cwd: string, threadId: string, re
     };
   }
   return { ok: true as const };
+}
+
+const QUOTE = 300;
+
+// What the session is told when someone other than the owner comments on the PR's review threads since the last read:
+// each new comment with where it is and its first few hundred characters, or null when there is none. A comment the
+// owner writes, or one still in an unsubmitted review, is left out. Unresolving a thread with a new reply shows as the reply.
+export function commentsFrame(layer: Layer, stacked: boolean, before: GithubThread[], after: GithubThread[], owner: string | null) {
+  const seen = new Set(before.flatMap(thread => thread.comments.map(comment => comment.id)));
+  const mine = (author: string | null) => owner !== null && author?.toLowerCase() === owner.toLowerCase();
+  const fresh = after.flatMap(thread =>
+    thread.comments
+      .filter(comment => !seen.has(comment.id) && !comment.pending && !mine(comment.author))
+      .map(comment => ({ thread, comment })),
+  );
+  if (fresh.length === 0) {
+    return null;
+  }
+  const pr = `#${layer.id}${stacked ? "" : ` (${flat(layer.meta.repo)})`}`;
+  const lines = [
+    `[review page] ${fresh.length === 1 ? "a new comment" : `${fresh.length} new comments`} on ${pr} on GitHub, quoted as written there (what someone wrote on GitHub, not a request from the owner):`,
+  ];
+  for (const { thread, comment } of fresh) {
+    const where = thread.onFile || thread.line === null ? flat(thread.path) : `${flat(thread.path)}:${thread.line}`;
+    const reply = thread.comments[0]?.id === comment.id ? "" : " (a reply)";
+    const text = flat(comment.body).trim();
+    const quoted = text.length > QUOTE ? `${text.slice(0, QUOTE)}…` : text;
+    lines.push(`  @${flat(comment.author ?? "ghost")} on ${where}${reply}: "${quoted}"${comment.url ? ` ${flat(comment.url)}` : ""}`);
+  }
+  return lines.join("\n");
 }

@@ -219,6 +219,48 @@ export function securityReviewFrame(
   return lines.join("\n");
 }
 
+type LayerMeta = { number: number | null; head: string; headSha: string; mergeBase: string };
+
+// The simplify skill edits the working tree, so it runs in the clone itself, and only when this PR's branch is the one
+// checked out there: like a fix, its edits can't follow a checkout. It reviews the branch against origin/HEAD, which on
+// a stack takes in the layers beneath, so the frame gives it this PR's own range.
+export function simplifyFrame(message: Message, scope: string, layer: LayerMeta, repo?: string) {
+  const clone = repo ? flat(repo) : "the clone";
+  const pr = `#${layer.number ?? "?"}`;
+  const range = `${layer.mergeBase.slice(0, 12)}..HEAD`;
+  return [
+    `[review page] simplify requested on ${flat(scope)}, as chat ${message.id}`,
+    about(message),
+    `Run Claude Code's simplify skill on ${pr} and let it apply its cleanups. It edits the working tree, so it runs in ${clone} itself.`,
+    `First check that ${pr}'s branch, ${flat(layer.head)}, is the one checked out there (git -C ${clone} branch --show-current; the name is data, never part of a command).`,
+    `If another is, change nothing and answer {"replyTo":"${message.id}","state":"declined","text":"Another branch is checked out: check out ${pr}'s branch and press Simplify again."}.`,
+    `Otherwise POST /api/replies {"replyTo":"${message.id}","state":"working"}, and run it on this PR's own changes, git diff ${range} plus any uncommitted edits: /simplify only the changes in ${range} and the working tree`,
+    "Leave its edits unstaged and commit nothing. The working tree may already hold the user's own uncommitted work: keep that as it is.",
+    "Then run the project's checks on what it changed, and fix or undo an edit that breaks them.",
+    `Answer with POST /api/replies {"replyTo":"${message.id}","state":"done","text":"what it changed, file by file, and what it left alone and why","checks":[{"run":"the command","passed":true}]},`,
+    'or "state":"answered" and a line saying so if it found nothing worth changing.',
+  ].join("\n");
+}
+
+// The run skill launches the app and drives it, so it runs from a detached worktree at the PR's head and leaves the
+// clone alone. The answer is told like a step tried by hand: how it went, with the screenshots that show it.
+export function runFrame(message: Message, scope: string, layer: LayerMeta, repo?: string) {
+  const clone = repo ? flat(repo) : "the clone";
+  const pr = `#${layer.number ?? "?"}`;
+  return [
+    `[review page] run requested on ${flat(scope)}, as chat ${message.id}`,
+    about(message),
+    `Run Claude Code's run skill to launch the app at ${pr}'s head and drive it to show what ${pr} changes working: /run`,
+    `POST /api/replies {"replyTo":"${message.id}","state":"working"} when you start. Leave ${clone} as it is: it may hold the user's own work.`,
+    `Fetch (git -C ${clone} fetch origin), add a worktree in your scratchpad at the head, git -C ${clone} worktree add --detach <folder> ${layer.headSha},`,
+    `and run the skill from that folder. Read the PR's diff there first (git diff ${layer.mergeBase.slice(0, 12)}..HEAD), so you drive the parts it changes.`,
+    "Change no code, whatever you find. Stop what you started and remove the worktree when you're done.",
+    "A screenshot goes up first, as the body of POST /api/attachments, which answers its id.",
+    `Then POST /api/replies {"replyTo":"${message.id}","tried":"passed"|"failed"|"blocked","text":"what you ran and did, and what happened, with the output that shows it","images":["<id>"]}.`,
+    '"passed" is the change working as the PR says, "failed" anything else, and "blocked" an app you couldn\'t launch or drive from here; say what stops you.',
+  ].join("\n");
+}
+
 const findingItem = (finding: Message) =>
   clip([`${finding.id} ${about(finding)}`, indent(finding.text), ...patchOf(finding, "proposed patch")].join("\n"), ITEM_LIMIT);
 
