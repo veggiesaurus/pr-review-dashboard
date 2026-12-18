@@ -69,9 +69,6 @@ export type GithubLive = {
   at: string;
 };
 
-// Whether the server tells the Claude session when a layer's checks finish or one fails.
-export type CiNotify = { on: boolean };
-
 export type CheckCounts = { pass: number; fail: number; pending: number; total: number };
 
 export type GithubRefInfo =
