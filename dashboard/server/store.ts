@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 
 import {
+  ACTION_TEXT,
   type Activity,
   type AnchorKind,
   type Attention,
@@ -13,6 +14,7 @@ import {
   type RatingRequest,
   type Reply,
   type SessionInfo,
+  type SkillAction,
   settled,
   type ThreadEvent,
 } from "../shared/messages";
@@ -45,7 +47,9 @@ import {
   recheckFrames,
   recheckThreadFrames,
   reviewFrame,
+  runFrame,
   securityReviewFrame,
+  simplifyFrame,
   stackReviewFrame,
   suggestFrames,
   tryFrames,
@@ -396,6 +400,31 @@ export class Store {
       at: new Date().toISOString(),
     });
     this.deliver([this.reviewFrameFor(message)], [message.id]);
+    this.notify("messages");
+    return message;
+  }
+
+  // The owner asks for one of the built-in skills on one PR: simplify, which cleans up its code in the working tree,
+  // or run, which shows it working at its head. Each is a thread on the PR that Claude answers.
+  requestAction(layerId: number, skill: SkillAction): Message | null {
+    const layer = this.review.layer(layerId);
+    const anchor = resolveAnchor(this.review, { kind: "general", layer: layerId });
+    if (!layer || !anchor) {
+      return null;
+    }
+    const message = this.insert({
+      from: "user",
+      kind: "chat",
+      text: ACTION_TEXT[skill],
+      anchor,
+      status: "sent",
+      state: "open",
+      resolved: false,
+      action: { skill, head: layer.meta.headSha },
+      at: new Date().toISOString(),
+    });
+    const frame = skill === "simplify" ? simplifyFrame : runFrame;
+    this.deliver([frame(message, scopeOf(this.review), layer.meta, this.options.repo)], [message.id]);
     this.notify("messages");
     return message;
   }

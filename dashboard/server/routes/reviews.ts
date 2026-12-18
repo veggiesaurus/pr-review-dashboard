@@ -2,6 +2,7 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 
 import {
+  actionRequestSchema,
   findingsSchema,
   fixRequestSchema,
   missSchema,
@@ -96,6 +97,13 @@ export function reviewsRoutes({ store }: AppDeps) {
   app.post("/tries", only("owner"), small, zValidator("json", triesRequestSchema), c => {
     const sent = store.requestTries(c.req.valid("json").layer);
     return sent === null ? c.json({ error: "that pull request isn't in this review" }, 400) : c.json({ sent });
+  });
+
+  // The owner asks for Simplify or Run on one PR; Claude answers on the request's thread.
+  app.post("/actions", only("owner"), small, zValidator("json", actionRequestSchema), c => {
+    const { layer, skill } = c.req.valid("json");
+    const request = store.requestAction(layer, skill);
+    return request ? c.json(request, 201) : c.json({ error: "that pull request isn't in this review" }, 400);
   });
 
   return app;
