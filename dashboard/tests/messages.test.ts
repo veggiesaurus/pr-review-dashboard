@@ -9,7 +9,6 @@ import { Store } from "../server/store";
 import type { Message, SessionInfo } from "../shared/messages";
 import { addedLine, loaded, OWNER, rawReview, setup } from "./helpers";
 
-
 // A Claude folder and a repo laid out as Claude Code keeps them: the user's skills, the repo's, and plugins installed
 // for everyone, for another repo, and turned off.
 function claudeFolders() {
@@ -194,9 +193,7 @@ describe("notes and chat", () => {
     expect(store.messages[0]?.status).toBe("delivered");
 
     await page("/api/messages", post({ kind: "chat", text: "and this line?", anchor: addedLine }));
-    expect(frames[1]).toStartWith(
-      "[review page] chat m2 on acme/shop#12 at aaaaaaa\nabout src/slug.ts:R2@aaaaaaa | return title.trim()",
-    );
+    expect(frames[1]).toStartWith("[review page] chat m2 on acme/shop#12 at aaaaaaa\nabout src/slug.ts:R2@aaaaaaa | return title.trim()");
   });
 
   test("the session sets a thread's state, and a follow-up reopens a settled one", async () => {
@@ -224,9 +221,7 @@ describe("notes and chat", () => {
     store.addSessionSink(frame => frames.push(frame));
     frames.length = 0;
     await page("/api/messages", post({ kind: "note", text: "but the form trims already", replyTo: "m2" }));
-    expect(frames[0]).toStartWith(
-      "[review page] chat m3 on acme/shop#12 at aaaaaaa, following up on m1 (reopened)\nabout src/slug.ts:R2",
-    );
+    expect(frames[0]).toStartWith("[review page] chat m3 on acme/shop#12 at aaaaaaa, following up on m1 (reopened)\nabout src/slug.ts:R2");
     expect(store.messages[0]).toMatchObject({ state: "open", resolved: false });
     store.heard();
     expect(store.messages[2]).toMatchObject({ kind: "chat", replyTo: "m1", status: "delivered" });

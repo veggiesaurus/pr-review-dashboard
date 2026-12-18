@@ -43,7 +43,7 @@ async function serve(name, data) {
   const state = join(tmp, `${name}.json`);
   const child = spawn("bun", ["run", "server/index.ts", "--state", state, "--data", data, "--repo", join(fx, "repo"), "--static", built], {
     cwd: here,
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, PRG_GITHUB_CLIENT_ID: "test", CLAUDE_CONFIG_DIR: join(tmp, "claude") },
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: join(tmp, "claude") },
     stdio: ["ignore", "ignore", "inherit"],
   });
   const server = { child, state };

@@ -200,5 +200,4 @@ describe("permission routes", () => {
     expect(response.status).toBe(409);
     expect(await response.json()).toHaveProperty("error");
   });
-
 });
