@@ -1190,6 +1190,34 @@ try {
     ],
     ([sent, em, pre]) => sent === "Try *this* first\n\n```ts\nconst a = 1\nexport { a }\n```" && em > 0 && pre > 0,
   );
+  // Keys that land as the page redraws for the last one: the second as Send comes on, then a third with the send key right behind it.
+  await page.waitForFunction(box => box.editor.isEmpty, await followUp().last().elementHandle());
+  await followUp()
+    .last()
+    .evaluate(async box => {
+      const { editor } = box;
+      const type = text => editor.view.dispatch(editor.state.tr.insertText(text));
+      editor.commands.setCodeBlock({ language: "ts" });
+      const redrawn = new Promise(done => {
+        const watch = new MutationObserver(() => {
+          watch.disconnect();
+          type("b");
+          done();
+        });
+        watch.observe(box.closest("form"), { subtree: true, attributeFilter: ["disabled"] });
+      });
+      type("a");
+      await redrawn;
+      await new Promise(done => setTimeout(done, 200));
+      type("c");
+      const mac = navigator.platform.startsWith("Mac");
+      box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true }));
+    });
+  await check(
+    "fast typing in a code block stays in it, and is all there in what is sent",
+    async () => (await said()).at(-1)?.text,
+    text => text === "```ts\nabc\n```",
+  );
   await page.keyboard.press("Escape");
 
   // Rebuild at the top asks the session as a chat thread, which the button opens until the session settles it.
