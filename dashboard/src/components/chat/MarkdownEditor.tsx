@@ -8,6 +8,7 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Suggestion } from "@tiptap/suggestion";
 import { useEffect, useRef } from "react";
+import { flushSync } from "react-dom";
 import type { Person, Skill } from "shared/messages";
 
 import { emojiNow, loadEmoji, matchEmoji } from "src/components/chat/emoji";
@@ -250,14 +251,21 @@ export function MarkdownEditor({
     ],
     content: value,
     contentType: "markdown",
-    autofocus: autoFocus ? "end" : false,
     editorProps: {
       attributes: { class: CONTENT, role: "textbox", "aria-multiline": "true", "aria-label": label },
       handlePaste: (_view, event) => take(event.clipboardData?.files),
       handleDrop: (_view, event) => take((event as DragEvent).dataTransfer?.files),
     },
-    onUpdate: ({ editor }) => latest.current.onChange(editor.isEmpty ? "" : editor.getMarkdown()),
+    // Rendered before the next key: a render that lagged would put older text back over what was typed since, or send it.
+    onUpdate: ({ editor }) => flushSync(() => latest.current.onChange(editor.isEmpty ? "" : editor.getMarkdown())),
   });
+
+  // Not Tiptap's own autofocus: it runs on a timer, and one that fires late moves the caret from where typing has got to.
+  useEffect(() => {
+    if (autoFocus) {
+      editor?.commands.focus("end");
+    }
+  }, [editor, autoFocus]);
 
   // Text set from outside (cleared after a send, a draft put back) replaces what is shown.
   useEffect(() => {
