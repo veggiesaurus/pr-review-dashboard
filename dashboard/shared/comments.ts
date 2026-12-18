@@ -86,44 +86,4 @@ export type InlinePlace = {
   startSide?: "LEFT" | "RIGHT";
 };
 
-export const postModeSchema = z.enum(["pending", "now"]);
-export type PostMode = z.infer<typeof postModeSchema>;
-
-export const previewSchema = z.object({
-  ids: z
-    .array(z.string().regex(/^m\d{1,9}$/))
-    .min(1)
-    .max(50),
-  mode: postModeSchema,
-  summary: z.string().trim().max(4000).default(""),
-});
-
-export const postSchema = previewSchema.extend({
-  // From the preview: the post goes only if it is still exactly what was shown.
-  confirm: z.string().regex(/^[0-9a-f]{64}$/),
-  // Keep the posted drafts as notes for Claude as well.
-  keep: z.boolean().default(false),
-});
-
-export type PreviewRequest = z.input<typeof previewSchema>;
-export type PostRequest = z.input<typeof postSchema>;
-
-export type ReviewComment = InlinePlace & { id: string; body: string };
-
-export type PostPreview = {
-  login: string;
-  repo: string;
-  number: number;
-  commit: string;
-  mode: PostMode;
-  summary: string;
-  comments: ReviewComment[];
-  // Notes that can't go, with why.
-  refused: { id: string; reason: string }[];
-  // GitHub allows one pending review per person on a pull request.
-  pendingExists: boolean;
-  confirm: string;
-};
-
-export type PostResult = { posted: number; url: string | null; pending: boolean };
 export type CommentResult = { url: string | null };

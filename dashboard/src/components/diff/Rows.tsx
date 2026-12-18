@@ -35,7 +35,7 @@ export function FullRow({ id, className, grow, children }: { id?: string; classN
 export type HalfProps = {
   // null draws an empty half of a split row.
   row: HunkLine | null;
-  // The left half of a split context line, numbered in the base and not a place for notes.
+  // The left half of a split context line, numbered in the base and not a place to comment.
   old?: boolean;
   anchor?: LineAnchor | null;
   tone?: "moved" | "noise" | null;
@@ -51,7 +51,7 @@ export type HalfProps = {
   right?: boolean;
 };
 
-// One side of one line: its number (where notes start), its sign and its code.
+// One side of one line: its number (where a comment starts), its sign and its code.
 export function Half({ row, old, anchor, tone, segments, marks, fresh, selected, threaded, changed, right }: HalfProps) {
   const { layer, file, split, tells, local } = useDiff();
   if (!row) {
@@ -96,8 +96,8 @@ export function Half({ row, old, anchor, tone, segments, marks, fresh, selected,
             type="button"
             data-note=""
             onClick={() => openComposer(anchor)}
-            title="Add to notes, or ask Claude about this line"
-            aria-label={`Note on line ${number}`}
+            title="Ask Claude or comment on GitHub about this line"
+            aria-label={`Comment on line ${number}`}
             className={cn(
               "absolute top-0.5 grid size-4 cursor-pointer place-items-center rounded-[4px] bg-primary text-primary-foreground opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100",
               edit ? "left-[1.25rem]" : "left-3",

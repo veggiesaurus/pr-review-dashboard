@@ -28,9 +28,7 @@ export function RebuildButton() {
         <button
           type="button"
           onClick={() =>
-            running
-              ? openThread(running.root.id)
-              : add.mutate({ kind: "chat", text: ASK }, { onSuccess: message => openThread(message.id) })
+            running ? openThread(running.root.id) : add.mutate({ text: ASK }, { onSuccess: message => openThread(message.id) })
           }
           disabled={add.isPending}
           aria-label={label}

@@ -20,9 +20,9 @@ test("a frame goes again until the session is heard from, through a dropped sock
   const db = openDb();
   const store = new Store(review, { db });
   const first = listen(store);
-  store.addUserMessage({ kind: "chat", text: "one" }, null);
+  store.addUserMessage({ text: "one" }, null);
   store.heard(1);
-  store.addUserMessage({ kind: "chat", text: "two" }, null);
+  store.addUserMessage({ text: "two" }, null);
   store.tell("[review page] the checks went red");
   first.stop();
   expect(store.messages.map(m => m.status)).toEqual(["delivered", "sent"]);
@@ -44,7 +44,7 @@ test("a thread left as being worked on is offered again to the next session, and
   const db = openDb();
   const store = new Store(review, { db });
   const first = listen(store);
-  store.addUserMessage({ kind: "chat", text: "why trim here?", anchor: { ...addedLine, kind: "line", side: "R" } }, null);
+  store.addUserMessage({ text: "why trim here?", anchor: { ...addedLine, kind: "line", side: "R" } }, null);
   store.heard();
   store.addReply({ replyTo: "m1", state: "working" });
   first.stop();
@@ -110,10 +110,10 @@ function waking() {
 
 test("a lapsed listener with messages waiting wakes the session once", async () => {
   const { store, calls } = waking();
-  store.addUserMessage({ kind: "chat", text: "one" }, null);
+  store.addUserMessage({ text: "one" }, null);
   await sleep(40);
   expect(calls).toEqual([1]);
-  store.addUserMessage({ kind: "chat", text: "two" }, null);
+  store.addUserMessage({ text: "two" }, null);
   await sleep(40);
   expect(calls).toEqual([1]);
 });
@@ -127,7 +127,7 @@ test("nothing listening and nothing waiting doesn't wake the session", async () 
 
 test("a listener arriving resets the wake", async () => {
   const { store, calls } = waking();
-  store.addUserMessage({ kind: "chat", text: "one" }, null);
+  store.addUserMessage({ text: "one" }, null);
   const first = listen(store);
   await sleep(40);
   expect(calls).toEqual([]);
@@ -135,7 +135,7 @@ test("a listener arriving resets the wake", async () => {
   await sleep(40);
   expect(calls).toHaveLength(1);
   listen(store).stop();
-  store.addUserMessage({ kind: "chat", text: "two" }, null);
+  store.addUserMessage({ text: "two" }, null);
   await sleep(40);
   expect(calls).toHaveLength(2);
 });
@@ -144,10 +144,10 @@ test("a long-poll arriving cancels a pending wake, so the next message waits its
   const { review } = setup();
   const calls: number[] = [];
   const store = new Store(review, { wake: n => calls.push(n), wakeMs: 100 });
-  store.addUserMessage({ kind: "chat", text: "one" }, null);
+  store.addUserMessage({ text: "one" }, null);
   await sleep(50);
   await store.wait(new AbortController().signal);
-  store.addUserMessage({ kind: "chat", text: "two" }, null);
+  store.addUserMessage({ text: "two" }, null);
   await sleep(80);
   expect(calls).toEqual([]);
   await sleep(80);
@@ -163,7 +163,7 @@ test("a long-poll dropped before it arrives isn't a listener, so the next messag
   const said = store.wait(gone.signal);
   expect(store.listening).toBe(false);
   expect(await said).toBe("");
-  store.addUserMessage({ kind: "chat", text: "one" }, null);
+  store.addUserMessage({ text: "one" }, null);
   await sleep(60);
   expect(calls).toEqual([1]);
 });
@@ -171,7 +171,7 @@ test("a long-poll dropped before it arrives isn't a listener, so the next messag
 test("frames kept from before a restart wake the session when nobody listens", async () => {
   const { review } = setup();
   const db = openDb();
-  new Store(review, { db }).addUserMessage({ kind: "chat", text: "one" }, null);
+  new Store(review, { db }).addUserMessage({ text: "one" }, null);
   const calls: number[] = [];
   new Store(review, { db, wake: n => calls.push(n), wakeMs: 20 });
   await sleep(40);

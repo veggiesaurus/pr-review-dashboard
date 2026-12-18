@@ -20,9 +20,6 @@ export function errorText(error: unknown, fallback = "That didn't work. Try agai
 
 export const useAddMessage = () => useMessagesMutation((message: NewMessage) => api.post("messages", { json: message }).json<Message>());
 
-export const useEditDraft = () =>
-  useMessagesMutation(({ id, text }: { id: string; text: string }) => api.patch(`messages/${id}`, { json: { text } }).json<Message>());
-
 export const useArchiveThread = () =>
   useMessagesMutation(({ id, ...body }: { id: string; archived: boolean; reason?: DismissReason }) =>
     api.post(`messages/${id}/archive`, { json: body }).json<Message>(),
@@ -50,9 +47,3 @@ export const useFixRecommended = () =>
   useMessagesMutation(({ n, layer }: { n: number; layer?: number }) =>
     api.post(`reviews/${n}/fix`, { json: layer === undefined ? {} : { layer } }).json<{ sent: number }>(),
   );
-
-export const useFixOpenNotes = () => useMessagesMutation<void, { sent: number }>(() => api.post("messages/fix").json());
-
-export const useDeleteDraft = () => useMessagesMutation((id: string) => api.delete(`messages/${id}`).json());
-
-export const useSendDrafts = () => useMessagesMutation<void, { sent: number; listening: boolean }>(() => api.post("messages/send").json());

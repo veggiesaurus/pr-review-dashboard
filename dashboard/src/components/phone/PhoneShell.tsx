@@ -533,7 +533,7 @@ export function PhoneShell({ layer }: { layer: number }) {
   const stacked = Boolean(useReview().data?.stack);
   const tab = useViewStore(state => state.tab);
   const setTab = useViewStore(state => state.setTab);
-  const { chatOpen, drawer, focus, setChatOpen, openDrawer } = useChatStore();
+  const { chatOpen, focus, setChatOpen, openChat } = useChatStore();
   const anchor = useViewStore(state => state.anchor);
   useClaudeHistory();
   const { prompting, permissions } = useClaudeStatus(useChatStore(state => state.connected));
@@ -545,7 +545,7 @@ export function PhoneShell({ layer }: { layer: number }) {
   }
   const about = focus === null ? "" : focus.kind === "thread" ? focus.id : anchorKey(focus.anchor);
   // PhoneChanges keeps its own, by section and file.
-  const name = place === "changes" ? null : place === "claude" ? `claude/${drawer}/${about}` : formatHash(layer, "overview");
+  const name = place === "changes" ? null : place === "claude" ? `claude/${about}` : formatHash(layer, "overview");
   useKeptScroll(name);
   useLayoutEffect(() => {
     if (name !== null) {
@@ -556,7 +556,7 @@ export function PhoneShell({ layer }: { layer: number }) {
   if (!shown) {
     return null;
   }
-  const open = threads.filter(t => t.root.status !== "draft" && !t.root.resolved).length;
+  const open = threads.filter(t => !t.root.resolved).length;
   return (
     <div className="flex min-h-dvh flex-col">
       {/* The title would only ever show cut short here, and the Overview leads with it in full. */}
@@ -611,7 +611,7 @@ export function PhoneShell({ layer }: { layer: number }) {
           >
             Changes
           </Place>
-          <Place on={place === "claude"} onClick={() => openDrawer("chat")}>
+          <Place on={place === "claude"} onClick={openChat}>
             Claude{open ? ` (${open})` : ""}
             {yours.length > 0 && <span className="ml-1 inline-block size-2 rounded-full bg-primary" />}
           </Place>

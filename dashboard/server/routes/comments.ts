@@ -6,23 +6,18 @@ import {
   type CommentsResponse,
   type IssueOption,
   lineCommentSchema,
-  type PostPreview,
-  postSchema,
-  previewSchema,
   reactSchema,
   resolveSchema,
   threadReplySchema,
 } from "../../shared/comments";
 import type { AppDeps } from "../app";
 import {
-  buildPreview,
   commentsFrame,
   githubLogin,
   inlinePlace,
   lineCommentBody,
   postLineComment,
   postReply,
-  postReview,
   readIssueList,
   readThreads,
   repoOf,
@@ -165,76 +160,6 @@ export function commentsRoutes(deps: AppDeps) {
       return c.json({ error: "no picture" }, 404);
     }
     return c.body(avatar.bytes, 200, avatarHeaders(avatar));
-  });
-
-  // What would be posted, worked out from the notes on the server, with the login it would go under.
-  const preview = async (layerParam: string, request: { ids: string[]; mode: "pending" | "now"; summary: string }) => {
-    const layer = findLayer(deps.review, layerParam);
-    if (!layer?.meta.number) {
-      return { status: 404 as const, error: "this layer has no pull request" };
-    }
-    const [login, read] = await Promise.all([githubLogin(runner, deps.repo), threadsOf(layer.id, true) as Promise<ThreadsRead>]);
-    if (!login) {
-      return { status: 502 as const, error: "gh didn't say who is logged in. Run gh auth status in a terminal." };
-    }
-    if (read.error) {
-      return { status: 502 as const, error: `GitHub didn't answer: ${read.error}` };
-    }
-    const notes = deps.store.messages;
-    const built = buildPreview(deps.review, layer, id => notes.find(m => m.id === id), request, {
-      login,
-      head: read.head,
-      pendingReviews: read.pendingReviews,
-    });
-    return typeof built === "string" ? { status: 409 as const, error: built } : { status: 200 as const, preview: built };
-  };
-
-  app.post("/layers/:layer/comments/preview", only("owner"), small, zValidator("json", previewSchema), async c => {
-    if (!deps.githubComments) {
-      return c.json({ error: OFF }, 403);
-    }
-    const result = await preview(c.req.param("layer"), c.req.valid("json"));
-    return result.status === 200 ? c.json(result.preview) : c.json({ error: result.error }, result.status);
-  });
-
-  app.post("/layers/:layer/comments/post", only("owner"), small, zValidator("json", postSchema), async c => {
-    if (!deps.githubComments) {
-      return c.json({ error: OFF }, 403);
-    }
-    if (posting) {
-      return c.json({ error: "Already posting a review." }, 409);
-    }
-    posting = true;
-    try {
-      const request = c.req.valid("json");
-      const result = await preview(c.req.param("layer"), request);
-      if (result.status !== 200) {
-        return c.json({ error: result.error }, result.status);
-      }
-      const shown: PostPreview = result.preview;
-      if (shown.confirm !== request.confirm) {
-        return c.json({ error: "What would be posted has changed since you looked. Check it again." }, 409);
-      }
-      if (shown.comments.length === 0) {
-        return c.json({ error: "None of these notes can go on GitHub." }, 400);
-      }
-      if (shown.mode === "pending" && shown.pendingExists) {
-        return c.json({ error: "You already have a pending review on this pull request. Submit or discard it on GitHub first." }, 409);
-      }
-      const posted = await postReview(runner, deps.repo, shown);
-      if (!posted.ok) {
-        return c.json({ error: `GitHub refused it: ${posted.error}` }, 502);
-      }
-      deps.store.markPosted(
-        shown.comments.map(comment => comment.id),
-        { at: new Date().toISOString(), pending: shown.mode === "pending", url: posted.url },
-        request.keep,
-      );
-      cache.delete(Number(c.req.param("layer")));
-      return c.json({ posted: shown.comments.length, url: posted.url, pending: shown.mode === "pending" });
-    } finally {
-      posting = false;
-    }
   });
 
   // The posting routes below are the owner's, each one click on the page: one comment, reply or resolve at a time.

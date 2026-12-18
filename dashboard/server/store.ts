@@ -18,7 +18,6 @@ import {
   settled,
   type ThreadEvent,
 } from "../shared/messages";
-import { noteOrder } from "../shared/order";
 import {
   DISMISS_TEXT,
   type DismissReason,
@@ -35,15 +34,13 @@ import {
 } from "../shared/reviews";
 import { prKey, TICK_PREFIX } from "../shared/ticks";
 import { awaitsTry, TRY_TEXT } from "../shared/tries";
-import { leftOpen, openNote } from "../shared/turn";
+import { leftOpen } from "../shared/turn";
 import { findingAnchor, reanchor, resolveAnchor } from "./anchors";
 import { openDb } from "./db";
 import {
   branchRule,
   chatFrame,
   fixFrames,
-  fixNotesFrames,
-  notesFrames,
   recheckFrames,
   recheckThreadFrames,
   reviewFrame,
@@ -63,8 +60,6 @@ const STATE_NOTES: Partial<Record<NoteState, string>> = { done: "Marked done", d
 
 // What a thread has to be about for a new head to be able to deal with it: something in the change itself.
 const ON_THE_CHANGE: AnchorKind[] = ["line", "hunk", "file", "section", "tell", "annotation", "claim"];
-
-const isDraft = (message: Message) => message.status === "draft";
 
 // The review as the session's frames name it, as the skill's page does.
 function scopeOf(review: Review) {
@@ -258,14 +253,13 @@ export class Store {
 
   addUserMessage(input: NewMessage, author: Person | null): Message | null {
     const parent = input.replyTo ? this.root(input.replyTo) : undefined;
-    if (parent === null || parent?.status === "draft") {
+    if (parent === null) {
       return null;
     }
     const anchor = parent ? parent.anchor : resolveAnchor(this.review, input.anchor ?? { kind: "general" });
     if (anchor === null) {
       return null;
     }
-    const kind = parent ? "chat" : input.kind;
     // A follow-up goes at once, and reopens a thread the session had settled.
     const reopened = parent !== undefined && settled(parent.state);
     if (parent && reopened) {
@@ -283,35 +277,32 @@ export class Store {
       {
         from: "user",
         ...(author && { author }),
-        kind,
+        kind: "chat",
         text: input.text,
         anchor,
         replyTo: parent?.id,
-        status: kind === "note" ? "draft" : "sent",
+        status: "sent",
         state: "open",
         resolved: false,
-        ...(kind === "note" && input.intent && { intent: input.intent }),
         ...(input.images?.length && { images: input.images }),
         ...(head && { head }),
         at: new Date().toISOString(),
       },
       parent,
     );
-    if (kind === "chat") {
-      this.deliver(
-        [
-          chatFrame(
-            message,
-            scopeOf(this.review),
-            reopened,
-            this.findingOf(message),
-            this.options.attachments,
-            this.branchRuleFor([this.findingOf(message)]),
-          ),
-        ],
-        [message.id],
-      );
-    }
+    this.deliver(
+      [
+        chatFrame(
+          message,
+          scopeOf(this.review),
+          reopened,
+          this.findingOf(message),
+          this.options.attachments,
+          this.branchRuleFor([this.findingOf(message)]),
+        ),
+      ],
+      [message.id],
+    );
     this.notify("messages");
     return message;
   }
@@ -563,7 +554,7 @@ export class Store {
   // The user says a review missed what a thread of the page's flags on the code.
   missThread(id: string): Miss | "not code" | "no review" | null {
     const thread = this.root(id);
-    if (!thread || thread.status === "draft" || thread.from !== "user" || thread.review || thread.suggest) {
+    if (!thread || thread.from !== "user" || thread.review || thread.suggest) {
       return null;
     }
     const layer = this.layerOf(thread.anchor);
@@ -852,48 +843,12 @@ export class Store {
     return this.messages.filter(m => m.replyTo === root.id);
   }
 
-  // The user asks for every note left open to be fixed; they go to the session in one frame.
-  fixOpenNotes() {
-    const notes = this.messages
-      .filter(m => !m.replyTo && openNote(m, this.repliesTo(m)))
-      .sort(this.pageOrder())
-      .map(note => ({ note, last: this.repliesTo(note).findLast(m => m.from === "claude") }));
-    if (notes.length > 0) {
-      const at = new Date().toISOString();
-      const asks = notes.map(({ note }) =>
-        this.insert(
-          {
-            from: "user",
-            kind: "chat",
-            text: "Fix this.",
-            anchor: note.anchor,
-            replyTo: note.id,
-            status: "sent",
-            state: "open",
-            resolved: false,
-            at,
-          },
-          note,
-        ),
-      );
-      this.deliver(
-        fixNotesFrames(notes, scopeOf(this.review)),
-        asks.map(ask => ask.id),
-      );
-      this.notify("messages");
-    }
-    return notes.length;
-  }
-
   // The frames that ask the session for what one message of the user's wants.
   private framesFor(ask: Message) {
     if (ask.kind === "post") {
       return [];
     }
     const scope = scopeOf(this.review);
-    if (ask.batch !== undefined) {
-      return notesFrames([ask], ask.batch, scope, this.options.attachments);
-    }
     if (ask.suggest && !ask.replyTo) {
       return this.suggestFramesFor(ask, ask.suggest.repo);
     }
@@ -926,17 +881,6 @@ export class Store {
     return thread?.from === "claude" && thread.review ? thread : undefined;
   }
 
-  editDraft(id: string, text: string) {
-    const draft = this.messages.find(m => m.id === id && isDraft(m));
-    if (!draft) {
-      return null;
-    }
-    draft.text = text;
-    draft.edited = new Date().toISOString();
-    this.notify("messages");
-    return draft;
-  }
-
   // Reviewed ticks for this review's PRs. They are kept by PR, so the same PR in another review shows them too.
   // Keys an older review kept for a guest carry the guest's id in front, so they match no scope and stay unread.
   ticksFor(): string[] {
@@ -967,7 +911,7 @@ export class Store {
   // The thread has been on the user's screen, so nothing in it so far is news to them.
   markSeen(id: string) {
     const thread = this.root(id);
-    if (!thread || thread.status === "draft") {
+    if (!thread) {
       return null;
     }
     thread.seen = this.messages.findLast(m => m.id === thread.id || m.replyTo === thread.id)?.id;
@@ -977,7 +921,7 @@ export class Store {
 
   setArchived(id: string, archived: boolean, reason?: DismissReason) {
     const thread = this.root(id);
-    if (!thread || thread.status === "draft") {
+    if (!thread) {
       return null;
     }
     thread.archived = archived || undefined;
@@ -989,33 +933,6 @@ export class Store {
     }
     this.notify("messages");
     return thread;
-  }
-
-  deleteDraft(id: string) {
-    const before = this.messages.length;
-    this.messages = this.messages.filter(m => !(m.id === id && isDraft(m)));
-    this.notify("messages");
-    return this.messages.length < before;
-  }
-
-  sendDrafts() {
-    const drafts = this.messages.filter(isDraft).sort(this.pageOrder());
-    if (drafts.length > 0) {
-      const last = this.db.query<{ batch: number | null }, []>("select max(body ->> '$.batch') as batch from messages").get();
-      const batch = (last?.batch ?? 0) + 1;
-      const at = new Date().toISOString();
-      for (const draft of drafts) {
-        draft.status = "sent";
-        draft.batch = batch;
-        draft.sentAt = at;
-      }
-      this.deliver(
-        notesFrames(drafts, batch, scopeOf(this.review), this.options.attachments),
-        drafts.map(d => d.id),
-      );
-      this.notify("messages");
-    }
-    return drafts.length;
   }
 
   // Text adds Claude's message to the thread; a state (or the older resolved flag) says what it did with it.
@@ -1036,7 +953,7 @@ export class Store {
       message = this.insert(
         {
           from: "claude",
-          kind: parent?.kind === "note" ? "note" : "chat",
+          kind: "chat",
           text: reply.text,
           anchor: parent?.anchor ?? { kind: "general", label: null, detail: null, path: null, code: null, loc: null, match: null },
           replyTo: parent?.id,
@@ -1063,25 +980,6 @@ export class Store {
     }
     this.notify("messages");
     return { message, thread: parent ?? null };
-  }
-
-  markPosted(ids: string[], posted: NonNullable<Message["posted"]>, keep: boolean) {
-    for (const id of ids) {
-      const note = this.find(id);
-      if (note) {
-        note.posted = posted;
-      }
-    }
-    if (!keep) {
-      this.messages = this.messages.filter(m => !(ids.includes(m.id) && m.status === "draft"));
-    }
-    this.notify("messages");
-  }
-
-  // As the skill's page sends notes, in the order the page draws them; the page's own list and Copy notes agree.
-  private pageOrder() {
-    const order = noteOrder(this.review.response.layers);
-    return (a: Message, b: Message) => order(a.anchor, b.anchor) || Number(a.id.slice(1)) - Number(b.id.slice(1));
   }
 
   // Kept short: the last hundred are what a thread shows.
@@ -1293,7 +1191,8 @@ export class Store {
         quiz.add(m.id);
       }
     }
-    this.messages = this.messages.filter(m => !quiz.has(m.id));
+    // So are notes: a draft never sent stays in the database, unread, and goes nowhere.
+    this.messages = this.messages.filter(m => !quiz.has(m.id) && (m.status as string) !== "draft");
     for (const message of this.messages) {
       this.written.set(message.id, JSON.stringify(message));
     }

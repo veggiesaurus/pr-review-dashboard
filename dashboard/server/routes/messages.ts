@@ -6,7 +6,6 @@ import {
   activitySchema,
   archiveSchema,
   attentionSchema,
-  editSchema,
   newMessageSchema,
   replySchema,
   type Skill,
@@ -49,16 +48,6 @@ export function messagesRoutes(deps: AppDeps) {
     return message ? c.json(message, 201) : c.json({ error: "that anchor or message isn't in this review" }, 400);
   });
 
-  app.post("/messages/send", only("owner"), c => c.json({ sent: store.sendDrafts(), listening: store.listening }));
-
-  // The user asks for every note left open to be fixed.
-  app.post("/messages/fix", only("owner"), c => c.json({ sent: store.fixOpenNotes() }));
-
-  app.patch("/messages/:id", only("owner"), small, zValidator("json", editSchema), c => {
-    const draft = store.editDraft(c.req.param("id"), c.req.valid("json").text);
-    return draft ? c.json(draft) : c.json({ error: "no such draft" }, 404);
-  });
-
   app.post("/messages/:id/archive", only("owner"), small, zValidator("json", archiveSchema), c => {
     const { archived, reason } = c.req.valid("json");
     const thread = store.setArchived(c.req.param("id"), archived, reason);
@@ -69,10 +58,6 @@ export function messagesRoutes(deps: AppDeps) {
     const thread = store.markSeen(c.req.param("id"));
     return thread ? c.json(thread) : c.json({ error: "no such thread" }, 404);
   });
-
-  app.delete("/messages/:id", only("owner"), c =>
-    store.deleteDraft(c.req.param("id")) ? c.json({ ok: true }) : c.json({ error: "no such draft" }, 404),
-  );
 
   // 201 with Claude's message when there is text, else 200 with the thread whose state changed.
   app.post("/replies", only("session"), small, zValidator("json", replySchema), c => {

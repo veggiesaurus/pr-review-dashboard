@@ -48,7 +48,7 @@ Hand over the link with the section titles, the line breakdown, one line per dis
 
 ## The dashboard
 
-`DASHBOARD` is the plugin's `dashboard/` folder, two levels above this skill's folder. When it is there and `bun` is installed, serve the review from it instead of rendering and publishing. Threads, chat and reviewed ticks are then kept between builds, the user's notes and questions arrive here as they send them, and your answers show in their threads. Read `DASHBOARD/SESSION.md` before starting and follow it; in short:
+`DASHBOARD` is the plugin's `dashboard/` folder, two levels above this skill's folder. When it is there and `bun` is installed, serve the review from it instead of rendering and publishing. Threads, chat and reviewed ticks are then kept between builds, the user's messages arrive here as they send them, and your answers show in their threads. Read `DASHBOARD/SESSION.md` before starting and follow it; in short:
 
 1. The first time, run `bun install` then `bun run build` in `DASHBOARD`.
 2. Start it in the background from `DASHBOARD`, after `mkdir -m 700 -p ~/.cache/prg`: `bun run server/index.ts --state ~/.cache/prg/<repo>-<n>.json --data WORK --repo PATH`. It runs `render.py` itself, so `WORK` needs only its `guide.json`. For a stack, give it `STACK` once the stack check is done, in place of that section's steps 4 and 5.

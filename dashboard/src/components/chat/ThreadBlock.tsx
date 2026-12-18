@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronRight, ExternalLink, Pencil, Reply, RotateCcw, SmilePlus, Trash2 } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ExternalLink, Reply, RotateCcw, SmilePlus } from "lucide-react";
 import { type FormEvent, Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { GithubComment, GithubThread } from "shared/comments";
 import type { Anchor, Message, NoteState } from "shared/messages";
@@ -7,7 +7,6 @@ import { REACTION_EMOJI, REACTIONS, type ReactionContent } from "shared/reaction
 import { DISMISS_REASONS, DISMISS_TEXT, fixable, standing } from "shared/reviews";
 
 import { draftText, replyKey, saveDraftText } from "src/components/chat/chat.store";
-import { IntentBadge } from "src/components/chat/Intent";
 import { MarkdownEditor } from "src/components/chat/MarkdownEditor";
 import { oneLine, STATE_TEXT, STATE_TONE } from "src/components/chat/notes";
 import { MissBadge, MissButton, RateFinding } from "src/components/chat/Rating";
@@ -28,7 +27,7 @@ import { Button } from "src/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "src/components/ui/dropdown-menu";
 import { useComments, useReactOnGithub, useReplyOnGithub, useResolveOnGithub } from "src/queries/comments.query";
 import { useMe } from "src/queries/me.query";
-import { errorText, useAddMessage, useArchiveThread, useDeleteDraft, useEditDraft, useMarkSeen } from "src/queries/messages.mutation";
+import { errorText, useAddMessage, useArchiveThread, useMarkSeen } from "src/queries/messages.mutation";
 import { useSession } from "src/queries/messages.query";
 import { useLayer } from "src/queries/review.query";
 import { useViewStore } from "src/store/view.store";
@@ -127,103 +126,9 @@ function Working({ thread, waiting }: { thread: string; waiting: Message | null 
   );
 }
 
-function Posted({ message }: { message: Message }) {
-  if (!message.posted) {
-    return null;
-  }
-  const text = message.posted.pending ? "On GitHub, pending" : "On GitHub";
-  return message.posted.url ? (
-    <a href={message.posted.url} target="_blank" rel="noreferrer" className="inline-flex">
-      <Badge tone="outline">
-        {text} <ExternalLink />
-      </Badge>
-    </a>
-  ) : (
-    <Badge tone="outline">{text}</Badge>
-  );
-}
-
-// A draft's text in a box, saved with Save; Escape or Cancel leaves it as it was.
-export function DraftEditor({ message, onDone }: { message: Message; onDone: () => void }) {
-  const [text, setText] = useState(message.text);
-  const edit = useEditDraft();
-  const save = () => {
-    if (text.trim() === message.text.trim()) {
-      onDone();
-    } else if (text.trim()) {
-      edit.mutate({ id: message.id, text }, { onSuccess: onDone });
-    }
-  };
-  return (
-    <div className="grid gap-2">
-      <MarkdownEditor
-        autoFocus
-        value={text}
-        onChange={setText}
-        onSend={save}
-        onEscape={onDone}
-        sendKey="mod-enter"
-        label="Edit note"
-        placeholder=""
-        className="[&_.ProseMirror]:min-h-16"
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" onClick={save} disabled={!text.trim() || edit.isPending}>
-          Save
-        </Button>
-        <Button size="sm" variant="ghost" onClick={onDone}>
-          Cancel
-        </Button>
-        {edit.isError && <span className="text-danger text-sm">{errorText(edit.error, "That didn't save.")}</span>}
-      </div>
-    </div>
-  );
-}
-
 // The PR a message's links resolve in: its own, else the one on screen.
 export const layerOf = (message: Message, shown: number | null) =>
   "layer" in message.anchor && message.anchor.layer !== undefined ? message.anchor.layer : (shown ?? 0);
-
-// A note not sent yet, under its line as the skill's page shows one: the text, then Edit and Delete.
-export function DraftNote({ message }: { message: Message }) {
-  const shown = useViewStore(state => state.layer);
-  const [editing, setEditing] = useState(false);
-  const remove = useDeleteDraft();
-  return (
-    <div id={`t-${message.id}`} className="grid gap-1.5 border-l-2 border-l-warning bg-card px-3 py-2.5 font-sans">
-      <div className="flex items-center gap-2 text-xs">
-        <Badge tone="warning" title="Kept until you send your notes">
-          Draft note
-        </Badge>
-        <IntentBadge message={message} />
-        <Posted message={message} />
-        {!editing && (
-          <span className="ml-auto flex items-center">
-            <Button size="icon" variant="ghost" aria-label="Edit" title="Edit" onClick={() => setEditing(true)}>
-              <Pencil />
-            </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="hover:text-danger"
-              aria-label="Delete"
-              title="Delete"
-              onClick={() => remove.mutate(message.id)}
-            >
-              <Trash2 />
-            </Button>
-          </span>
-        )}
-      </div>
-      {editing ? (
-        <DraftEditor message={message} onDone={() => setEditing(false)} />
-      ) : (
-        <MessageText text={message.text} layer={layerOf(message, shown)} />
-      )}
-      <Screenshots ids={message.images} />
-    </div>
-  );
-}
 
 export function Bubble({ message }: { message: Message }) {
   const shown = useViewStore(state => state.layer);
@@ -285,7 +190,7 @@ export function ReplyBox({
     event?.preventDefault();
     if (text.trim() && !add.isPending && !shots.uploading) {
       add.mutate(
-        { kind: "chat", text, replyTo, anchor, ...(shots.images.length && { images: shots.images }) },
+        { text, replyTo, anchor, ...(shots.images.length && { images: shots.images }) },
         {
           onSuccess: () => {
             update("");
@@ -355,9 +260,6 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
     setWasResolved(root.resolved);
     setOpen(!root.resolved || typing());
   }
-  if (root.status === "draft") {
-    return <DraftNote message={root} />;
-  }
   const answer = replies.findLast(m => m.from === "claude");
   const Toggle = open ? ChevronDown : ChevronRight;
   const entries = timeline(root, replies);
@@ -395,7 +297,7 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
           {finding
             ? `Finding from review ${root.review?.n}`
             : root.kind === "note"
-              ? `Note to Claude${root.batch ? `, batch ${root.batch}` : ""}`
+              ? "Note to Claude"
               : root.kind === "post"
                 ? "Post"
                 : "Chat with Claude"}
@@ -403,7 +305,6 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
             ? `, lines ${root.anchor.line} to ${root.anchor.endLine}`
             : ""}
         </button>
-        <IntentBadge message={root} />
         <SeverityBadge message={root} />
         {finding && root.review?.recommended && !root.resolved && !gone && <Badge tone="primary">Act on this</Badge>}
         <StateBadge state={root.state} />
@@ -411,7 +312,6 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
         {finding && <FindingBadges message={root} />}
         {onCode && <MissBadge source={root.id} />}
         <Delivery message={root} />
-        <Posted message={root} />
         {replies.length > 0 && !open && (
           <span className="text-muted-foreground">
             {replies.length} {replies.length === 1 ? "reply" : "replies"}
@@ -442,19 +342,13 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
               </div>
             );
           })}
-          {asking && (
-            <Ask message={asking} pending={add.isPending} onAnswer={text => add.mutate({ kind: "chat", text, replyTo: root.id })} />
-          )}
+          {asking && <Ask message={asking} pending={add.isPending} onAnswer={text => add.mutate({ text, replyTo: root.id })} />}
           {asking && add.isError && <span className="text-danger text-sm">{errorText(add.error, "That didn't go through.")}</span>}
           {!(live && "steps" in (entries.at(-1) ?? {})) && <Working thread={root.id} waiting={awaited(root, replies)} />}
           {(fixing || !replying || finding) && (
             <div className="flex flex-wrap items-center gap-2">
               {fixing && (
-                <Button
-                  size="sm"
-                  disabled={add.isPending}
-                  onClick={() => add.mutate({ kind: "chat", text: "Fix this.", replyTo: root.id })}
-                >
+                <Button size="sm" disabled={add.isPending} onClick={() => add.mutate({ text: "Fix this.", replyTo: root.id })}>
                   Fix this
                 </Button>
               )}
@@ -670,7 +564,7 @@ function GithubReplyBox({
   };
   const toClaude = () => {
     if (ask && text.trim() && !busy) {
-      add.mutate({ kind: "chat", text: quoteThread(thread) + text, anchor: ask }, { onSuccess: done });
+      add.mutate({ text: quoteThread(thread) + text, anchor: ask }, { onSuccess: done });
     }
   };
   const post = () => {

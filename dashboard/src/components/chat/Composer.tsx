@@ -61,7 +61,7 @@ export function Composer({
   };
   const toClaude = () => {
     if (!blocked) {
-      add.mutate({ kind: "chat", text, anchor, ...(shots.images.length && { images: shots.images }) }, { onSuccess: done });
+      add.mutate({ text, anchor, ...(shots.images.length && { images: shots.images }) }, { onSuccess: done });
     }
   };
   const comment = () => {

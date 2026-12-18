@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-import { NOTE_INTENTS, type NoteIntent } from "./intents";
 import {
   DISMISS_REASONS,
   type DismissReason,
@@ -115,14 +114,14 @@ export type Message = {
   from: "user" | "claude";
   // On a user's message: their GitHub account, set by the server when gh could read it.
   author?: Person;
-  // A note is held as a draft until the batch is sent; chat goes at once. A post is a message people left for each
-  // other on a review shared before sharing was taken out: it still shows, and never goes to Claude.
+  // What the user says goes to Claude at once. A note was held as a draft and sent in a batch, and a post was left
+  // for other people on a shared review; both were taken out, and what was sent of them still shows as a thread.
   kind: "chat" | "note" | "post";
   text: string;
   // A reply and a follow-up carry their thread's anchor.
   anchor: ResolvedAnchor;
   replyTo?: string;
-  status: "draft" | "sent" | "delivered";
+  status: "sent" | "delivered";
   // Kept on a thread's first message.
   state: NoteState;
   resolved: boolean;
@@ -159,8 +158,6 @@ export type Message = {
   };
   // On the user's ask for REVIEW.md changes: the repo they are for.
   suggest?: { repo: string };
-  // On a note, when the user said what it asks for.
-  intent?: NoteIntent;
   // Screenshots the user or Claude attached, by id under GET /api/attachments/<id>.
   images?: string[];
   // On the owner's request for one of Claude Code's built-in skills on a PR (Simplify, Run): which, and the head then.
@@ -172,13 +169,7 @@ export type Message = {
   checks?: Check[];
   // On a thread a person started about the change: the head it was last looked at against.
   head?: string;
-  // Which send took this note, from 1, and when.
-  batch?: number;
-  sentAt?: string;
-  // Put on the pull request as a review comment; pending until submitted on GitHub.
-  posted?: { at: string; pending: boolean; url: string | null };
   at: string;
-  edited?: string;
 };
 
 // A screenshot kept on the server: its content's sha256 and its type.
@@ -186,18 +177,16 @@ export const IMAGE_TYPES = { png: "image/png", jpg: "image/jpeg", webp: "image/w
 export const IMAGE_ID = new RegExp(`^[0-9a-f]{64}\\.(?:${Object.keys(IMAGE_TYPES).join("|")})$`);
 
 export const newMessageSchema = z.object({
-  kind: z.enum(["chat", "note"]),
+  // Only chat: notes and posts were taken out, and a page from before them is told so rather than sending at once.
+  kind: z.literal("chat").optional(),
   // The editor stops at 4,000 characters; its markdown escapes can make the stored text longer.
   text: z.string().trim().min(1).max(8000),
   // Left out means general; ignored on a follow-up, which takes its thread's.
   anchor: anchorSchema.optional(),
   replyTo: messageId.optional(),
-  // Kept on a note only.
-  intent: z.enum(NOTE_INTENTS).optional(),
   images: z.array(z.string().regex(IMAGE_ID)).max(6).optional(),
 });
 
-export const editSchema = z.object({ text: z.string().trim().min(1).max(8000) });
 // reason says why a review finding is being put away.
 export const archiveSchema = z.object({ archived: z.boolean(), reason: z.enum(DISMISS_REASONS).optional() });
 // One PR by its layer, or with stack the whole stack, which the session reviews with the skill's --stack.

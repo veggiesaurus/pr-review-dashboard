@@ -13,22 +13,13 @@ type ChatState = {
   // Whether the page's socket to the server is up, which the panel and its button both show.
   connected: boolean;
   setConnected: (connected: boolean) => void;
-  drawer: "chat" | "notes";
   focus: Focus;
-  // Drafts copied for pasting into the session, by id with the text copied, until cleared.
-  copied: Record<string, string>;
-  // Notes picked to post to GitHub.
-  picked: string[];
   openComposer: (anchor: Anchor) => void;
   closeComposer: () => void;
   setChatOpen: (open: boolean) => void;
-  openDrawer: (drawer: "chat" | "notes") => void;
+  openChat: () => void;
   setFocus: (focus: Focus) => void;
   openThread: (id: string) => void;
-  markCopied: (notes: { id: string; text: string }[]) => void;
-  clearCopied: () => void;
-  togglePicked: (id: string) => void;
-  setPicked: (ids: string[]) => void;
 };
 
 const COMPOSER_KEY = "prg:composer";
@@ -79,7 +70,7 @@ const KINDS: AnchorKind[] = [
 ];
 
 // The composer that was open with something typed in it, reopened after a reload. The server checks the anchor
-// again when the note is added, so a plain look at its shape is enough here.
+// again when the message is sent, so a plain look at its shape is enough here.
 function openedBefore(): Anchor | null {
   try {
     const saved: unknown = JSON.parse(read(COMPOSER_KEY) ?? "null");
@@ -99,16 +90,13 @@ export const useChatStore = create<ChatState>(set => ({
   chatOpen: reopened !== null && reopened.kind !== "line",
   connected: false,
   setConnected: connected => set({ connected }),
-  drawer: "chat",
   focus: reopened && reopened.kind !== "line" ? { kind: "anchor", anchor: reopened } : null,
-  copied: {},
-  picked: [],
   openComposer: anchor => {
     remember(anchor);
     set(
       anchor.kind === "line"
         ? { composer: anchor }
-        : { composer: anchor, chatOpen: true, drawer: "chat", focus: anchor.kind === "general" ? null : { kind: "anchor", anchor } },
+        : { composer: anchor, chatOpen: true, focus: anchor.kind === "general" ? null : { kind: "anchor", anchor } },
     );
   },
   closeComposer: () => {
@@ -116,13 +104,9 @@ export const useChatStore = create<ChatState>(set => ({
     set({ composer: null });
   },
   setChatOpen: open => set({ chatOpen: open }),
-  openDrawer: drawer => set({ chatOpen: true, drawer }),
+  openChat: () => set({ chatOpen: true }),
   setFocus: focus => set({ focus }),
-  openThread: id => set({ chatOpen: true, drawer: "chat", focus: { kind: "thread", id } }),
-  markCopied: notes => set(state => ({ copied: { ...state.copied, ...Object.fromEntries(notes.map(n => [n.id, n.text])) } })),
-  clearCopied: () => set({ copied: {} }),
-  togglePicked: id => set(state => ({ picked: state.picked.includes(id) ? state.picked.filter(p => p !== id) : [...state.picked, id] })),
-  setPicked: ids => set({ picked: ids }),
+  openThread: id => set({ chatOpen: true, focus: { kind: "thread", id } }),
 }));
 
 export const openComposer = (anchor: Anchor) => useChatStore.getState().openComposer(anchor);

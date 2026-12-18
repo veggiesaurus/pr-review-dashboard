@@ -291,9 +291,7 @@ function CheckButton({ layer, index }: { layer: number; index: number }) {
       title={label}
       disabled={add.isPending}
       onClick={() =>
-        running
-          ? openThread(running.root.id)
-          : add.mutate({ kind: "chat", text: CHECK, anchor }, { onSuccess: message => openThread(message.id) })
+        running ? openThread(running.root.id) : add.mutate({ text: CHECK, anchor }, { onSuccess: message => openThread(message.id) })
       }
     >
       <ShieldCheck className={cn("size-4", busy && "animate-pulse text-primary")} />

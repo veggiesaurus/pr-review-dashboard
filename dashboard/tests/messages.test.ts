@@ -92,7 +92,7 @@ describe("notes and chat", () => {
 
   test("the session says what it's doing, for a thread or in general, until it answers, stops or goes quiet", async () => {
     const { session, page, post } = setup();
-    await page("/api/messages", post({ kind: "chat", text: "why trim here?", anchor: addedLine }));
+    await page("/api/messages", post({ text: "why trim here?", anchor: addedLine }));
     const said = (await (await page("/api/session")).json()) as SessionInfo;
     expect(said).toEqual({ listening: false, activity: null, attention: null });
     expect((await page("/api/activity", post({ text: "pretending to be Claude" }))).status).toBe(403);
@@ -125,62 +125,9 @@ describe("notes and chat", () => {
     stop();
   });
 
-  test("notes wait as drafts and reach the session as one batch", async () => {
-    const { session, page, post } = setup();
-    const first = await page("/api/messages", post({ kind: "note", text: "why trim here?", anchor: addedLine }));
-    expect(first.status).toBe(201);
-    await page("/api/messages", post({ kind: "note", text: "old line was fine", anchor: { ...addedLine, side: "L" } }));
-
-    const waiting = session("/api/session/wait");
-    await Bun.sleep(5);
-    expect(await (await page("/api/session")).json()).toEqual({ listening: true, activity: null, attention: null });
-    expect(((await (await page("/api/messages")).json()) as Message[]).map(m => m.status)).toEqual(["draft", "draft"]);
-
-    expect(await (await page("/api/messages/send", { method: "POST" })).json()).toEqual({ sent: 2, listening: false });
-    const frame = await (await waiting).text();
-    expect(frame).toStartWith("[review page] batch 1: 2 notes on acme/shop#12 at aaaaaaa.");
-    expect(frame).toContain("m1 about src/slug.ts:R2@aaaaaaa | return title.trim().toLowerCase();\n    2 +   return title.trim()");
-    expect(frame).toContain("\n  why trim here?");
-    expect(frame).toContain("m2 about src/slug.ts:L2@aaaaaaa | return title.toLowerCase();\n    2 -   return title.toLowerCase();");
-    // Going out isn't delivery: the notes are delivered once the session is heard from.
-    expect(((await (await page("/api/messages")).json()) as Message[]).map(m => m.status)).toEqual(["sent", "sent"]);
-    await session("/api/replies", post({ replyTo: "m1", state: "working" }));
-    const after = (await (await page("/api/messages")).json()) as Message[];
-    expect(after.map(m => [m.status, m.batch])).toEqual([
-      ["delivered", 1],
-      ["delivered", 1],
-    ]);
-  });
-
-  test("a batch lists notes in the order the page draws them, a removed line before the line that replaced it", async () => {
-    const { store, page, post } = setup();
-    await page("/api/messages", post({ kind: "note", text: "added", anchor: addedLine }));
-    await page("/api/messages", post({ kind: "note", text: "section", anchor: { kind: "section", layer: 12, index: 0 } }));
-    await page("/api/messages", post({ kind: "note", text: "removed", anchor: { ...addedLine, side: "L" } }));
-    const frames: string[] = [];
-    store.addSessionSink(frame => frames.push(frame));
-    store.sendDrafts();
-    expect([...frames.join("").matchAll(/^m(\d+) about/gm)].map(m => m[1])).toEqual(["3", "1", "2"]);
-  });
-
-  test("a big batch goes in parts that each name the batch", () => {
-    const { store } = setup();
-    for (let i = 0; i < 6; i++) {
-      store.addUserMessage({ kind: "note", text: "x".repeat(3000), anchor: { ...addedLine, kind: "line", side: "R" } }, null);
-    }
-    const frames: string[] = [];
-    store.addSessionSink(frame => frames.push(frame));
-    store.sendDrafts();
-    expect(frames.length).toBeGreaterThan(1);
-    expect(frames[0]).toContain(`It comes in ${frames.length} parts.`);
-    expect(frames[1]).toStartWith(`[review page] batch 1, part 2 of ${frames.length}`);
-    expect(frames.every(frame => frame.length <= 6100)).toBe(true);
-    expect(frames.join("").match(/^m\d+ about/gm)?.length).toBe(6);
-  });
-
   test("chat goes at once, and waits for a session when none is listening", async () => {
     const { store, page, post } = setup();
-    const sent = (await (await page("/api/messages", post({ kind: "chat", text: "is this safe to merge?" }))).json()) as Message;
+    const sent = (await (await page("/api/messages", post({ text: "is this safe to merge?" }))).json()) as Message;
     expect(sent.status).toBe("sent");
 
     const frames: string[] = [];
@@ -192,15 +139,13 @@ describe("notes and chat", () => {
     store.heard(1);
     expect(store.messages[0]?.status).toBe("delivered");
 
-    await page("/api/messages", post({ kind: "chat", text: "and this line?", anchor: addedLine }));
+    await page("/api/messages", post({ text: "and this line?", anchor: addedLine }));
     expect(frames[1]).toStartWith("[review page] chat m2 on acme/shop#12 at aaaaaaa\nabout src/slug.ts:R2@aaaaaaa | return title.trim()");
   });
 
   test("the session sets a thread's state, and a follow-up reopens a settled one", async () => {
     const { store, session, page, post } = setup();
-    await page("/api/messages", post({ kind: "note", text: "why trim here?", anchor: addedLine }));
-    await page("/api/messages/send", { method: "POST" });
-
+    await page("/api/messages", post({ text: "why trim here?", anchor: addedLine }));
     const working = await session("/api/replies", post({ replyTo: "m1", state: "working" }));
     expect(working.status).toBe(200);
     expect(store.messages.map(m => m.id)).toEqual(["m1"]);
@@ -211,7 +156,7 @@ describe("notes and chat", () => {
     expect(reply.status).toBe(201);
     expect((await reply.json()) as Message).toMatchObject({
       from: "claude",
-      kind: "note",
+      kind: "chat",
       replyTo: "m1",
       anchor: { path: "src/slug.ts", line: 2 },
     });
@@ -220,7 +165,7 @@ describe("notes and chat", () => {
     const frames: string[] = [];
     store.addSessionSink(frame => frames.push(frame));
     frames.length = 0;
-    await page("/api/messages", post({ kind: "note", text: "but the form trims already", replyTo: "m2" }));
+    await page("/api/messages", post({ text: "but the form trims already", replyTo: "m2" }));
     expect(frames[0]).toStartWith("[review page] chat m3 on acme/shop#12 at aaaaaaa, following up on m1 (reopened)\nabout src/slug.ts:R2");
     expect(store.messages[0]).toMatchObject({ state: "open", resolved: false });
     store.heard();
@@ -232,21 +177,24 @@ describe("notes and chat", () => {
     expect(store.messages[0]?.state).toBe("done");
   });
 
-  test("a post between people can't be made any more", async () => {
-    const { page, post } = setup();
+  test("a note or a post between people can't be made any more", async () => {
+    const { store, page, post } = setup();
     expect((await page("/api/messages", post({ kind: "post", text: "look here", anchor: addedLine }))).status).toBe(400);
+    expect((await page("/api/messages", post({ kind: "note", text: "later", anchor: addedLine }))).status).toBe(400);
+    expect((await page("/api/messages/send", { method: "POST" })).status).toBe(404);
+    expect(store.messages).toEqual([]);
   });
 
   test("a thread keeps the steps Claude said it took and notes what became of it", async () => {
     const { store, session, page, post } = setup();
-    await page("/api/messages", post({ kind: "chat", text: "why trim here?", anchor: addedLine }));
+    await page("/api/messages", post({ text: "why trim here?", anchor: addedLine }));
     for (const text of ["Reading the diff", "Reading the diff", "Running the tests"]) {
       await session("/api/activity", post({ text, replyTo: "m1" }));
     }
     await session("/api/activity", post({ text: "Not for a thread" }));
     await session("/api/replies", post({ replyTo: "m1", state: "working" }));
     await session("/api/replies", post({ replyTo: "m1", state: "done", text: "Trimmed at the form instead." }));
-    await page("/api/messages", post({ kind: "chat", text: "and the tests?", replyTo: "m1" }));
+    await page("/api/messages", post({ text: "and the tests?", replyTo: "m1" }));
     expect(store.messages[0]?.events?.map(event => [event.kind, event.text])).toEqual([
       ["step", "Reading the diff"],
       ["step", "Running the tests"],
@@ -260,7 +208,7 @@ describe("notes and chat", () => {
 
   test("Claude can ask questions with choices on a reply, which needs text and a thread", async () => {
     const { store, session, page, post } = setup();
-    await page("/api/messages", post({ kind: "chat", text: "why trim here?", anchor: addedLine }));
+    await page("/api/messages", post({ text: "why trim here?", anchor: addedLine }));
     const ask = [{ question: "Trim where?", options: ["At the form", "In slug()"] }];
     expect((await session("/api/replies", post({ replyTo: "m1", ask }))).status).toBe(400);
     expect((await session("/api/replies", post({ text: "Which?", ask }))).status).toBe(400);
@@ -274,7 +222,7 @@ describe("notes and chat", () => {
 
   test("a thread is marked seen up to its last message, by the page only", async () => {
     const { store, session, page, post } = setup();
-    await page("/api/messages", post({ kind: "chat", text: "why trim here?", anchor: addedLine }));
+    await page("/api/messages", post({ text: "why trim here?", anchor: addedLine }));
     await session("/api/replies", post({ replyTo: "m1", text: "Titles come in padded." }));
     expect((await session("/api/messages/m1/seen", { method: "POST" })).status).toBe(403);
     expect((await page("/api/messages/m2/seen", { method: "POST" })).status).toBe(200);
@@ -284,36 +232,21 @@ describe("notes and chat", () => {
 
   test("the page archives a sent thread, and a follow-up brings it back", async () => {
     const { store, session, page, post } = setup();
-    await page("/api/messages", post({ kind: "chat", text: "why trim here?", anchor: addedLine }));
-    await page("/api/messages", post({ kind: "note", text: "a draft", anchor: addedLine }));
+    await page("/api/messages", post({ text: "why trim here?", anchor: addedLine }));
 
     expect((await session("/api/messages/m1/archive", post({ archived: true }))).status).toBe(403);
     expect((await page("/api/messages/m2/archive", post({ archived: true }))).status).toBe(404);
     expect((await page("/api/messages/m1/archive", post({ archived: true }))).status).toBe(200);
     expect(store.messages[0]?.archived).toBe(true);
 
-    await page("/api/messages", post({ kind: "chat", text: "still curious", replyTo: "m1" }));
+    await page("/api/messages", post({ text: "still curious", replyTo: "m1" }));
     expect(store.messages[0]?.archived).toBeUndefined();
-  });
-
-  test("a draft can be edited and deleted, and can't be followed up until it is sent", async () => {
-    const { store, page, post } = setup();
-    await page("/api/messages", post({ kind: "note", text: "x", anchor: addedLine }));
-    await page("/api/messages", post({ kind: "chat", text: "y" }));
-    const patch = (id: string, text: string) =>
-      page(`/api/messages/${id}`, { method: "PATCH", body: JSON.stringify({ text }), headers: { "content-type": "application/json" } });
-    expect((await patch("m1", "better words")).status).toBe(200);
-    expect(store.messages[0]?.text).toBe("better words");
-    expect((await patch("m2", "not a draft")).status).toBe(404);
-    expect((await page("/api/messages", post({ kind: "chat", text: "z", replyTo: "m1" }))).status).toBe(400);
-    expect((await page("/api/messages/m2", { method: "DELETE" })).status).toBe(404);
-    expect((await page("/api/messages/m1", { method: "DELETE" })).status).toBe(200);
   });
 
   test("a message's author is the user gh named, not what the request says", async () => {
     const { store, page, post } = setup();
     const forged = { id: 9, login: "mallory", name: null, avatar: "" };
-    expect((await page("/api/messages", post({ kind: "chat", text: "hello", author: forged }))).status).toBe(201);
+    expect((await page("/api/messages", post({ text: "hello", author: forged }))).status).toBe(201);
     expect(store.messages[0]?.author).toEqual(OWNER);
   });
 
@@ -321,23 +254,20 @@ describe("notes and chat", () => {
     const { store, page, post } = setup();
     const frames: string[] = [];
     store.addSessionSink(frame => frames.push(frame));
-    await page("/api/messages", post({ kind: "chat", text: "why trim?" }));
-    await page("/api/messages", post({ kind: "note", text: "a note", anchor: addedLine, intent: "fix" }));
-    await page("/api/messages/send", { method: "POST" });
+    await page("/api/messages", post({ text: "why trim?" }));
     expect(frames[0]?.split("\n")[0]).toBe("[review page] chat m1 on acme/shop#12 at aaaaaaa");
-    expect(frames[1]).toStartWith("[review page] batch 1: 1 note on acme/shop#12 at aaaaaaa. Fix what they ask in the working tree");
-    expect(frames[1]).toContain("A note marked (fix) wants the change made");
+    expect(frames[0]).not.toContain("angus");
   });
 
   test("a line the review doesn't have is refused, and the quoted code never comes from the page", async () => {
     const { store, page, post } = setup();
-    expect((await page("/api/messages", post({ kind: "note", text: "x", anchor: { ...addedLine, line: 99 } }))).status).toBe(400);
-    expect((await page("/api/messages", post({ kind: "note", text: "x", anchor: { ...addedLine, layer: 13 } }))).status).toBe(400);
-    await page("/api/messages", post({ kind: "note", text: "x", anchor: { ...addedLine, path: "/etc/passwd", code: "forged" } }));
+    expect((await page("/api/messages", post({ text: "x", anchor: { ...addedLine, line: 99 } }))).status).toBe(400);
+    expect((await page("/api/messages", post({ text: "x", anchor: { ...addedLine, layer: 13 } }))).status).toBe(400);
+    await page("/api/messages", post({ text: "x", anchor: { ...addedLine, path: "/etc/passwd", code: "forged" } }));
     expect(store.messages[0]?.anchor).toMatchObject({ path: "src/slug.ts", code: "  return title.trim().toLowerCase();" });
   });
 
-  test("an unchanged head line outside every hunk takes a note, quoted from the file, but not past its end or in a deleted file", async () => {
+  test("an unchanged head line outside every hunk takes a thread, quoted from the file, but not past its end or in a deleted file", async () => {
     const raw = structuredClone(rawReview);
     raw.files.push({
       id: "f2",
@@ -348,7 +278,7 @@ describe("notes and chat", () => {
     });
     const { store, review, page, post } = setup({ load: async () => loaded(raw) });
     await review.reload();
-    const send = (anchor: unknown) => page("/api/messages", post({ kind: "note", text: "x", anchor }));
+    const send = (anchor: unknown) => page("/api/messages", post({ text: "x", anchor }));
     expect((await send({ ...addedLine, line: 3 })).status).toBe(201);
     expect((await send({ ...addedLine, line: 2, endLine: 3 })).status).toBe(201);
     expect((await send({ ...addedLine, line: 4 })).status).toBe(400);
@@ -364,7 +294,7 @@ describe("notes and chat", () => {
 
   test("other anchors are checked against the payload too, and a stack names the layer", async () => {
     const { store, page, post } = setup();
-    const send = (anchor: unknown) => page("/api/messages", post({ kind: "note", text: "x", anchor }));
+    const send = (anchor: unknown) => page("/api/messages", post({ text: "x", anchor }));
     expect((await send({ kind: "section", layer: 12, index: 0 })).status).toBe(201);
     expect((await send({ kind: "section", layer: 12, index: 1 })).status).toBe(400);
     expect((await send({ kind: "tell", layer: 12, file: "f1", line: "R2" })).status).toBe(201);
@@ -381,7 +311,7 @@ describe("notes and chat", () => {
       load: async () => loaded({ stack: { repo: "acme/shop", layers: [{ number: 12, dir: "12" }] }, layers: [rawReview] }),
     });
     await stacked.review.reload();
-    await stacked.page("/api/messages", stacked.post({ kind: "note", text: "x", anchor: addedLine }));
+    await stacked.page("/api/messages", stacked.post({ text: "x", anchor: addedLine }));
     expect(stacked.store.messages[0]?.anchor).toMatchObject({ loc: "#12 src/slug.ts:R2@aaaaaaa" });
   });
 });
@@ -432,8 +362,8 @@ describe("after a reload", () => {
     const texts = (review: Review, number?: number) => new Store(review, { db, stack: number }).messages.map(m => m.text);
 
     const first = new Store(stack(11, 12), { db, stack: 7 });
-    first.addUserMessage({ kind: "chat", text: "on layer 11", anchor: { kind: "file", layer: 11, file: "f1" } }, null);
-    first.addUserMessage({ kind: "chat", text: "on the stack" }, null);
+    first.addUserMessage({ text: "on layer 11", anchor: { kind: "file", layer: 11, file: "f1" } }, null);
+    first.addUserMessage({ text: "on the stack" }, null);
     first.addReply({ replyTo: "m2", text: "an answer" });
     expect(db.query("select id, pr, stack from messages order by n").values()).toEqual([
       ["m1", "acme/shop#11", "acme/shop stack 7"],
@@ -450,18 +380,18 @@ describe("after a reload", () => {
     expect(texts(stack(13, 14), 8)).toEqual([]);
     expect(texts(stack(12, 13))).toEqual(["on the stack", "an answer"]);
     // Ids come from the database, so a thread started in another review can't take one already used.
-    expect(new Store(single(14), { db }).addUserMessage({ kind: "chat", text: "elsewhere" }, null)).toMatchObject({ id: "m4" });
+    expect(new Store(single(14), { db }).addUserMessage({ text: "elsewhere" }, null)).toMatchObject({ id: "m4" });
   });
 
   test("a quiz kept from before the quiz was taken out comes back as no threads and no frames", () => {
     const { review } = setup();
     const db = openDb();
     const store = new Store(review, { db });
-    store.addUserMessage({ kind: "chat", text: "Write a quiz on this pull request." }, null);
+    store.addUserMessage({ text: "Write a quiz on this pull request." }, null);
     store.addReply({ replyTo: "m1", text: "Two questions on the old links." });
-    store.addUserMessage({ kind: "chat", text: "What does an old link do now?" }, null);
-    store.addUserMessage({ kind: "chat", text: "a reply to the question", replyTo: "m3" }, null);
-    store.addUserMessage({ kind: "chat", text: "kept" }, null);
+    store.addUserMessage({ text: "What does an old link do now?" }, null);
+    store.addUserMessage({ text: "a reply to the question", replyTo: "m3" }, null);
+    store.addUserMessage({ text: "kept" }, null);
     db.run(`update messages set body = json_set(body, '$.quiz', json('{"n":1}')) where n in (1, 3)`);
 
     const restarted = new Store(review, { db });
@@ -469,6 +399,24 @@ describe("after a reload", () => {
     restarted.addSessionSink(frame => frames.push(frame));
     expect(restarted.messages.map(m => m.text)).toEqual(["kept"]);
     expect(frames.map(frame => frame.split("\n")[0])).toEqual(["[review page] chat m5 on acme/shop#12 at aaaaaaa"]);
+  });
+
+  test("a draft note kept from before notes were taken out stays in the database and goes nowhere", () => {
+    const { review } = setup();
+    const db = openDb();
+    const store = new Store(review, { db });
+    store.addUserMessage({ text: "a draft", anchor: { ...addedLine, kind: "line", side: "R" } }, null);
+    store.addUserMessage({ text: "kept" }, null);
+    store.addSessionSink(() => {});
+    store.heard();
+    db.run(`update messages set body = json_set(body, '$.kind', 'note', '$.status', 'draft') where n = 1`);
+
+    const restarted = new Store(review, { db });
+    const frames: string[] = [];
+    restarted.addSessionSink(frame => frames.push(frame));
+    expect(restarted.messages.map(m => m.text)).toEqual(["kept"]);
+    expect(frames).toEqual([]);
+    expect(db.query("select count(*) as n from messages").get()).toEqual({ n: 2 });
   });
 
   test("the database keeps each thread's new place, whether the rebuild came while the server was up or down", async () => {
@@ -492,7 +440,7 @@ describe("after a reload", () => {
       },
       null,
     );
-    store.addUserMessage({ kind: "chat", text: "drop this log", anchor: { kind: "tell", layer: 12, file: "f1", line: "R2" } }, null);
+    store.addUserMessage({ text: "drop this log", anchor: { kind: "tell", layer: 12, file: "f1", line: "R2" } }, null);
     store.addReply({ replyTo: "m1", text: "Titles come in padded." });
 
     // Rebuilt while the server was down: the next server finds the places in the new build as it starts.
@@ -517,15 +465,15 @@ describe("after a reload", () => {
     ];
     expect(places(restarted)).toEqual(back);
     expect(rows()).toEqual(back);
-    expect(restarted.addUserMessage({ kind: "chat", text: "next" }, null)).toMatchObject({ id: "m4" });
+    expect(restarted.addUserMessage({ text: "next" }, null)).toMatchObject({ id: "m4" });
   });
 
   test("threads find their line again by its code, and the rest stay, marked outdated", async () => {
     const { store, review, page, post } = setup({ load: async () => loaded(rebuilt) });
-    await page("/api/messages", post({ kind: "note", text: "why trim?", anchor: addedLine }));
-    await page("/api/messages", post({ kind: "note", text: "drop this log", anchor: { kind: "tell", layer: 12, file: "f1", line: "R2" } }));
-    await page("/api/messages", post({ kind: "note", text: "good section", anchor: { kind: "section", layer: 12, index: 0 } }));
-    await page("/api/messages", post({ kind: "note", text: "and the brace", anchor: { ...addedLine, line: 3 } }));
+    await page("/api/messages", post({ text: "why trim?", anchor: addedLine }));
+    await page("/api/messages", post({ text: "drop this log", anchor: { kind: "tell", layer: 12, file: "f1", line: "R2" } }));
+    await page("/api/messages", post({ text: "good section", anchor: { kind: "section", layer: 12, index: 0 } }));
+    await page("/api/messages", post({ text: "and the brace", anchor: { ...addedLine, line: 3 } }));
     await review.reload();
 
     const [line, tell, section, unchanged] = store.messages;
@@ -538,8 +486,8 @@ describe("after a reload", () => {
 
     const frames: string[] = [];
     store.addSessionSink(frame => frames.push(frame));
-    store.sendDrafts();
-    expect(frames[0]).toContain("m2 about src/slug.ts:R2@aaaaaaa, flagged as debug output left in (gone from the diff since a rebuild");
+    store.addUserMessage({ text: "still there?", replyTo: "m2" }, null);
+    expect(frames.at(-1)).toContain("about src/slug.ts:R2@aaaaaaa, flagged as debug output left in (gone from the diff since a rebuild");
   });
 
   test("an old post is not offered to a session after a restart, and doesn't hide the ask a stopped session left", async () => {
@@ -547,11 +495,11 @@ describe("after a reload", () => {
     const { review } = setup();
     const store = new Store(review, { db: openDb(path) });
     store.addSessionSink(() => {});
-    store.addUserMessage({ kind: "chat", text: "the real ask" }, null);
+    store.addUserMessage({ text: "the real ask" }, null);
     store.heard();
     store.addReply({ replyTo: "m1", state: "working" });
     // A post as a review shared before sharing was taken out kept it.
-    const talk = store.addUserMessage({ kind: "chat", text: "just people talking", replyTo: "m1" }, null);
+    const talk = store.addUserMessage({ text: "just people talking", replyTo: "m1" }, null);
     if (talk) {
       talk.kind = "post";
     }
@@ -568,23 +516,20 @@ describe("after a reload", () => {
     const path = join(mkdtempSync(join(tmpdir(), "prg-db-")), "prg.db");
     const { review } = setup();
     const store = new Store(review, { db: openDb(path) });
-    store.addUserMessage(
-      { kind: "note", text: "kept", anchor: { kind: "line", layer: 12, file: "f1", hunk: "f1h1", side: "R", line: 2 } },
-      null,
-    );
-    store.addUserMessage({ kind: "chat", text: "waiting for a session" }, null);
+    store.addUserMessage({ text: "kept", anchor: { kind: "line", layer: 12, file: "f1", hunk: "f1h1", side: "R", line: 2 } }, null);
+    store.addUserMessage({ text: "waiting for a session" }, null);
     expect(statSync(path).mode & 0o777).toBe(0o600);
 
     const again = new Store(review, { db: openDb(path) });
     expect(again.messages.map(m => [m.id, m.status])).toEqual([
-      ["m1", "draft"],
+      ["m1", "sent"],
       ["m2", "sent"],
     ]);
     const frames: string[] = [];
     again.addSessionSink(frame => frames.push(frame));
-    expect(frames[0]).toStartWith("[review page] chat m2");
+    expect(frames[1]).toStartWith("[review page] chat m2");
     again.heard();
-    expect(again.addUserMessage({ kind: "chat", text: "next" }, null)).toMatchObject({ id: "m3" });
+    expect(again.addUserMessage({ text: "next" }, null)).toMatchObject({ id: "m3" });
 
     // What a query across reviews wants is in columns of its own.
     again.setArchived("m2", true);

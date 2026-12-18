@@ -39,7 +39,7 @@ function useThreadList() {
       .filter(m => !m.replyTo)
       .map(root => ({ kind: "claude", root, replies: replies.get(root.id) ?? [] }));
     // An archived thread shows nowhere but the drawer's Archived list.
-    return { messages, threads: all.filter(t => !t.root.archived), archived: all.filter(t => t.root.archived) };
+    return { threads: all.filter(t => !t.root.archived), archived: all.filter(t => t.root.archived) };
   }, [messages]);
 }
 
@@ -116,7 +116,7 @@ export function useThreadsAbout(anchor: Anchor) {
 }
 
 export function useThreads() {
-  const { messages, threads, archived } = useThreadList();
+  const { threads, archived } = useThreadList();
   return useMemo(
     () => ({
       threads,
@@ -125,14 +125,12 @@ export function useThreads() {
       yours: threads.filter(thread => turnOf(thread.root, thread.replies) === "you"),
       // Not under a line: about something else, or about a line a rebuild took away.
       unplaced: threads.filter(thread => thread.root.anchor.outdated || !["line", "tell"].includes(thread.root.anchor.kind)),
-      notes: threads.filter(thread => thread.root.kind === "note"),
-      drafts: messages.filter(m => m.status === "draft").length,
       // Claude's newest answer the user hasn't had on screen, in a thread they haven't put away.
       latestReply: threads
         .flatMap(thread => unseenReply(thread) ?? [])
         .sort((a, b) => number(a) - number(b))
         .at(-1),
     }),
-    [messages, threads, archived],
+    [threads, archived],
   );
 }
