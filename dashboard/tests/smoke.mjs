@@ -1342,6 +1342,10 @@ try {
     () => rail.evaluate(list => [...list.querySelectorAll(":scope > li")].map(item => item.textContent.trim())),
     rows => rows.indexOf("Post modules") >= 0 && rows.indexOf("Post modules") < rows.findIndex(row => row.startsWith("01")),
   );
+  // Diagrams draw after the page does and push what is below them down, so wait for them before scrolling to one.
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll("article[data-diagram]")].every(card => card.querySelector(".prg-diagram svg")),
+  );
   await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight }));
   await rail.getByRole("button", { name: "Post modules" }).click();
   await check(
