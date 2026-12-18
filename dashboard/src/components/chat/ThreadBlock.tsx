@@ -9,6 +9,7 @@ import { DISMISS_REASONS, DISMISS_TEXT, fixable, standing } from "shared/reviews
 import { draftText, replyKey, saveDraftText } from "src/components/chat/chat.store";
 import { MarkdownEditor } from "src/components/chat/MarkdownEditor";
 import { oneLine, STATE_TEXT, STATE_TONE } from "src/components/chat/notes";
+import { MissBadge, MissButton, RateFinding } from "src/components/chat/Rating";
 import { Screenshots, useScreenshots } from "src/components/chat/Screenshots";
 import { SEND_KEYS, SendControls } from "src/components/chat/SendControls";
 import { Ask, Note, Steps, timeline } from "src/components/chat/Timeline";
@@ -268,6 +269,14 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
   const last = replies.findLast(m => m.kind !== "post");
   const asking = last?.from === "claude" && last.ask?.length && !root.archived ? last : undefined;
   const fixing = finding && fixable(root, replies);
+  // A person's thread on the code of a PR a review was asked for can say the review missed it.
+  const anchorLayer = "layer" in root.anchor ? root.anchor.layer : undefined;
+  const onCode =
+    root.from === "user" &&
+    !root.review &&
+    !root.suggest &&
+    Boolean(root.anchor.path) &&
+    ["line", "hunk", "file"].includes(root.anchor.kind);
   return (
     <div
       ref={box}
@@ -301,6 +310,7 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
         <StateBadge state={root.state} />
         <TurnBadge thread={thread} />
         {finding && <FindingBadges message={root} />}
+        {onCode && <MissBadge source={root.id} />}
         <Delivery message={root} />
         {replies.length > 0 && !open && (
           <span className="text-muted-foreground">
@@ -335,7 +345,7 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
           {asking && <Ask message={asking} pending={add.isPending} onAnswer={text => add.mutate({ text, replyTo: root.id })} />}
           {asking && add.isError && <span className="text-danger text-sm">{errorText(add.error, "That didn't go through.")}</span>}
           {!(live && "steps" in (entries.at(-1) ?? {})) && <Working thread={root.id} waiting={awaited(root, replies)} />}
-          {(fixing || !replying) && (
+          {(fixing || !replying || finding) && (
             <div className="flex flex-wrap items-center gap-2">
               {fixing && (
                 <Button size="sm" disabled={add.isPending} onClick={() => add.mutate({ text: "Fix this.", replyTo: root.id })}>
@@ -365,6 +375,8 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
+              {finding && <RateFinding finding={root} className="ml-auto" />}
+              {onCode && !replying && <MissButton source={root.id} request={{ thread: root.id }} layer={anchorLayer} />}
             </div>
           )}
           {replying && (
@@ -627,6 +639,21 @@ export function GithubThreadBlock({ view, className }: { view: GithubThreadView;
   const shownLayer = useLayer(layer);
   const ask = threadAnchor(shownLayer, thread);
   const toGithub = canPost && thread.can.reply;
+  const first = thread.comments[0];
+  const miss = {
+    layer,
+    github: {
+      id: thread.id,
+      path: thread.path,
+      line: thread.line,
+      text: thread.comments
+        .map(c => `@${c.author ?? "someone"}: ${c.body.trim()}`)
+        .join("\n\n")
+        .slice(0, 4000),
+      author: first?.author ?? null,
+      url: first?.url ?? null,
+    },
+  };
   return (
     <div
       id={`t-gh-${thread.id}`}
@@ -649,6 +676,7 @@ export function GithubThreadBlock({ view, className }: { view: GithubThreadView;
         </button>
         {thread.resolved && <Badge tone="success">Resolved</Badge>}
         {thread.outdated && <Badge tone="outline">Outdated</Badge>}
+        <MissBadge source={`gh:${thread.id}`} />
         {!open && (
           <span className="min-w-0 truncate text-muted-foreground">
             {thread.comments.length} {thread.comments.length === 1 ? "comment" : "comments"}
@@ -686,6 +714,7 @@ export function GithubThreadBlock({ view, className }: { view: GithubThreadView;
                   {thread.resolved ? "Unresolve" : "Resolve"}
                 </Button>
               )}
+              <MissButton source={`gh:${thread.id}`} request={miss} layer={layer} />
               {resolve.isError && <span className="text-danger text-sm">{errorText(resolve.error, "GitHub didn't take it.")}</span>}
             </div>
           )}

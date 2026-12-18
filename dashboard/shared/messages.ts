@@ -1,6 +1,16 @@
 import { z } from "zod";
 
-import { DISMISS_REASONS, type DismissReason, REVIEW_EFFORTS, type ReviewEffort, SEVERITIES, type Severity } from "./reviews";
+import {
+  DISMISS_REASONS,
+  type DismissReason,
+  DOWN_TAGS,
+  type DownTag,
+  type Rating,
+  REVIEW_EFFORTS,
+  type ReviewEffort,
+  SEVERITIES,
+  type Severity,
+} from "./reviews";
 import { TRIED, type Tried } from "./tries";
 
 const layer = z.number().int().min(0).max(999_999_999);
@@ -141,7 +151,13 @@ export type Message = {
     seen?: string;
     missed?: boolean;
     dismissed?: DismissReason;
+    // On a finding: how useful the user found it, and why in a line.
+    rating?: Rating;
+    ratingTag?: DownTag;
+    ratingWhy?: string;
   };
+  // On the user's ask for REVIEW.md changes: the repo they are for.
+  suggest?: { repo: string };
   // Screenshots the user or Claude attached, by id under GET /api/attachments/<id>.
   images?: string[];
   // On the owner's request for one of Claude Code's built-in skills on a PR (Simplify, Run): which, and the head then.
@@ -184,6 +200,29 @@ export type ReviewRequest = z.infer<typeof reviewRequestSchema>;
 // Fix recommended on a review of the whole stack fixes one layer's findings at a time.
 export const fixRequestSchema = z.object({ layer: layer.optional() });
 export const triesRequestSchema = z.object({ layer });
+// The user votes a finding up, or down with a tag for why and maybe a line, or takes the vote back with null.
+export const ratingSchema = z.union([
+  z.object({ vote: z.literal("up") }),
+  z.object({ vote: z.literal("down"), tag: z.enum(DOWN_TAGS), why: z.string().trim().max(200).optional() }),
+  z.object({ vote: z.null() }),
+]);
+export type RatingRequest = z.infer<typeof ratingSchema>;
+// A line the user says a review missed: a thread of the page's by id, or a GitHub review thread as the page shows it.
+export const missSchema = z.union([
+  z.object({ thread: messageId }),
+  z.object({
+    layer,
+    github: z.object({
+      id: z.string().regex(/^[A-Za-z0-9_=-]{1,100}$/),
+      path: z.string().min(1).max(500),
+      line: z.number().int().positive().nullable(),
+      text: z.string().max(4000),
+      author: z.string().max(100).nullable(),
+      url: z.string().url().max(500).nullable(),
+    }),
+  }),
+]);
+export const suggestSchema = z.object({ layer });
 // Built-in skills the ready check runs on one PR besides the reviews: simplify cleans up the checked-out branch's
 // code in the working tree, run launches the app at the PR's head and shows the change working.
 export const SKILL_ACTIONS = ["simplify", "run"] as const;

@@ -1,7 +1,16 @@
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 
-import { actionRequestSchema, findingsSchema, fixRequestSchema, reviewRequestSchema, triesRequestSchema } from "../../shared/messages";
+import {
+  actionRequestSchema,
+  findingsSchema,
+  fixRequestSchema,
+  missSchema,
+  ratingSchema,
+  reviewRequestSchema,
+  suggestSchema,
+  triesRequestSchema,
+} from "../../shared/messages";
 import type { AppDeps } from "../app";
 import { type Env, only, small } from "../guards";
 
@@ -47,6 +56,41 @@ export function reviewsRoutes({ store }: AppDeps) {
   app.post("/reviews/:n/archive", only("owner"), c => {
     const archived = store.archiveReview(number(c.req.param("n")));
     return archived ? c.json({ archived }) : c.json({ error: "no review with that number" }, 404);
+  });
+
+  // The user votes a finding up, or down with a tag for why; a null vote takes it back.
+  app.post("/findings/:id/rating", only("owner"), small, zValidator("json", ratingSchema), c => {
+    const thread = store.rateFinding(c.req.param("id"), c.req.valid("json"));
+    return thread ? c.json(thread) : c.json({ error: "no review finding with that id" }, 404);
+  });
+
+  // How this review's repos' findings were rated and what their reviews missed, and which threads are marked missed.
+  app.get("/feedback", only("owner"), c => c.json(store.feedback()));
+
+  // The user says a review missed a line people flagged, on a thread of the page's or on GitHub.
+  app.post("/misses", only("owner"), small, zValidator("json", missSchema), c => {
+    const body = c.req.valid("json");
+    const miss = "thread" in body ? store.missThread(body.thread) : store.missGithub(body.layer, body.github);
+    if (miss === "not code") {
+      return c.json({ error: "only a thread on the code can be one a review missed" }, 400);
+    }
+    if (miss === "no review") {
+      return c.json({ error: "no review of this pull request was asked for, so none missed it" }, 409);
+    }
+    return miss ? c.json(miss, 201) : c.json({ error: "no such thread" }, 404);
+  });
+
+  app.delete("/misses/:source", only("owner"), c =>
+    store.unmiss(c.req.param("source")) ? c.json({ ok: true }) : c.json({ error: "that isn't marked missed" }, 404),
+  );
+
+  // The user asks for REVIEW.md changes for one PR's repo, from its ratings and misses; Claude opens a PR on the repo.
+  app.post("/feedback/suggest", only("owner"), small, zValidator("json", suggestSchema), c => {
+    const request = store.requestSuggestion(c.req.valid("json").layer);
+    if (request === "nothing") {
+      return c.json({ error: "nothing about this repo's reviews has been rated or marked missed yet" }, 409);
+    }
+    return request ? c.json(request, 201) : c.json({ error: "that pull request isn't in this review" }, 400);
   });
 
   // The user asks Claude to try the guide's steps by hand; what happened comes back as replies on each step's thread.
