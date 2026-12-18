@@ -178,7 +178,7 @@ const typed = box =>
 // Empties an editor through Tiptap, which hangs itself on its element: fill("") and a select-all keypress both
 // sometimes leave text behind in headless Chromium.
 const clear = box => box.last().evaluate(element => element.editor.commands.clearContent(true));
-const composerBox = () => page.getByRole("textbox", { name: /^Note or question about/ });
+const composerBox = () => page.getByRole("textbox", { name: /^Message about/ });
 // A settled thread's box reopens it, and is named "Reopen it with a reply to Claude".
 const followUp = () => page.getByRole("textbox", { name: /reply to Claude$/i });
 // A 1x1 PNG, dropped as a file would be from Finder.
@@ -279,27 +279,30 @@ try {
     .click({ timeout: 500 })
     .catch(() => {});
   await page
-    .getByRole("textbox", { name: /^Note or question about an item of the summary for QA/ })
+    .getByRole("textbox", { name: /^Message about an item of the summary for QA/ })
     .fill("And the RSS feed?", { timeout: 2000 })
     .catch(() => {});
   await page
-    .getByRole("button", { name: "Add to notes", exact: true })
+    .getByRole("button", { name: "Send to Claude", exact: true })
     .click({ timeout: 2000 })
     .catch(() => {});
   await summary.getByRole("button", { name: "Product" }).click();
-  await claude("Notes");
+  await claude("Threads");
+  await allThreads();
+  await threadList()
+    .getByRole("button", { name: /And the RSS feed/ })
+    .first()
+    .click({ timeout: 2000 })
+    .catch(() => {});
   await panel()
-    .getByRole("button", { name: /^an item of the summary for QA/ })
-    .last()
+    .getByRole("button", { name: "Show it" })
     .click({ timeout: 2000 })
     .catch(() => {});
   await check(
-    "a note on one of its steps jumps back to it, showing QA's version again",
+    "a question on one of its steps jumps back to it, showing QA's version again",
     () => summary.getByRole("button", { name: "QA" }).getAttribute("aria-pressed"),
     pressed => pressed === "true",
   );
-  await claude("Notes");
-  await panel().locator("li", { hasText: "And the RSS feed?" }).last().getByRole("button", { name: "Delete" }).click();
   await page.keyboard.press("Escape");
   // The chips are behind the top bar's readiness pill.
   await page
@@ -318,27 +321,13 @@ try {
     n => n === 0,
   );
 
-  // Try by hand is a checklist the server keeps, and a step takes a note, here marked as a nit. Both are undone after.
+  // Try by hand is a checklist the server keeps; the tick is undone after.
   const tryBlock = page.getByRole("region", { name: "Before you mark it ready" }).locator("details", { hasText: "Try by hand" });
   const tried = () => tryBlock.locator("summary").textContent();
   await tryBlock.getByRole("checkbox").check();
   await page.reload();
   // The title starts with the words a screen reader gets for its mark.
   await check("a ticked step to try stays ticked after a reload", tried, text => text.endsWith("Try by hand (1 of 1)"));
-  await tryBlock.locator("button[data-ask]").click();
-  await page.getByRole("textbox", { name: /^Note or question about a thing to try by hand/ }).fill("The old link 404s.");
-  await page.getByRole("button", { name: /^What the note asks for/ }).click();
-  await page.getByRole("menuitem", { name: /^Nit/ }).click();
-  await page.getByRole("button", { name: "Add to notes", exact: true }).click();
-  await claude("Notes");
-  const labelled = panel().locator("li", { hasText: "The old link 404s." }).last();
-  await check("a note on a step, marked as a nit, says so in the notes", () => labelled.getByText("Nit", { exact: true }).count());
-  await labelled.getByRole("button", { name: "Delete" }).click();
-  await check(
-    "and deleting it takes it out of the notes",
-    () => labelled.count(),
-    n => n === 0,
-  );
   // The panel's box belongs to what it is about: Ask Claude on another thing opens that thing's own text.
   const ask = key => page.locator(`button[data-ask='${key}']`).first().click();
   await ask("try:0:0");
@@ -364,20 +353,6 @@ try {
     text => text === "About the claim.",
   );
   await clear(composerBox());
-  // Send goes to Claude while Send to Claude is ticked, and is posted for reviewers when it isn't; the tick outlasts a reload.
-  const toClaude = () => page.getByRole("checkbox", { name: "Send to Claude" });
-  await composerBox().fill("Posted, not asked.");
-  await toClaude().uncheck();
-  await composerBox().press("Shift+Enter");
-  await page.reload();
-  // Not the claim again: with a thread about it, its button opens the thread rather than a box.
-  await ask("try:0:0");
-  await check(
-    "Send with Send to Claude unticked posts it for reviewers, and the tick stays off after a reload",
-    async () => [(await said()).findLast(m => m.text === "Posted, not asked.")?.kind, await toClaude().isChecked()],
-    ([kind, ticked]) => kind === "post" && ticked === false,
-  );
-  await toClaude().check();
   // A hand-edited or cut-off link with a broken escape opens the page, both as it arrives and when it is reloaded.
   await page.goto(`${new URL(page.url()).origin}/#1/guide/%E0%A4`);
   await page.reload();
@@ -478,9 +453,7 @@ try {
       explained === 1 && hunk === 1 && pinned === 1 && code.includes("/blog/") && code.includes("export function postPath"),
   );
   await check("and the box for a note at its foot is about that part, by name", () =>
-    partPanel
-      .getByRole("textbox", { name: /^Note or question about the diagram "Where slugs come from", the node "posts\.ts postPath"/ })
-      .count(),
+    partPanel.getByRole("textbox", { name: /^Message about the diagram "Where slugs come from", the node "posts\.ts postPath"/ }).count(),
   );
   await page.keyboard.press("Escape");
   // Pointing at a part shows its card without pinning it, and it goes when the pointer leaves. A click pins it, until
@@ -852,11 +825,10 @@ try {
   );
   await line.hover();
   await line.getByRole("button", { name: "Note on line 5" }).click();
-  await page.getByRole("textbox", { name: /^Note or question about/ }).fill("Why /blog and not /posts?");
-  await page.getByRole("button", { name: "Add to notes", exact: true }).click();
-  // A note is a draft held by the server until sent, where the template keeps it in the browser.
+  await page.getByRole("textbox", { name: /^Message about/ }).fill("Why /blog and not /posts?");
+  await page.getByRole("button", { name: "Send to Claude", exact: true }).click();
   await check(
-    "a note shows under its line",
+    "a question on a line shows under its line",
     () => count(NOTE),
     n => n === 1,
   );
@@ -1556,15 +1528,13 @@ try {
     ([cards, back]) => cards === 1 && back === 1,
   );
   await page.locator("td[data-ln][data-line^='R']:visible").first().click();
-  await composerBox().fill("A note from the phone.");
-  await page.getByRole("button", { name: "Add to notes", exact: true }).click();
-  const phoneNote = page.locator(NOTE, { hasText: "A note from the phone." });
+  await composerBox().fill("A question from the phone.");
+  await page.getByRole("button", { name: "Send to Claude", exact: true }).click();
   await check(
-    "a tap on a line's number takes a note there",
-    () => phoneNote.count(),
+    "a tap on a line's number asks about it there",
+    () => page.locator(NOTE, { hasText: "A question from the phone." }).count(),
     n => n === 1,
   );
-  await phoneNote.getByRole("button", { name: "Delete" }).click();
   await places.getByRole("button", { name: /^Claude/ }).click();
   await places.getByRole("button", { name: "Changes", exact: true }).click();
   await check("a look at Claude leaves the file open", () => backToSection.count());
