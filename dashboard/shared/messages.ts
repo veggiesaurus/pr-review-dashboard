@@ -4,7 +4,8 @@ import { NOTE_INTENTS, type NoteIntent } from "./intents";
 import {
   DISMISS_REASONS,
   type DismissReason,
-  RATINGS,
+  DOWN_TAGS,
+  type DownTag,
   type Rating,
   REVIEW_EFFORTS,
   type ReviewEffort,
@@ -153,6 +154,7 @@ export type Message = {
     dismissed?: DismissReason;
     // On a finding: how useful the user found it, and why in a line.
     rating?: Rating;
+    ratingTag?: DownTag;
     ratingWhy?: string;
   };
   // On the user's ask for REVIEW.md changes: the repo they are for.
@@ -207,8 +209,13 @@ export type ReviewRequest = z.infer<typeof reviewRequestSchema>;
 // Fix recommended on a review of the whole stack fixes one layer's findings at a time.
 export const fixRequestSchema = z.object({ layer: layer.optional() });
 export const triesRequestSchema = z.object({ layer });
-// The user rates a finding, or takes the rating back with null; why is a line, and only kept with a rating.
-export const ratingSchema = z.object({ rating: z.enum(RATINGS).nullable(), why: z.string().trim().max(200).optional() });
+// The user votes a finding up, or down with a tag for why and maybe a line, or takes the vote back with null.
+export const ratingSchema = z.union([
+  z.object({ vote: z.literal("up") }),
+  z.object({ vote: z.literal("down"), tag: z.enum(DOWN_TAGS), why: z.string().trim().max(200).optional() }),
+  z.object({ vote: z.null() }),
+]);
+export type RatingRequest = z.infer<typeof ratingSchema>;
 // A line the user says a review missed: a thread of the page's by id, or a GitHub review thread as the page shows it.
 export const missSchema = z.union([
   z.object({ thread: messageId }),

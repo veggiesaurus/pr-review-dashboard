@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Message } from "shared/messages";
-import type { FeedbackResponse, Miss, Rating } from "shared/reviews";
+import type { Message, RatingRequest } from "shared/messages";
+import type { FeedbackResponse, Miss } from "shared/reviews";
 
 import { api } from "src/queries/api";
 import { useMessages } from "src/queries/messages.query";
@@ -25,7 +25,7 @@ function useFeedbackMutation<Input, Output>(mutationFn: (input: Input) => Promis
 }
 
 export const useRateFinding = () =>
-  useFeedbackMutation(({ id, ...body }: { id: string; rating: Rating | null; why?: string }) =>
+  useFeedbackMutation(({ id, ...body }: { id: string } & RatingRequest) =>
     api.post(`findings/${id}/rating`, { json: body }).json<Message>(),
   );
 

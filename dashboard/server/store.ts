@@ -10,6 +10,7 @@ import {
   type NoteState,
   type Person,
   type Push,
+  type RatingRequest,
   type Reply,
   type SessionInfo,
   settled,
@@ -19,10 +20,10 @@ import { noteOrder } from "../shared/order";
 import {
   DISMISS_TEXT,
   type DismissReason,
+  DOWN_TAG,
   type FeedbackResponse,
   fixable,
   type Miss,
-  RATING_TEXT,
   RATINGS,
   type Rated,
   type Rating,
@@ -503,15 +504,24 @@ export class Store {
     return { repos, misses };
   }
 
-  // The user rates a finding, or takes their rating back; the thread notes it.
-  rateFinding(id: string, rating: Rating | null, why?: string) {
+  // The user votes a finding up, or down with a tag for why, or takes the vote back; the thread notes it.
+  rateFinding(id: string, vote: RatingRequest) {
     const thread = this.root(id);
     if (thread?.from !== "claude" || !thread.review) {
       return null;
     }
-    const { rating: _rating, ratingWhy: _why, ...rest } = thread.review;
-    thread.review = { ...rest, ...(rating && { rating }), ...(rating && why && { ratingWhy: why }) };
-    this.log(thread, "note", rating ? `Rated ${RATING_TEXT[rating].toLowerCase()}${why ? `: ${why}` : ""}` : "Rating taken back");
+    const { rating: _rating, ratingTag: _tag, ratingWhy: _why, ...rest } = thread.review;
+    if (vote.vote === "up") {
+      thread.review = { ...rest, rating: "useful" };
+      this.log(thread, "note", "Rated useful");
+    } else if (vote.vote === "down") {
+      const { tag, why } = vote;
+      thread.review = { ...rest, rating: DOWN_TAG[tag].rating, ratingTag: tag, ...(why && { ratingWhy: why }) };
+      this.log(thread, "note", `Rated ${DOWN_TAG[tag].text.toLowerCase()}${why ? `: ${why}` : ""}`);
+    } else {
+      thread.review = rest;
+      this.log(thread, "note", "Rating taken back");
+    }
     this.notify("messages");
     return thread;
   }

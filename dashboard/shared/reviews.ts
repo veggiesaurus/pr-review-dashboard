@@ -40,27 +40,39 @@ export const DISMISS_TEXT: Record<DismissReason, string> = {
   later: "Fix later",
 };
 
-// How useful the user found a finding, which later reviews and the suggested REVIEW.md changes learn from.
+// How useful the user found a finding, which later reviews and the suggested REVIEW.md changes learn from. The page
+// asks with a thumbs up or down; a down vote picks a tag for why, and each tag says whether the finding was wrong or
+// only noise (true, but not worth raising).
 export const RATINGS = ["useful", "noise", "wrong"] as const;
 export type Rating = (typeof RATINGS)[number];
 export const RATING_TEXT: Record<Rating, string> = { useful: "Useful", noise: "Noise", wrong: "Wrong" };
-export const RATING_HINT: Record<Rating, string> = {
-  useful: "Worth raising",
-  noise: "True, but not worth raising",
-  wrong: "Not true of the code",
+
+export const DOWN_TAGS = ["wrong", "handled", "nit", "intended", "out-of-scope"] as const;
+export type DownTag = (typeof DOWN_TAGS)[number];
+export const DOWN_TAG: Record<DownTag, { text: string; hint: string; rating: Exclude<Rating, "useful"> }> = {
+  wrong: { text: "Wrong", hint: "Not true of the code", rating: "wrong" },
+  handled: { text: "Already handled", hint: "The code deals with it elsewhere", rating: "wrong" },
+  nit: { text: "Nit", hint: "Style or taste, not worth raising", rating: "noise" },
+  intended: { text: "Intended", hint: "True, but the code means to do it", rating: "noise" },
+  "out-of-scope": { text: "Out of scope", hint: "True, but not this PR's job", rating: "noise" },
 };
 
 // A finding's rating: the user's own, else what became of it says. A fixed finding was useful, one dismissed as a
 // false positive was wrong, one dismissed as intended was noise, and one put off for later was useful still.
-export type Rated = { rating: Rating; why?: string; auto: boolean };
-const BY_DISMISSAL: Record<DismissReason, Rating> = { "false-positive": "wrong", intentional: "noise", later: "useful" };
+export type Rated = { rating: Rating; tag?: DownTag; why?: string; auto: boolean };
+const BY_DISMISSAL: Record<DismissReason, Omit<Rated, "auto">> = {
+  "false-positive": { rating: "wrong", tag: "wrong" },
+  intentional: { rating: "noise", tag: "intended" },
+  later: { rating: "useful" },
+};
 export function ratingOf(finding: Pick<Message, "state" | "anchor" | "review">): Rated | null {
   const { review } = finding;
   if (review?.rating) {
-    return { rating: review.rating, ...(review.ratingWhy && { why: review.ratingWhy }), auto: false };
+    const { rating, ratingTag: tag, ratingWhy: why } = review;
+    return { rating, ...(tag && { tag }), ...(why && { why }), auto: false };
   }
   if (review?.dismissed) {
-    return { rating: BY_DISMISSAL[review.dismissed], auto: true };
+    return { ...BY_DISMISSAL[review.dismissed], auto: true };
   }
   return standing(finding) === "fixed" ? { rating: "useful", auto: true } : null;
 }

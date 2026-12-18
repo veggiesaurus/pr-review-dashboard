@@ -1039,20 +1039,20 @@ try {
     () => found.textContent(),
     text => text?.includes("1 open, 1 fixed, 1 dismissed") && text.includes("Dismissed: false positive"),
   );
-  // A fixed finding is useful and a false positive wrong by themselves; the owner rates the open one noise, with why,
+  // A fixed finding is useful and a false positive wrong by themselves; the owner votes the open one down as intended,
   // and asks Claude to turn the ratings into REVIEW.md changes.
   await check(
     "what became of a finding rates it",
     () => found.textContent(),
     text => text?.includes("Rated across repo's reviews: 1 useful, 1 wrong."),
   );
-  await found.getByRole("button", { name: "Noise", exact: true }).first().click();
-  await page.getByRole("textbox", { name: /Why, in a line/ }).fill("the prefix is set in config");
-  await page.keyboard.press("Enter");
+  await found.getByRole("button", { name: "Not useful", exact: true }).first().click();
+  await page.getByRole("textbox", { name: "A line on why, if you like" }).fill("the prefix is set in config");
+  await page.getByRole("button", { name: "Intended", exact: true }).click();
   await check(
-    "a finding rated by hand keeps its reason",
+    "a down vote keeps its tag and reason",
     async () => (await finding("The prefix is hard-coded.")).review,
-    review => review?.rating === "noise" && review.ratingWhy === "the prefix is set in config",
+    review => review?.rating === "noise" && review.ratingTag === "intended" && review.ratingWhy === "the prefix is set in config",
   );
   await check(
     "the review counts the ratings across the repo",

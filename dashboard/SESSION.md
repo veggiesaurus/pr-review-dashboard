@@ -195,7 +195,7 @@ Don't pass --comment or --fix: nothing goes to GitHub, and the user picks what t
 If the clone has a REVIEW.md at its root, read it first and apply it to what you report and how severe you call it.
 The user dismissed these findings in earlier reviews of this repo, or rated them noise or wrong. Drop any finding that repeats one, and say in your reply how many you dropped:
     - (false positive) src/slug.ts: An empty title gives an empty slug.
-    - (noise: style the formatter handles) src/slug.ts: Name the regex.
+    - (noise, nit: style the formatter handles) src/slug.ts: Name the regex.
 These are still open from earlier reviews of this pull request, so don't report them again:
     - src/posts.ts: The /blog prefix is hard-coded.
 Then POST /api/reviews/3/findings {"findings":[{"file":"path from the repo's root","line":12,"summary":"…","failure_scenario":"…","severity":"high","recommended":true,"patch":"-old line\n+new line"}]}
@@ -205,7 +205,7 @@ and POST /api/replies {"replyTo":"m31","state":"answered","text":"which findings
 
 Run the skill from the clone, so it can read the code around the diff. Its findings come back as `file`, `line`, `summary` and `failure_scenario`, most severe first; pass them on as they are and add `severity` and `recommended`. The skill ranks its findings but gives no severity, so judge each from its failure scenario: `high` for wrong behaviour users will meet, `medium` for a real bug on a narrower path, `low` for a cleanup or a nit. Each becomes a thread Claude starts: on its line when the diff can show it, else on its file, else on the PR. The reply to the request is the recommendation the page shows above the findings. Say what you're doing with `POST /api/activity` and `replyTo` the request while the review runs, since it can take minutes.
 
-The two lists only appear when there is something in them. The first is what the user dismissed as a false positive or as intended, or rated noise or wrong (with their reason after the colon), in any review of the repo; the skill doesn't read it or `REVIEW.md`, so apply both yourself to what it reports, before you post. A `patch` shows under its finding as the change you propose; keep it to the few lines that change.
+The two lists only appear when there is something in them. The first is what the user dismissed as a false positive or as intended, or voted down as noise or wrong (with the tag and their reason), in any review of the repo; the skill doesn't read it or `REVIEW.md`, so apply both yourself to what it reports, before you post. A `patch` shows under its finding as the change you propose; keep it to the few lines that change.
 
 On a stack, the user can also ask for one review of every layer, from the stack panel. Its frame names the layers and asks for the skill's `--stack`, which reviews the checked-out branch and every branch beneath it in one run, and is turned off by a target:
 
@@ -272,7 +272,7 @@ Settle one only when the code at the new head does what the thread asks, and say
 
 ## Improving REVIEW.md from the ratings
 
-The owner rates each finding useful, noise (true, but not worth raising) or wrong, with a line on why. A finding nobody rated takes one from what became of it: fixed or put off for later is useful, dismissed as intended is noise, dismissed as a false positive is wrong. The owner can also mark a thread people started on the code, or a review thread on GitHub, as one a review of that PR missed. Suggest REVIEW.md changes on the review sends all of it for the PR's repo, over every review of the repo on this machine, as a chat thread:
+The owner votes each finding up (useful) or down, picking a tag for why: wrong or already handled count as wrong, a nit, intended or out of scope as noise (true, but not worth raising), with a line to add if they like. A finding nobody rated takes one from what became of it: fixed or put off for later is useful, dismissed as intended is noise, dismissed as a false positive is wrong. The owner can also mark a thread people started on the code, or a review thread on GitHub, as one a review of that PR missed. Suggest REVIEW.md changes on the review sends all of it for the PR's repo, over every review of the repo on this machine, as a chat thread:
 
 ```
 [review page] suggest REVIEW.md changes for o/r, as chat m52, asked for by the owner.
@@ -286,7 +286,7 @@ Then POST /api/replies {"replyTo":"m52","state":"answered","text":"the pull requ
 
 Rated findings:
 
-- (noise: style the formatter handles) low severity, src/slug.ts
+- (noise, nit: style the formatter handles) low severity, src/slug.ts
     Name the regex.
 
 Missed by the review:

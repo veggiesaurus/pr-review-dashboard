@@ -1,7 +1,7 @@
 import { join } from "node:path";
 
 import type { Message } from "../shared/messages";
-import { DISMISS_TEXT, type Miss, RATING_TEXT, type Rated, ratingOf } from "../shared/reviews";
+import { DISMISS_TEXT, DOWN_TAG, type Miss, RATING_TEXT, type Rated, ratingOf } from "../shared/reviews";
 import { typedText } from "../shared/typed";
 
 const FRAME_LIMIT = 6000;
@@ -115,7 +115,8 @@ function brief(finding: Message) {
   return `    - ${why}${flat(`${where}${finding.text.split("\n")[0]}`).slice(0, 240)}`;
 }
 
-const ratingWords = (rated: Rated) => `${RATING_TEXT[rated.rating].toLowerCase()}${rated.why ? `: ${flat(rated.why).slice(0, 200)}` : ""}`;
+const ratingWords = ({ rating, tag, why }: Rated) =>
+  `${RATING_TEXT[rating].toLowerCase()}${tag && tag !== rating ? `, ${DOWN_TAG[tag].text.toLowerCase()}` : ""}${why ? `: ${flat(why).slice(0, 200)}` : ""}`;
 
 // What earlier reviews leave for the next one, and how the findings come back: the tail of every review frame.
 function reviewTail(
@@ -340,7 +341,7 @@ export function suggestFrames(
   const intro = [
     `[review page] suggest REVIEW.md changes for ${flat(repo)}, as chat ${message.id}, asked for by the owner.`,
     `From reviews of ${flat(repo)}: ${count("useful")} findings rated useful, ${count("noise")} noise and ${count("wrong")} wrong, and ${misses.length} ${misses.length === 1 ? "line" : "lines"} people flagged that a review missed.`,
-    "A finding rated (auto) got its rating from what became of it: fixed or put off for later is useful, dismissed as intended is noise, dismissed as a false positive is wrong. The rest the owner rated by hand, some with a reason.",
+    "A finding rated (auto) got its rating from what became of it: fixed or put off for later is useful, dismissed as intended is noise, dismissed as a false positive is wrong. The rest the owner voted on by hand: a thumbs up is useful, and a thumbs down is wrong or noise with a tag for why (already handled, a nit, intended, out of scope) and sometimes a line.",
     `Read REVIEW.md as it is on ${flat(repo)}'s default branch (${clone ? `in ${flat(clone)}, ` : ""}git fetch origin, then git show origin/HEAD:REVIEW.md); there may be none yet, and the code-review skill reads it from there.`,
     "Work out what would have kept the noise and the wrong findings out, what would have led a review to the missed lines, and what the useful findings say to keep. Write rules about kinds of code and kinds of finding, not about these findings one by one, keep what still holds, and keep it short.",
     "Don't touch this review's working tree: make the change in a new worktree from the default branch, on a new branch, commit only REVIEW.md, push it and open a pull request on the repo whose description lists each change and the ratings that led to it. If nothing is worth changing, open nothing and say why.",

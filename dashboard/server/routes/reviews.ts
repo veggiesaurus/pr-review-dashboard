@@ -57,10 +57,9 @@ export function reviewsRoutes({ store }: AppDeps) {
     return archived ? c.json({ archived }) : c.json({ error: "no review with that number" }, 404);
   });
 
-  // The user rates a finding: useful, noise or wrong, with a line on why; null takes the rating back.
+  // The user votes a finding up, or down with a tag for why; a null vote takes it back.
   app.post("/findings/:id/rating", only("owner"), small, zValidator("json", ratingSchema), c => {
-    const { rating, why } = c.req.valid("json");
-    const thread = store.rateFinding(c.req.param("id"), rating, why || undefined);
+    const thread = store.rateFinding(c.req.param("id"), c.req.valid("json"));
     return thread ? c.json(thread) : c.json({ error: "no review finding with that id" }, 404);
   });
 

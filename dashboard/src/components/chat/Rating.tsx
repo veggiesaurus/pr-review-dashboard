@@ -1,7 +1,7 @@
-import { FileText, Meh, SearchX, ThumbsDown, ThumbsUp } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { FileText, SearchX, ThumbsDown, ThumbsUp } from "lucide-react";
+import { useState } from "react";
 import type { Message } from "shared/messages";
-import { RATING_HINT, RATING_TEXT, RATINGS, type Rating, type RepoFeedback, ratingOf } from "shared/reviews";
+import { DOWN_TAG, DOWN_TAGS, type DownTag, RATING_TEXT, RATINGS, type Rated, type RepoFeedback, ratingOf } from "shared/reviews";
 
 import { Badge } from "src/components/ui/badge";
 import { Button } from "src/components/ui/button";
@@ -19,106 +19,120 @@ import {
 import { errorText } from "src/queries/messages.mutation";
 import { cn } from "src/utils/cn";
 
-const ICON = { useful: ThumbsUp, noise: Meh, wrong: ThumbsDown } as const;
-const ON = { useful: "text-success bg-success/12", noise: "text-warning bg-warning/14", wrong: "text-danger bg-danger/12" } as const;
-
-// Why a rating is what it is, for its button's title: the user's reason, or what became of the finding.
-function titleOf(rating: Rating, current: ReturnType<typeof ratingOf>) {
-  const base = `${RATING_TEXT[rating]}: ${RATING_HINT[rating].toLowerCase()}`;
-  if (current?.rating !== rating) {
-    return base;
+// Why a vote is what it is, for its button's title: the user's tag and reason, or what became of the finding.
+function titleOf(up: boolean, current: Rated | null) {
+  const on = current && (current.rating === "useful") === up;
+  if (!on) {
+    return up ? "Useful: worth raising" : "Not useful: pick why";
   }
+  const what = current.tag ? `${DOWN_TAG[current.tag].text}: ${DOWN_TAG[current.tag].hint.toLowerCase()}` : "Useful";
   if (current.auto) {
-    return `${base}. Rated so by what became of it; click to say so yourself`;
+    return `${what}. ${current.rating === "useful" ? "Fixed or put off for later" : "Rated so by its dismissal"}; click to vote yourself`;
   }
-  return `${base}${current.why ? `. Why: ${current.why}` : ""}. Click to take the rating back`;
+  return `${what}${current.why ? `. Why: ${current.why}` : ""}. ${up ? "Click to take the vote back" : "Click to change why"}`;
 }
 
-// Three buttons that say how useful a finding was: useful, noise (true but not worth raising) or wrong. Noise and
-// wrong ask for a line on why, which the suggested REVIEW.md changes learn from. A rating that what became of the
-// finding gives shows lighter, until the user gives their own.
+const VOTE =
+  "hit inline-flex h-6 min-w-6 cursor-pointer items-center justify-center gap-1 rounded-md px-1 text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:h-9 pointer-coarse:min-w-9";
+
+// A thumbs up or down on a finding. Down opens tags for why (wrong, already handled, a nit, intended, out of scope)
+// and a line to add; the suggested REVIEW.md changes learn from both. A finding that was fixed counts as a thumbs up
+// without a press, and one dismissed counts as its dismissal says.
 export function RateFinding({ finding, className }: { finding: Message; className?: string }) {
   const rate = useRateFinding();
-  const [asking, setAsking] = useState<Rating | null>(null);
+  const [asking, setAsking] = useState(false);
   const [why, setWhy] = useState("");
   if (finding.from !== "claude" || !finding.review) {
     return null;
   }
   const current = ratingOf(finding);
-  const pick = (rating: Rating) => {
-    if (current?.rating === rating && !current.auto) {
-      rate.mutate({ id: finding.id, rating: null });
-      return;
-    }
-    rate.mutate({ id: finding.id, rating });
-    if (rating !== "useful") {
-      setWhy(current?.rating === rating ? (current.why ?? "") : "");
-      setAsking(rating);
-    }
+  const up = current?.rating === "useful";
+  const down = current !== null && !up;
+  const pickTag = (tag: DownTag) => {
+    rate.mutate({ id: finding.id, vote: "down", tag, ...(why.trim() && { why: why.trim() }) });
+    setAsking(false);
   };
-  const save = (event?: FormEvent) => {
-    event?.preventDefault();
-    if (asking && why.trim()) {
-      rate.mutate({ id: finding.id, rating: asking, why: why.trim() });
-    }
-    setAsking(null);
+  const open = () => {
+    setWhy(current && !current.auto ? (current.why ?? "") : "");
+    setAsking(true);
   };
   return (
-    <Popover open={asking !== null} onOpenChange={open => !open && setAsking(null)}>
+    <Popover open={asking} onOpenChange={setAsking}>
       <PopoverAnchor asChild>
         <fieldset
           aria-label="Rate this finding"
           className={cn("m-0 inline-flex min-w-0 items-center gap-0.5 border-0 p-0 align-middle", className)}
         >
-          {RATINGS.map(rating => {
-            const Icon = ICON[rating];
-            const on = current?.rating === rating;
-            return (
-              <button
-                key={rating}
-                type="button"
-                disabled={rate.isPending}
-                aria-pressed={on}
-                aria-label={RATING_TEXT[rating]}
-                title={titleOf(rating, current)}
-                onClick={() => pick(rating)}
-                className={cn(
-                  "hit inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:size-9",
-                  on && ON[rating],
-                  on && current?.auto && "opacity-60",
-                )}
-              >
-                <Icon className="size-3.5" />
-              </button>
-            );
-          })}
+          <button
+            type="button"
+            disabled={rate.isPending}
+            aria-pressed={up}
+            aria-label="Useful"
+            title={titleOf(true, current)}
+            onClick={() => rate.mutate({ id: finding.id, vote: up && !current?.auto ? null : "up" })}
+            className={cn(VOTE, up && "bg-success/12 text-success")}
+          >
+            <ThumbsUp className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={rate.isPending}
+            aria-pressed={down}
+            aria-label="Not useful"
+            title={titleOf(false, current)}
+            onClick={open}
+            className={cn(VOTE, down && "bg-danger/12 text-danger")}
+          >
+            <ThumbsDown className="size-3.5" />
+            {down && current?.tag && <span className="text-xs">{DOWN_TAG[current.tag].text}</span>}
+          </button>
         </fieldset>
       </PopoverAnchor>
-      <PopoverContent className="w-72">
-        <form onSubmit={save} className="grid gap-2">
-          <label className="grid gap-1 text-xs">
-            <span className="text-muted-foreground">
-              Rated {asking ? RATING_TEXT[asking].toLowerCase() : ""}. Why, in a line? It helps the next REVIEW.md.
-            </span>
-            <input
-              // biome-ignore lint/a11y/noAutofocus: the box opens because the user asked to rate, to take the reason
-              autoFocus
-              value={why}
-              maxLength={200}
-              onChange={event => setWhy(event.target.value)}
-              placeholder={asking === "wrong" ? "e.g. the caller already checks for null" : "e.g. style the formatter handles"}
-              className="h-8 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          </label>
-          <div className="flex justify-end gap-2">
-            <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(null)}>
-              Skip
-            </Button>
-            <Button type="submit" size="sm" disabled={!why.trim()}>
-              Save
-            </Button>
-          </div>
-        </form>
+      <PopoverContent className="grid w-76 gap-2.5">
+        <p className="text-muted-foreground text-xs">Why isn't it useful? It helps the next REVIEW.md.</p>
+        <div className="flex flex-wrap gap-1.5">
+          {DOWN_TAGS.map(tag => (
+            <button
+              key={tag}
+              type="button"
+              title={DOWN_TAG[tag].hint}
+              aria-pressed={current?.tag === tag && !current.auto}
+              onClick={() => pickTag(tag)}
+              className={cn(
+                "cursor-pointer rounded-full border px-2.5 py-1 text-xs hover:border-primary/50 hover:bg-primary/10 pointer-coarse:py-2",
+                current?.tag === tag && !current.auto && "border-primary/50 bg-primary/12 text-primary",
+              )}
+            >
+              {DOWN_TAG[tag].text}
+            </button>
+          ))}
+        </div>
+        <input
+          aria-label="A line on why, if you like"
+          value={why}
+          maxLength={200}
+          onChange={event => setWhy(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === "Enter" && current?.tag && !current.auto) {
+              pickTag(current.tag);
+            }
+          }}
+          placeholder="A line on why, if you like, then pick a tag"
+          className="h-8 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+        {down && !current?.auto && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="justify-self-start px-2"
+            onClick={() => {
+              rate.mutate({ id: finding.id, vote: null });
+              setAsking(false);
+            }}
+          >
+            Take the vote back
+          </Button>
+        )}
       </PopoverContent>
       {rate.isError && <span className="text-danger text-xs">{errorText(rate.error)}</span>}
     </Popover>
