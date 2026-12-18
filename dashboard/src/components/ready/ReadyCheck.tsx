@@ -4,7 +4,7 @@ import type { Anchor } from "shared/messages";
 import type { Annotation, Tell } from "shared/payload";
 import { prKey, TICK_PREFIX } from "shared/ticks";
 import { AskClaude } from "src/components/chat/AskClaude";
-import { ReviewBlock, ReviewButton } from "src/components/chat/Review";
+import { ReviewBlock, ReviewButton, SecurityButton } from "src/components/chat/Review";
 import { Prose } from "src/components/links/Prose";
 import { TriedAnswer } from "src/components/ready/Tried";
 import { stepEvidence } from "src/components/ready/tries";
@@ -344,11 +344,13 @@ export function ReadyCheck({ layer }: { layer: number }) {
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <h2 className="font-serif text-xl">Before you mark it ready</h2>
         <span className="flex flex-wrap items-center justify-end gap-2">
+          <SecurityButton layer={layer} />
           <ReviewButton layer={layer} />
         </span>
       </div>
       <div className={BLOCKS}>
         <ReviewBlock layer={layer} />
+        <ReviewBlock layer={layer} security />
         {blocks}
       </div>
       {!blocks.length && <p className="text-muted-foreground text-sm">Nothing more to settle than the chips above say.</p>}

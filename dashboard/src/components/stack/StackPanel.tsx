@@ -1,6 +1,7 @@
 import type { MouseEvent } from "react";
 import type { Layer, StackInfo } from "shared/payload";
 import { AskClaude } from "src/components/chat/AskClaude";
+import { ReviewButton } from "src/components/chat/Review";
 import { usePhone } from "src/components/diff/hooks";
 import { plain } from "src/components/guide/visible";
 import { Prose } from "src/components/links/Prose";
@@ -99,6 +100,13 @@ export function StackPanel() {
         <h2 className="font-serif text-xl">Stack of {review.layers.length} PRs</h2>
       </Summary>
       <div className="mt-3 grid gap-3">
+        {review.layers.length > 1 && (
+          // One review of every layer, with code-review's --stack; each layer's ready check shows its share of the findings.
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+            <p className="text-muted-foreground text-sm">Claude can review every layer in one run, each finding on the layer it's about.</p>
+            <ReviewButton />
+          </div>
+        )}
         <div className={cn("grid items-start gap-3", issues.length > 0 && "min-[861px]:grid-cols-[minmax(0,6fr)_minmax(0,5fr)]")}>
           <ol className="grid gap-1.5" aria-label="Layers, top first">
             {[...review.layers].reverse().map(item => (
