@@ -1,4 +1,4 @@
-import { Crosshair, Ellipsis, MessagesSquare, ScanSearch } from "lucide-react";
+import { Crosshair, Ellipsis, Layers, MessagesSquare, ScanSearch, ShieldCheck } from "lucide-react";
 import type { Message } from "shared/messages";
 import { fixable, REVIEW_EFFORTS, type ReviewEffort, STANDINGS, standing } from "shared/reviews";
 
@@ -20,31 +20,50 @@ import { cn } from "src/utils/cn";
 
 const layerOf = (message: Message) => ("layer" in message.anchor ? message.anchor.layer : undefined);
 
-// The newest review of one PR that hasn't been archived: the user's request and Claude's findings, those the user
-// dismissed among them, in the order of where they stand.
-function useLatestReview(layer: number) {
+// Whether a request covers a layer: a review of that PR, or of the whole stack it is in.
+const covers = (request: Message, layer: number) => layerOf(request) === layer || (request.review?.stack?.includes(layer) ?? false);
+
+// The newest code review, or security review, of one PR, or with layer undefined of the whole stack, that hasn't been archived: the user's
+// request and Claude's findings on that PR (on every layer for the stack), those the user dismissed among them, in
+// the order of where they stand.
+function useLatestReview(layer: number | undefined, security = false) {
   const { threads, archived } = useThreads();
-  const request = threads.findLast(t => t.root.review && t.root.from === "user" && layerOf(t.root) === layer);
+  const request = threads.findLast(
+    t =>
+      t.root.review &&
+      t.root.from === "user" &&
+      Boolean(t.root.review.security) === security &&
+      (layer === undefined ? t.root.review.stack !== undefined : covers(t.root, layer)),
+  );
   const findings = [...threads, ...archived.filter(t => t.root.review?.dismissed)]
-    .filter((t): t is ClaudeThread => t.root.from === "claude" && t.root.review?.n === request?.root.review?.n)
+    .filter(
+      (t): t is ClaudeThread =>
+        t.root.from === "claude" && t.root.review?.n === request?.root.review?.n && (layer === undefined || layerOf(t.root) === layer),
+    )
     .sort((a, b) => STANDINGS.indexOf(standing(a.root)) - STANDINGS.indexOf(standing(b.root)));
   return { request, findings };
 }
 
 const DEFAULT_EFFORT: ReviewEffort = "medium";
 
-// Asks Claude to run the code-review skill on this PR. The button itself asks at medium effort; the part joined to
-// its right opens the other efforts, and picking one asks at that. It stays quiet until every guide section is
-// ticked: a review read first narrows where its reader looks.
-export function ReviewButton({ layer }: { layer: number }) {
+// Asks Claude to run the code-review skill on this PR, or with no layer on the whole stack in one run, with the skill's
+// --stack. The button itself asks at medium effort; the part joined to its right opens the other efforts, and picking
+// one asks at that. It stays quiet until every guide section it covers is ticked: a review read first narrows where
+// its reader looks.
+export function ReviewButton({ layer }: { layer?: number }) {
+  const stack = layer === undefined;
   const { request } = useLatestReview(layer);
   const ask = useRequestReview();
-  const shown = useLayer(layer);
-  const keys = shown ? progressKeys(shown) : [];
+  const layers = useReview().data?.layers ?? [];
+  const shown = layers.filter(item => stack || item.id === layer);
+  const keys = shown.flatMap(progressKeys);
   const read = useTickedCount(keys) === keys.length;
   const variant = read ? "default" : "outline";
+  // A review of the stack covers every layer, so one running anywhere holds both buttons.
   const running = request && !request.root.resolved ? request.root.review?.n : undefined;
   const busy = running !== undefined || ask.isPending;
+  const what = stack ? "the whole stack" : "this pull request";
+  const send = (effort: ReviewEffort) => ask.mutate(layer === undefined ? { stack: true, effort } : { layer, effort });
   if (!useIsOwner()) {
     return null;
   }
@@ -56,11 +75,11 @@ export function ReviewButton({ layer }: { layer: number }) {
           size="sm"
           variant={variant}
           disabled={busy}
-          title={`Review this pull request at ${DEFAULT_EFFORT} effort`}
-          onClick={() => ask.mutate({ layer, effort: DEFAULT_EFFORT })}
+          title={`Review ${what} at ${DEFAULT_EFFORT} effort`}
+          onClick={() => send(DEFAULT_EFFORT)}
         >
-          <ScanSearch />
-          {running === undefined ? "Claude Review" : `Review ${running} running…`}
+          {stack ? <Layers /> : <ScanSearch />}
+          {running !== undefined ? `Review ${running} running…` : stack ? "Review the stack" : "Claude Review"}
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -77,7 +96,7 @@ export function ReviewButton({ layer }: { layer: number }) {
           </DropdownMenuTrigger>
           <DropdownMenuContent>
             {REVIEW_EFFORTS.map(effort => (
-              <DropdownMenuItem key={effort} onSelect={() => ask.mutate({ layer, effort })}>
+              <DropdownMenuItem key={effort} onSelect={() => send(effort)}>
                 {effort}
               </DropdownMenuItem>
             ))}
@@ -88,21 +107,50 @@ export function ReviewButton({ layer }: { layer: number }) {
   );
 }
 
+// Asks Claude to run the security-review skill. It reviews against the default branch, so on a stack one run covers
+// every layer, and the button asks for that wherever it is.
+export function SecurityButton({ layer }: { layer: number }) {
+  const { request } = useLatestReview(layer, true);
+  const ask = useRequestReview();
+  const stack = (useReview().data?.layers.length ?? 0) > 1;
+  const running = request && !request.root.resolved ? request.root.review?.n : undefined;
+  const label =
+    running !== undefined ? `Security review ${running} running…` : stack ? "Security review of the whole stack" : "Security review";
+  if (!useIsOwner()) {
+    return null;
+  }
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className="px-2"
+      disabled={running !== undefined || ask.isPending}
+      title={ask.isError ? errorText(ask.error, "That didn't go through.") : label}
+      aria-label={label}
+      onClick={() => ask.mutate({ security: true })}
+    >
+      <ShieldCheck className={cn(ask.isError && "text-danger")} />
+    </Button>
+  );
+}
+
 const NOTE = "mt-1.5 text-sm text-muted-foreground";
 
 // What the latest review found, in the same list as the other things to settle: Claude's recommendation, how many
 // findings stand where, then each with where it is, whether Claude says to act on it, and what has become of it.
-export function ReviewBlock({ layer }: { layer: number }) {
+export function ReviewBlock({ layer, security = false }: { layer: number; security?: boolean }) {
   const review = useReview().data;
   const openThread = useChatStore(state => state.openThread);
   const fix = useFixRecommended();
   const owner = useIsOwner();
-  const { request, findings } = useLatestReview(layer);
+  const { request, findings } = useLatestReview(layer, security);
   const repo = useLayer(layer)?.meta.repo;
   const n = request?.root.review?.n;
   if (!request || n === undefined) {
     return null;
   }
+  // A review of the whole stack shows here with this PR's findings, and fixes them a layer at a time.
+  const ofStack = request.root.review?.stack !== undefined;
   const answer = request.replies.findLast(m => m.from === "claude");
   const counts = STANDINGS.map(name => ({ name, count: findings.filter(t => standing(t.root) === name).length })).filter(c => c.count);
   // The same findings the server sends: recommended, with nothing asked of them still waiting on an answer.
@@ -118,13 +166,16 @@ export function ReviewBlock({ layer }: { layer: number }) {
               ? "good"
               : "quiet"
       }
-      title={`Claude's review${answer ? ` (${findings.length})` : ""}`}
+      title={`Claude's ${security ? "security " : ""}review${ofStack ? " of the stack" : ""}${answer ? ` (${findings.length}${ofStack ? " on this PR" : ""})` : ""}`}
       note={
         <>
           {answer ? (
             <MessageText text={answer.text} layer={layer} className={NOTE} />
           ) : (
-            <p className={NOTE}>Claude is reviewing this pull request. Findings show here as they arrive.</p>
+            <p className={NOTE}>
+              {security ? "Claude is running a security review of" : "Claude is reviewing"}{" "}
+              {ofStack ? "the whole stack" : "this pull request"}. Findings show here as they arrive.
+            </p>
           )}
           {answer && findings.length === 0 && (
             <p className={NOTE}>No findings isn't a pass: a review like this catches a minority of what people flag.</p>
@@ -133,13 +184,19 @@ export function ReviewBlock({ layer }: { layer: number }) {
             <p className={cn(NOTE, "flex flex-wrap items-center gap-x-3 gap-y-1.5")}>
               {counts.map(c => `${c.count} ${c.name}`).join(", ")}
               {owner && toFix > 0 && (
-                <Button size="sm" variant="outline" className="text-foreground" disabled={fix.isPending} onClick={() => fix.mutate(n)}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="text-foreground"
+                  disabled={fix.isPending}
+                  onClick={() => fix.mutate({ n, layer: ofStack ? layer : undefined })}
+                >
                   Fix recommended ({toFix})
                 </Button>
               )}
             </p>
           )}
-          {owner && answer && repo && (
+          {owner && answer && repo && !security && (
             <p className={NOTE}>
               <SuggestReviewMd layer={layer} repo={repo} />
             </p>

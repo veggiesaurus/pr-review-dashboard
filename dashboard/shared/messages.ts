@@ -145,6 +145,10 @@ export type Message = {
     // On the request: the effort, and every hunk's signature at the time.
     effort?: ReviewEffort;
     sigs?: string[];
+    // On a request for the whole stack: its layers, bottom first. Each finding is on the layer whose line it is about.
+    stack?: number[];
+    // On a request: it ran the security-review skill rather than code-review.
+    security?: boolean;
     // On a finding: what Claude says of it, and the change it proposes.
     severity?: Severity;
     recommended?: boolean;
@@ -202,7 +206,16 @@ export const newMessageSchema = z.object({
 export const editSchema = z.object({ text: z.string().trim().min(1).max(8000) });
 // reason says why a review finding is being put away.
 export const archiveSchema = z.object({ archived: z.boolean(), reason: z.enum(DISMISS_REASONS).optional() });
-export const reviewRequestSchema = z.object({ layer, effort: z.enum(REVIEW_EFFORTS) });
+// One PR by its layer, or with stack the whole stack, which the session reviews with the skill's --stack.
+export const reviewRequestSchema = z.union([
+  z.object({ layer, effort: z.enum(REVIEW_EFFORTS) }),
+  z.object({ stack: z.literal(true), effort: z.enum(REVIEW_EFFORTS) }),
+  // The security-review skill has no effort, and on a stack covers every layer.
+  z.object({ security: z.literal(true) }),
+]);
+export type ReviewRequest = z.infer<typeof reviewRequestSchema>;
+// Fix recommended on a review of the whole stack fixes one layer's findings at a time.
+export const fixRequestSchema = z.object({ layer: layer.optional() });
 export const triesRequestSchema = z.object({ layer });
 // The user rates a finding, or takes the rating back with null; why is a line, and only kept with a rating.
 export const ratingSchema = z.object({ rating: z.enum(RATINGS).nullable(), why: z.string().trim().max(200).optional() });
@@ -229,6 +242,8 @@ export const findingsSchema = z.object({
       z.object({
         file: z.string().trim().min(1).max(500),
         line: z.union([z.number(), z.string()]).nullish(),
+        // On a review of the whole stack: the PR number of the layer the line is in.
+        layer: z.union([z.number(), z.string()]).nullish(),
         summary: z.string().trim().min(1).max(2000),
         failure_scenario: z.string().trim().max(4000).nullish(),
         severity: z.enum(SEVERITIES).optional(),

@@ -1,7 +1,15 @@
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 
-import { findingsSchema, missSchema, ratingSchema, reviewRequestSchema, suggestSchema, triesRequestSchema } from "../../shared/messages";
+import {
+  findingsSchema,
+  fixRequestSchema,
+  missSchema,
+  ratingSchema,
+  reviewRequestSchema,
+  suggestSchema,
+  triesRequestSchema,
+} from "../../shared/messages";
 import type { AppDeps } from "../app";
 import { type Env, only, small } from "../guards";
 
@@ -10,10 +18,18 @@ const number = (param: string) => (/^\d{1,9}$/.test(param) ? Number(param) : 0);
 export function reviewsRoutes({ store }: AppDeps) {
   const app = new Hono<Env>();
 
-  // The user asks Claude to review one PR; the request is a thread, and the session is told how to answer.
+  // The user asks Claude to review one PR, or the whole stack; the request is a thread, and the session is told how to answer.
   app.post("/reviews", only("owner"), small, zValidator("json", reviewRequestSchema), c => {
-    const { layer, effort } = c.req.valid("json");
-    const request = store.requestReview(layer, effort);
+    const asked = c.req.valid("json");
+    if ("security" in asked) {
+      const request = store.requestSecurityReview();
+      return request ? c.json(request, 201) : c.json({ error: "there is no pull request to review" }, 400);
+    }
+    if ("stack" in asked) {
+      const request = store.requestStackReview(asked.effort);
+      return request ? c.json(request, 201) : c.json({ error: "this review isn't a stack" }, 400);
+    }
+    const request = store.requestReview(asked.layer, asked.effort);
     return request ? c.json(request, 201) : c.json({ error: "that pull request isn't in this review" }, 400);
   });
 
@@ -24,9 +40,15 @@ export function reviewsRoutes({ store }: AppDeps) {
     return threads ? c.json(threads, 201) : c.json({ error: "no review with that number" }, 404);
   });
 
-  // The user asks for every recommended finding still open to be fixed; they go to the session in one frame.
-  app.post("/reviews/:n/fix", only("owner"), c => {
-    const sent = store.fixRecommended(number(c.req.param("n")));
+  // The user asks for every recommended finding still open to be fixed; they go to the session in one frame. On a
+  // review of the whole stack the body names the layer, since a fix goes on the branch that is checked out.
+  app.post("/reviews/:n/fix", only("owner"), small, async c => {
+    const text = await c.req.text();
+    const body = fixRequestSchema.safeParse(text.trim() ? JSON.parse(text) : {});
+    if (!body.success) {
+      return c.json({ error: "the body names no layer" }, 400);
+    }
+    const sent = store.fixRecommended(number(c.req.param("n")), body.data.layer);
     return sent === null ? c.json({ error: "no review with that number" }, 404) : c.json({ sent });
   });
 
