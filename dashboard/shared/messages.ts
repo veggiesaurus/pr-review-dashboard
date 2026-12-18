@@ -153,7 +153,9 @@ export type Message = {
   intent?: NoteIntent;
   // Screenshots the user or Claude attached, by id under GET /api/attachments/<id>.
   images?: string[];
-  // On Claude's answer to a step it tried by hand: how it went, and the head it was tried at.
+  // On the owner's request for one of Claude Code's built-in skills on a PR (Simplify, Run): which, and the head then.
+  action?: { skill: SkillAction; head: string };
+  // On Claude's answer to a step it tried by hand, or to Run: how it went, and the head it was tried at.
   tried?: { outcome: Tried; head: string };
   // On Claude's answer that a thread is dealt with: where the change is, and what it ran to check it.
   fix?: Fix;
@@ -203,6 +205,15 @@ export type ReviewRequest = z.infer<typeof reviewRequestSchema>;
 // Fix recommended on a review of the whole stack fixes one layer's findings at a time.
 export const fixRequestSchema = z.object({ layer: layer.optional() });
 export const triesRequestSchema = z.object({ layer });
+// Built-in skills the ready check runs on one PR besides the reviews: simplify cleans up the checked-out branch's
+// code in the working tree, run launches the app at the PR's head and shows the change working.
+export const SKILL_ACTIONS = ["simplify", "run"] as const;
+export type SkillAction = (typeof SKILL_ACTIONS)[number];
+export const actionRequestSchema = z.object({ layer, skill: z.enum(SKILL_ACTIONS) });
+export const ACTION_TEXT: Record<SkillAction, string> = {
+  simplify: "Simplify this pull request.",
+  run: "Run the app and show this pull request working.",
+};
 // What the code-review skill reports for each finding, plus whether Claude says to act on it.
 export const findingsSchema = z.object({
   findings: z

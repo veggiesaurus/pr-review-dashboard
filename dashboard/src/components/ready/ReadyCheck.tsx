@@ -6,6 +6,7 @@ import { prKey, TICK_PREFIX } from "shared/ticks";
 import { AskClaude } from "src/components/chat/AskClaude";
 import { ReviewBlock, ReviewButton, SecurityButton } from "src/components/chat/Review";
 import { Prose } from "src/components/links/Prose";
+import { ActionBlock, ActionButton } from "src/components/ready/Actions";
 import { TriedAnswer } from "src/components/ready/Tried";
 import { stepEvidence } from "src/components/ready/tries";
 import { Badge } from "src/components/ui/badge";
@@ -373,6 +374,8 @@ export function ReadyCheck({ layer }: { layer: number }) {
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <h2 className="font-serif text-xl">Before you mark it ready</h2>
         <span className="flex flex-wrap items-center justify-end gap-2">
+          <ActionButton layer={layer} skill="run" />
+          <ActionButton layer={layer} skill="simplify" />
           <SecurityButton layer={layer} />
           <ReviewButton layer={layer} />
         </span>
@@ -380,6 +383,8 @@ export function ReadyCheck({ layer }: { layer: number }) {
       <div className={BLOCKS}>
         <ReviewBlock layer={layer} />
         <ReviewBlock layer={layer} security />
+        <ActionBlock layer={layer} skill="simplify" />
+        <ActionBlock layer={layer} skill="run" />
         {blocks}
       </div>
       {!blocks.length && <p className="text-muted-foreground text-sm">Nothing more to settle than the chips above say.</p>}
