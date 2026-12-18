@@ -6,6 +6,7 @@ import { MarkdownEditor } from "src/components/chat/MarkdownEditor";
 import { describe } from "src/components/chat/notes";
 import { Screenshots, useScreenshots } from "src/components/chat/Screenshots";
 import { SEND_KEYS } from "src/components/chat/SendControls";
+import { ClaudeMark, GithubMark } from "src/components/ui/brands";
 import { Button } from "src/components/ui/button";
 import { useCommentOnLine, useComments } from "src/queries/comments.query";
 import { useIsOwner } from "src/queries/me.query";
@@ -110,6 +111,7 @@ export function Composer({
                 : `Posts it on the pull request now, as @${toGithub.login ?? "your gh login"}. Claude doesn't see it.`
             }
           >
+            <GithubMark />
             {github.isPending ? "Posting…" : "Post to GitHub"}
           </Button>
         )}
@@ -121,6 +123,7 @@ export function Composer({
           disabled={blocked}
           title={`Claude acts on it now (${SEND_KEYS})`}
         >
+          <ClaudeMark />
           Send to Claude
         </Button>
       </div>

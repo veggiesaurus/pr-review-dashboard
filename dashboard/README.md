@@ -74,9 +74,8 @@ Messages and reviewed ticks are kept in `prg.db`, a SQLite file in the state fil
 
 The PR's existing review threads show under their lines. A thread on the whole file, on an earlier version of the code or on a line the diff doesn't show sits at the top of its file's card instead. The owner can also talk on GitHub from the page, as their own `gh` login and never as Claude:
 
-- Reply on GitHub under a thread posts a reply to it, and Resolve or Unresolve settles it there, where GitHub allows that login to.
+- Reply under a thread opens one box with Cancel, Post to GitHub, which replies on the thread as the owner's login, and Send to Claude, which sends what is typed to Claude about that line (or file) with the thread quoted ahead of it. Anyone gets Send to Claude; Post to GitHub is the owner's, where GitHub lets that login reply. Resolve or Unresolve settles the thread on GitHub.
 - Each comment shows its reactions. The owner adds one from the smiley button and takes theirs away with a click on it.
-- Ask Claude under a thread, for anyone, opens a message to Claude about its line (or its file) with the thread quoted at the top, so Claude reads what was said.
 - Comment on GitHub in a line's composer posts what is typed as a comment on that line or range straight away, on the commit the guide was built from. It is refused when the PR has moved past that commit, until a rebuild, and for unchanged lines outside the diff, which GitHub doesn't take comments on.
 - Post to GitHub in the notes panel posts notes as one review. A dialog first shows exactly what would go, on which commit and under whose login, and it defaults to a pending review.
 
