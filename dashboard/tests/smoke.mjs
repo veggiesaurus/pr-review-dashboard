@@ -137,14 +137,14 @@ const tab = async name => {
 };
 const outline = () => page.getByRole("navigation", { name: "Outline" });
 const panel = () => page.getByRole("complementary", { name: "Claude" });
-// Opens the Claude panel from the top bar's button, if it isn't open.
+// Opens the Claude panel from the top bar's button, if it isn't open. The button toggles, so it goes by whether the
+// button says the panel is open rather than by whether the panel has been drawn yet.
 const claude = async () => {
-  if (!(await panel().isVisible())) {
-    await page
-      .getByRole("banner")
-      .getByRole("button", { name: /^Claude/ })
-      .click();
+  const button = page.getByRole("banner").getByRole("button", { name: /^Claude/ });
+  if ((await button.getAttribute("aria-pressed")) !== "true") {
+    await button.click();
   }
+  await panel().waitFor();
 };
 // The panel keeps the thread it last had open; this goes back to the list.
 const allThreads = async () => {
