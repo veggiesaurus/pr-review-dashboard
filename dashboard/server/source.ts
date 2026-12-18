@@ -45,7 +45,6 @@ function kept<T>(cache: Kept<T>, key: string, make: () => Promise<T>) {
 // commit can no longer be read: a link into a pull request's branch outlives a force-push of that branch.
 export function sourceReader(runner: Runner, repo: string, keep?: string) {
   const clones: Kept<string[]> = new Map();
-  const collaborators: Kept<boolean> = new Map();
   const files = new Map<string, string>();
 
   const clonesOf = (name: string) =>
@@ -115,12 +114,5 @@ export function sourceReader(runner: Runner, repo: string, keep?: string) {
 
     // The clone of another repo that has a commit, for a check that needs more than one file of it.
     clone: cloneWith,
-
-    // Any failure to find out counts as no.
-    collaborator: (login: string, name: string) =>
-      kept(collaborators, `${login.toLowerCase()} ${name}`, async () => {
-        const checked = await runner(["gh", "api", `repos/${name}/collaborators/${encodeURIComponent(login)}`], repo).catch(() => null);
-        return checked?.code === 0;
-      }),
   };
 }

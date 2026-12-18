@@ -11,7 +11,7 @@ import { PostDialog } from "src/components/chat/PostDialog";
 import { Screenshots } from "src/components/chat/Screenshots";
 import { ClaudeThreadBlock, DraftEditor, layerOf, StateBadge } from "src/components/chat/ThreadBlock";
 import { TurnBadge } from "src/components/chat/Turn";
-import { type ClaudeThread, mentionsOf, unread, useThreads } from "src/components/chat/useThreads";
+import { type ClaudeThread, useThreads } from "src/components/chat/useThreads";
 import { usePhone } from "src/components/diff/hooks";
 import { MessageText } from "src/components/links/Markdown";
 import { Badge } from "src/components/ui/badge";
@@ -28,7 +28,6 @@ import {
   TraceTitle,
 } from "src/components/ui/trace";
 import { useComments } from "src/queries/comments.query";
-import { useIsOwner, useMe } from "src/queries/me.query";
 import { errorText, useDeleteDraft, useFixOpenNotes, useSendDrafts } from "src/queries/messages.mutation";
 import { useSession } from "src/queries/messages.query";
 import { useLayer, useReview } from "src/queries/review.query";
@@ -118,7 +117,7 @@ function DraftItem({ note, pick }: { note: Message; pick: boolean }) {
         <DraftEditor message={note} onDone={() => setEditing(false)} />
       ) : (
         <>
-          <MessageText text={note.text} layer={layerOf(note, shown)} mentions={note.mentions} />
+          <MessageText text={note.text} layer={layerOf(note, shown)} />
           <Screenshots ids={note.images} />
         </>
       )}
@@ -127,7 +126,7 @@ function DraftItem({ note, pick }: { note: Message; pick: boolean }) {
 }
 
 // A sent note, folded to one line once it is settled; opening it shows the thread and its follow-up box.
-function SentItem({ thread, pick, dot }: { thread: ClaudeThread; pick: boolean; dot?: boolean }) {
+function SentItem({ thread, pick }: { thread: ClaudeThread; pick: boolean }) {
   const { root, replies } = thread;
   const [open, setOpen] = useState(false);
   const picked = useChatStore(state => state.picked.includes(root.id));
@@ -145,11 +144,6 @@ function SentItem({ thread, pick, dot }: { thread: ClaudeThread; pick: boolean; 
         >
           <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
         </button>
-        {dot && (
-          <span className="size-2 shrink-0 rounded-full bg-primary">
-            <span className="sr-only">New</span>
-          </span>
-        )}
         {pick && (
           <input
             type="checkbox"
@@ -182,19 +176,7 @@ function SentItem({ thread, pick, dot }: { thread: ClaudeThread; pick: boolean; 
 }
 
 // Part of a batch, as a queue shows it: what is left, or what is done, folded once nothing in it needs a look.
-function Queue({
-  title,
-  notes,
-  pick,
-  open,
-  dot,
-}: {
-  title: string;
-  notes: ClaudeThread[];
-  pick: (m: Message) => boolean;
-  open: boolean;
-  dot?: (thread: ClaudeThread) => boolean;
-}) {
+function Queue({ title, notes, pick, open }: { title: string; notes: ClaudeThread[]; pick: (m: Message) => boolean; open: boolean }) {
   if (notes.length === 0) {
     return null;
   }
@@ -209,7 +191,7 @@ function Queue({
       <TraceCollapsibleContent className="pl-3">
         <ul className="grid grid-cols-1 gap-1.5">
           {notes.map(thread => (
-            <SentItem key={thread.root.id} thread={thread} pick={pick(thread.root)} dot={dot?.(thread)} />
+            <SentItem key={thread.root.id} thread={thread} pick={pick(thread.root)} />
           ))}
         </ul>
       </TraceCollapsibleContent>
@@ -303,8 +285,7 @@ function GithubElsewhere({ layer }: { layer: number }) {
 // The user's notes: drafts to read and change before they go anywhere, then each sent batch with how far Claude
 // has got, and GitHub's own threads that have no line here. Copy notes is the way out with no session listening.
 export function NotesPanel({ embedded = false }: { embedded?: boolean }) {
-  const { threads, archived, notes, posts: allPosts } = useThreads();
-  const me = useMe()?.person?.id;
+  const { notes } = useThreads();
   const review = useReview().data;
   const layer = useViewStore(state => state.layer);
   const shown = useLayer(layer);
@@ -320,7 +301,6 @@ export function NotesPanel({ embedded = false }: { embedded?: boolean }) {
   const [status, setStatus] = useState("");
   const [manual, setManual] = useState<string | null>(null);
   const [posting, setPosting] = useState(false);
-  const owner = useIsOwner();
   const box = useRef<HTMLTextAreaElement>(null);
 
   const order = pageOrder(review);
@@ -330,22 +310,14 @@ export function NotesPanel({ embedded = false }: { embedded?: boolean }) {
     .sort(order);
   const sent = notes.filter(n => n.root.status !== "draft").sort((a, b) => order(a.root, b.root));
   const batches = [...new Set(sent.map(n => n.root.batch ?? 0))].sort((a, b) => b - a);
-  const posts = [...allPosts].sort((a, b) => Number(b.root.id.slice(1)) - Number(a.root.id.slice(1)));
   const nCopied = drafts.filter(d => copied[d.id] === d.text).length;
-  const canPost = Boolean(comments?.canPost) && layer !== null && owner;
+  const canPost = Boolean(comments?.canPost) && layer !== null;
   const postable = (m: Message) =>
     canPost && !m.posted && !m.anchor.outdated && (m.anchor.kind === "line" || m.anchor.kind === "tell") && m.anchor.layer === layer;
   const pickedNow = picked.filter(id => notes.some(n => n.root.id === id && postable(n.root)));
   const listening = Boolean(session?.listening);
-  // Threads where someone else named me, the unread first, then the newest mention first.
-  const isNew = (t: ClaudeThread) => mentionsOf(t, me).some(m => unread(t.root, m));
-  const newest = (t: ClaudeThread) => Number(mentionsOf(t, me).at(-1)?.id.slice(1) ?? 0);
-  const mentioned = [...threads, ...archived]
-    .filter(t => t.root.status !== "draft" && mentionsOf(t, me).length > 0)
-    .sort((a, b) => Number(isNew(b)) - Number(isNew(a)) || newest(b) - newest(a));
-  const nNew = mentioned.filter(isNew).length;
-  // Sent notes nobody settled and Claude isn't at work on, a guest's that waits on the owner's yes among them.
-  const leftOpen = owner ? notes.filter(n => openNote(n.root, n.replies)).length : 0;
+  // Sent notes nobody settled and Claude isn't at work on.
+  const leftOpen = notes.filter(n => openNote(n.root, n.replies)).length;
   const fixOpen = () =>
     fix.mutate(undefined, {
       onSuccess: ({ sent: n }) =>
@@ -411,7 +383,7 @@ export function NotesPanel({ embedded = false }: { embedded?: boolean }) {
               variant="outline"
               onClick={fixOpen}
               disabled={fix.isPending}
-              title="Asks Claude to fix every sent note still open, a guest's included"
+              title="Asks Claude to fix every sent note still open"
             >
               <Wrench />
               Fix open notes ({leftOpen})
@@ -443,7 +415,6 @@ export function NotesPanel({ embedded = false }: { embedded?: boolean }) {
           </Button>
         </div>
       </div>
-      <Queue title={nNew ? `Mentions (${nNew} new)` : "Mentions"} notes={mentioned} pick={() => false} open dot={isNew} />
       {!listening && drafts.length > 0 && (
         <p className="text-muted-foreground text-sm">
           No Claude session is listening. Sent notes wait here until one connects, or copy them into the session.
@@ -466,7 +437,7 @@ export function NotesPanel({ embedded = false }: { embedded?: boolean }) {
           className="w-full rounded-md border bg-background p-2 font-mono text-xs"
         />
       )}
-      {drafts.length === 0 && sent.length === 0 && posts.length === 0 && mentioned.length === 0 && (
+      {drafts.length === 0 && sent.length === 0 && (
         <Empty className="p-4">
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -486,7 +457,6 @@ export function NotesPanel({ embedded = false }: { embedded?: boolean }) {
           ))}
         </ul>
       )}
-      <Queue title="Posts" notes={posts} pick={() => false} open />
       {batches.map(batch => (
         <Batch key={batch} batch={batch} notes={sent.filter(n => (n.root.batch ?? 0) === batch)} pick={postable} />
       ))}

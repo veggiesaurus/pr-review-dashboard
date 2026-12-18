@@ -2,7 +2,6 @@ import { z } from "zod";
 
 import { NOTE_INTENTS, type NoteIntent } from "./intents";
 import { DISMISS_REASONS, type DismissReason, REVIEW_EFFORTS, type ReviewEffort, SEVERITIES, type Severity } from "./reviews";
-import { TABS, type Tab } from "./tabs";
 import { TRIED, type Tried } from "./tries";
 
 const layer = z.number().int().min(0).max(999_999_999);
@@ -98,19 +97,16 @@ export const questionSchema = z.object({
   question: z.string().trim().min(1).max(300),
   options: z.array(z.string().trim().min(1).max(200)).min(2).max(6),
   multiple: z.boolean().optional(),
-  // Only the owner may answer it: an approval Claude needs before acting on a guest's request.
-  owner: z.boolean().optional(),
 });
 export type Question = z.infer<typeof questionSchema>;
 
 export type Message = {
   id: string;
   from: "user" | "claude";
-  // On a user's message: who sent it, set by the server. Left out means the owner, as on messages from before guests.
-  author?: Author;
-  // On a follow-up: the owner answering an owner-only question.
-  answer?: boolean;
-  // A note is held as a draft until the batch is sent; chat goes at once.
+  // On a user's message: their GitHub account, set by the server when gh could read it.
+  author?: Person;
+  // A note is held as a draft until the batch is sent; chat goes at once. A post is a message people left for each
+  // other on a review shared before sharing was taken out: it still shows, and never goes to Claude.
   kind: "chat" | "note" | "post";
   text: string;
   // A reply and a follow-up carry their thread's anchor.
@@ -124,8 +120,6 @@ export type Message = {
   archived?: boolean;
   // On a thread's first message: the id of the last message in it the user has had on screen.
   seen?: string;
-  // The same for each guest, by their id; the server shows each reader only their own, as seen.
-  seenBy?: Record<string, string>;
   // On a thread's first message: the steps Claude took and notes on what became of it, in the order they happened.
   events?: ThreadEvent[];
   // On a message from Claude: questions it wants answered before it goes on.
@@ -160,8 +154,6 @@ export type Message = {
   checks?: Check[];
   // On a thread a person started about the change: the head it was last looked at against.
   head?: string;
-  // Ids of the people the text mentions.
-  mentions?: number[];
   // Which send took this note, from 1, and when.
   batch?: number;
   sentAt?: string;
@@ -176,7 +168,7 @@ export const IMAGE_TYPES = { png: "image/png", jpg: "image/jpeg", webp: "image/w
 export const IMAGE_ID = new RegExp(`^[0-9a-f]{64}\\.(?:${Object.keys(IMAGE_TYPES).join("|")})$`);
 
 export const newMessageSchema = z.object({
-  kind: z.enum(["chat", "note", "post"]),
+  kind: z.enum(["chat", "note"]),
   // The editor stops at 4,000 characters; its markdown escapes can make the stored text longer.
   text: z.string().trim().min(1).max(8000),
   // Left out means general; ignored on a follow-up, which takes its thread's.
@@ -185,8 +177,6 @@ export const newMessageSchema = z.object({
   // Kept on a note only.
   intent: z.enum(NOTE_INTENTS).optional(),
   images: z.array(z.string().regex(IMAGE_ID)).max(6).optional(),
-  // On a follow-up: it answers Claude's questions. Only the owner's may answer an owner-only one.
-  answer: z.boolean().optional(),
 });
 
 export const editSchema = z.object({ text: z.string().trim().min(1).max(8000) });
@@ -271,7 +261,7 @@ export const replySchema = z
 // What the session says it is doing, in a line. An empty line says it has stopped.
 export const activitySchema = z.object({ text: z.string().max(400), replyTo: messageId.optional() });
 export const attentionSchema = z.object({ text: z.string().max(400) });
-// A skill the session can run, as its own list names it, for the owner's `/` menu.
+// A skill the session can run, as its own list names it, for the `/` menu.
 export const skillSchema = z.object({ name: z.string().regex(/^[\w.-]{1,80}(:[\w.-]{1,80})?$/), description: oneLine(200).optional() });
 export const skillsSchema = z.array(skillSchema).max(300);
 export type Skill = z.infer<typeof skillSchema>;
@@ -281,71 +271,16 @@ export type Activity = { text: string; thread: string | null; at: string };
 export type Attention = { text: string; at: string };
 export type SessionInfo = { listening: boolean; activity: Activity | null; attention: Attention | null };
 
-// A GitHub user: the owner, read with gh at start, or a guest who signed in.
-// A guest who only typed a name has an empty login and avatar, and a negative id.
+// The user's GitHub account, read with gh at start.
 export type Person = { id: number; login: string; name: string | null; avatar: string };
-export type Role = "owner" | "guest";
-export type Author = Person & { role: Role };
-// Someone else's reviewed ticks. person is null for an owner gh couldn't name, or a guest who has since left.
-export type PersonTicks = { role: Role; person: Person | null; keys: string[] };
-// sharing: whether the share link works right now.
-export type Me = { role: Role; person: Person | null; sharing: boolean };
-// Where a guest's sign-in stands. code is what the owner sees beside them, to check it is really them.
-export type SignInStatus =
-  | { state: "pending"; userCode: string; verificationUri: string; expiresAt: string }
-  | { state: "waiting"; person: Person; code: string }
-  | { state: "done"; person: Person }
-  | { state: "failed"; reason: "expired" | "denied" | "not-collaborator" | "turned-away" | "error" };
-// A guest who waits for the owner. id is a public handle, never the guest's sign-in id.
-export type WaitingGuest = {
-  id: string;
-  person: Person;
-  code: string;
-  country: string | null;
-  browser: string | null;
-  alreadyIn: boolean;
-  at: string;
-};
-export const guestAnswerSchema = z.object({ allow: z.boolean() });
-// Guests sign in with GitHub when the owner set up an OAuth app, else they type a name.
-export type SignInWith = "github" | "name";
-// No brackets or line breaks, so a name can't pass for "(owner)" or a frame line in what the session reads.
-export const signInNameSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .regex(/^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .'’-]{0,39}$/u),
-});
-// unpushed: some layer's head isn't on GitHub, so guests would read code that is only on this machine.
-// blocked: why sharing can't start, from the checks that don't ask GitHub, or null.
-// waiting: guests the owner hasn't answered, oldest first.
-export type ShareInfo = {
-  sharing: boolean;
-  link: string | null;
-  signInWith: SignInWith;
-  signedIn: Person[];
-  waiting: WaitingGuest[];
-  unpushed: boolean;
-  blocked: string | null;
-};
+// person is null when gh couldn't say who the user is.
+export type Me = { person: Person | null };
 
 export type NewMessage = z.infer<typeof newMessageSchema>;
 export type Reply = z.infer<typeof replySchema>;
 
 // What the page's socket says changed; the page refetches it.
-export type Push = { type: "review" | "messages" | "session" | "github" | "ticks" | "presence"; layer?: number };
-
-// Where a page says its reader is. section is the data-section index on the Guide tab, else null.
-export const whereSchema = z.object({
-  type: z.literal("where"),
-  layer: z.number().int(),
-  tab: z.enum(TABS),
-  section: z.number().int().nullable(),
-  hidden: z.boolean(),
-});
-export type Where = z.infer<typeof whereSchema>;
-// since: when hidden last changed, so the page can dim someone who has been away a while.
-export type PresenceEntry = { person: Person; role: Role; layer: number; tab: Tab; section: number | null; hidden: boolean; since: string };
+export type Push = { type: "review" | "messages" | "session" | "github" | "ticks"; layer?: number };
 
 export const permissionRequestSchema = z.object({
   tool: z.string().min(1).max(200),
@@ -357,8 +292,7 @@ export const permissionClearSchema = z.object({
   input: z.record(z.string(), z.unknown()).optional(),
 });
 export const permissionAnswerSchema = z.object({ behavior: z.enum(["allow", "deny"]) });
-// A permission prompt the session's terminal is showing, put in words for the owner's page.
+// A permission prompt the session's terminal is showing, put in words for the page.
 export type PermissionPrompt = { id: string; text: string; code: string | null; description: string | null; at: string };
-// answerable: false on the tunnel, where the owner can see prompts but not answer them.
-export type PermissionsInfo = { prompts: PermissionPrompt[]; answerable: boolean };
+export type PermissionsInfo = { prompts: PermissionPrompt[] };
 export type PermissionState = "waiting" | "allow" | "deny" | "dropped";

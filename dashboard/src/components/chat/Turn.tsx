@@ -1,31 +1,16 @@
 import { Check, X } from "lucide-react";
-import type { Me, Message } from "shared/messages";
-import { type Turn, turnOf } from "shared/turn";
+import type { Message } from "shared/messages";
+import { turnOf } from "shared/turn";
 
 import { useChatStore } from "src/components/chat/chat.store";
 import type { ClaudeThread } from "src/components/chat/useThreads";
-import { handleOf } from "src/components/links/Github";
 import { Badge } from "src/components/ui/badge";
-import { useMe } from "src/queries/me.query";
 import { useLayer } from "src/queries/review.query";
 import { useViewStore } from "src/store/view.store";
 
-// Whether a thread waits on the reader.
-export const yours = (turn: Turn, me: Me | undefined) =>
-  turn === "owner" ? me?.role === "owner" : typeof turn === "number" && me?.role === "guest" && me.person?.id === turn;
-
-// Who a thread waits on, when that is a person. Claude's turn already shows as its work on the thread.
+// When a thread waits on the user. Claude's turn already shows as its work on the thread.
 export function TurnBadge({ thread }: { thread: ClaudeThread }) {
-  const me = useMe();
-  const turn = turnOf(thread.root, thread.replies);
-  if (turn === null || turn === "claude") {
-    return null;
-  }
-  if (yours(turn, me)) {
-    return <Badge tone="primary">Your turn</Badge>;
-  }
-  const guest = [thread.root, ...thread.replies].find(m => m.author?.id === turn)?.author;
-  return <Badge tone="outline">Waiting on {turn === "owner" || !guest ? "the owner" : handleOf(guest)}</Badge>;
+  return turnOf(thread.root, thread.replies) === "you" ? <Badge tone="primary">Your turn</Badge> : null;
 }
 
 // Under Claude's answer that something is fixed: where the change is, as a jump when the diff has that file, and

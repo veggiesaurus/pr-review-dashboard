@@ -11,12 +11,10 @@ import { stepEvidence } from "src/components/ready/tries";
 import { Badge } from "src/components/ui/badge";
 import { Button } from "src/components/ui/button";
 import { BLOCK, BLOCK_LIST, BLOCK_TITLE, BLOCKS, Block, Summary, ToneDot } from "src/components/ui/disclosure";
-import { useMe } from "src/queries/me.query";
 import { errorText, useRequestTries } from "src/queries/messages.mutation";
 import { useMessages, useSession } from "src/queries/messages.query";
 import { useLayer } from "src/queries/review.query";
-import { useOthersTicks, useSetTicks, useTicks } from "src/queries/ticks.query";
-import { namesOf, reviewedBy, sectionTickKeys } from "src/store/ticks.store";
+import { useSetTicks, useTicks } from "src/queries/ticks.query";
 import { useViewStore } from "src/store/view.store";
 import { formatHash } from "src/utils/anchors";
 import { cn } from "src/utils/cn";
@@ -64,8 +62,6 @@ export function ReadyCheck({ layer }: { layer: number }) {
   const goTo = useViewStore(state => state.goTo);
   const ticked = useTicks();
   const setTicks = useSetTicks();
-  const others = useOthersTicks();
-  const role = useMe()?.role;
   const { data: messages = [] } = useMessages();
   const askTries = useRequestTries();
   // A request waits on the server while no session listens, and the page says so rather than that Claude is at work.
@@ -230,38 +226,14 @@ export function ReadyCheck({ layer }: { layer: number }) {
     );
   }
   if (risky.length) {
-    const guides = sections.flatMap((section, index) => (section.kind === "guide" ? [index] : []));
-    const ownerRead = guides.filter(index => reviewedBy(others, sectionTickKeys(shown, index)).some(by => by.role === "owner")).length;
     blocks.push(
-      <Block
-        key="risky"
-        tone="warn"
-        // A guest is here for a second look, so the block says where one counts and what the owner has already read.
-        title={role === "guest" ? "Where a second look matters" : "Read these closely"}
-        note={
-          role === "guest" && (
-            <p className="mt-1.5 text-sm text-muted-foreground">
-              The owner has reviewed {ownerRead} of {guides.length} sections. What they reviewed starts folded, apart from the sections
-              listed here.
-            </p>
-          )
-        }
-      >
-        {risky.map(({ section, index }) => {
-          const by = reviewedBy(others, sectionTickKeys(shown, index));
-          return (
-            <li key={index}>
-              {sectionLink(index + 1)}: {section.kind === "guide" && section.risk}
-              {by.length > 0 && (
-                <Muted>
-                  {" "}
-                  {namesOf(by)} {by.length === 1 ? "has" : "have"} reviewed it.
-                </Muted>
-              )}
-              <AskClaude anchor={{ kind: "section", layer, index }} className="ml-1 align-middle" />
-            </li>
-          );
-        })}
+      <Block key="risky" tone="warn" title="Read these closely">
+        {risky.map(({ section, index }) => (
+          <li key={index}>
+            {sectionLink(index + 1)}: {section.kind === "guide" && section.risk}
+            <AskClaude anchor={{ kind: "section", layer, index }} className="ml-1 align-middle" />
+          </li>
+        ))}
       </Block>,
     );
   }
@@ -281,7 +253,6 @@ export function ReadyCheck({ layer }: { layer: number }) {
         }
         title={`Try by hand (${shown.try.filter(step => ticked(tryKey(step))).length} of ${shown.try.length})`}
         note={
-          role === "owner" &&
           untried > 0 && (
             <p className="mt-1.5 flex flex-wrap items-center gap-2">
               <Button size="sm" variant="outline" disabled={askTries.isPending} onClick={() => askTries.mutate(layer)}>
