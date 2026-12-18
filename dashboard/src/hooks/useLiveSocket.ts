@@ -43,7 +43,7 @@ export function useLiveSocket() {
       socket.onmessage = event => {
         const push = JSON.parse(String(event.data)) as Push;
         if (push.type === "github") {
-          void queryClient.invalidateQueries({ queryKey: ["github", push.layer ?? "notify"] });
+          void queryClient.invalidateQueries({ queryKey: push.layer ? ["github", push.layer] : ["github"] });
           return;
         }
         for (const key of KEYS[push.type] ?? []) {

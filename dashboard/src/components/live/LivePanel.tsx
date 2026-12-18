@@ -22,9 +22,8 @@ import { IssueSummary } from "src/components/links/Issue";
 import { Badge, type Tone } from "src/components/ui/badge";
 import { Button } from "src/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "src/components/ui/dropdown-menu";
-import { Switch } from "src/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "src/components/ui/tooltip";
-import { fetchGithub, useCiNotify, useGithub, useLinearIssue, useSetCiNotify, useSetDraft } from "src/queries/live.query";
+import { fetchGithub, useGithub, useLinearIssue, useSetDraft } from "src/queries/live.query";
 import { useIsOwner, useMe } from "src/queries/me.query";
 import { errorText } from "src/queries/messages.mutation";
 import { useLayer, useReview } from "src/queries/review.query";
@@ -259,26 +258,6 @@ function LinearCard({ issueKey, enabled }: { issueKey: string; enabled: boolean 
   );
 }
 
-function NotifySwitch() {
-  const { data } = useCiNotify();
-  const set = useSetCiNotify();
-  return (
-    <div className="flex items-start gap-2.5 text-sm pointer-coarse:min-h-11">
-      <Switch
-        id="ci-notify"
-        checked={data?.on ?? false}
-        onCheckedChange={on => set.mutate(on)}
-        disabled={set.isPending}
-        className="mt-0.5"
-      />
-      <label htmlFor="ci-notify" className="cursor-pointer">
-        Tell Claude when checks finish or one fails
-        <span className="block text-muted-foreground text-xs">Each change wakes the Claude session with one message naming the check.</span>
-      </label>
-    </div>
-  );
-}
-
 // The PR's state. On the owner's own open PR it is a menu that moves it between open and draft, as its author may on
 // GitHub; the server checks again.
 function PrState({ layer, pr, owner }: { layer: number; pr: LivePr; owner: boolean }) {
@@ -422,11 +401,6 @@ export function LivePanel({ layer }: { layer: number }) {
             </div>
             <Checks live={live} layer={layer} />
             <Reviewers pr={pr} />
-            {owner && (
-              <div className="border-t pt-3">
-                <NotifySwitch />
-              </div>
-            )}
           </>
         )}
       </div>

@@ -39,7 +39,7 @@ Diffs are unified or split, with formatting-only lines hidden unless asked for, 
 
 On a stack a dropdown in the top bar picks the layer, and the stack panel at the top of the Overview lists each layer with its checks and what the stack check found, including a layer that needs a rebase or conflicts with its base. The layer, the tab and the last file or line jumped to are in the URL, so Back works and a link can point at one file.
 
-The live panel shows the PR's state, conflicts, checks and reviewers from GitHub, including checks the trunk's rules require that nothing has reported, and a card for each Linear issue the PR names. Checks are polled only while a page is open: every 20 s while they run, every 3 minutes once settled, every 10 minutes for a closed PR. A switch (off by default) tells the Claude session when checks finish or one fails.
+The live panel shows the PR's state, conflicts, checks and reviewers from GitHub, including checks the trunk's rules require that nothing has reported, and a card for each Linear issue the PR names. Checks are polled only while a page is open: every 20 s while they run, every 3 minutes once settled, every 10 minutes for a closed PR. The Claude session is told when checks finish or one fails, whenever it is listening.
 
 A PR's [artifacts](https://docs.github.com/en/pull-requests/reference/pull-request-artifacts), the reports tools attach to it, are listed under its description with who made each one, when, and whether it was for an older commit. Markdown ones open in the page; HTML ones open on GitHub. They are in public preview there, so if they can't be read the list is left out.
 

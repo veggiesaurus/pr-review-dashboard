@@ -2,7 +2,7 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 
-import type { AllowedRefs, CiNotify, GithubRefResponse } from "../../shared/live";
+import type { AllowedRefs, GithubRefResponse } from "../../shared/live";
 import { REPO, type Ref, refId, SHA, UPLOAD_ID, uploadUrl } from "../../shared/refs";
 import type { AppDeps } from "../app";
 import { githubLogin } from "../comments";
@@ -47,7 +47,6 @@ export function githubRoutes(deps: AppDeps) {
   const avatars: Avatars = new Map();
   const pictures = new Map<string, Promise<Avatar | null>>();
   const refs = new Map<string, { at: number; value: Promise<GithubRefResponse> }>();
-  const notify: CiNotify = { on: false };
   deps.review.onChange(() => {
     refs.clear();
     pictures.clear();
@@ -61,7 +60,8 @@ export function githubRoutes(deps: AppDeps) {
     watching: () => deps.store.watching,
     onChange: (layer, before, after) => {
       deps.store.notify("github", layer.id);
-      const frame = notify.on && deps.store.listening ? ciFrame(layer, deps.review.stacked, before, after) : null;
+      // The session hears when checks finish or one fails, whenever it listens.
+      const frame = deps.store.listening ? ciFrame(layer, deps.review.stacked, before, after) : null;
       if (frame) {
         deps.store.tell(frame);
       }
@@ -117,14 +117,6 @@ export function githubRoutes(deps: AppDeps) {
     } finally {
       changing = false;
     }
-  });
-
-  app.get("/github/notify", c => c.json(notify));
-
-  app.put("/github/notify", only("owner"), small, zValidator("json", z.object({ on: z.boolean() })), c => {
-    notify.on = c.req.valid("json").on;
-    deps.store.notify("github");
-    return c.json(notify);
   });
 
   app.get("/refs", async c => {

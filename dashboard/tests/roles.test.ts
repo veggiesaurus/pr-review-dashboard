@@ -13,7 +13,6 @@ const OWNER_ONLY = [
   ["GET", "/api/layers/12/local"],
   ["POST", "/api/layers/12/comments/preview"],
   ["POST", "/api/layers/12/comments/post"],
-  ["PUT", "/api/github/notify"],
   ["POST", "/api/layers/12/github/draft"],
   ["GET", "/api/share"],
   ["POST", "/api/share"],
