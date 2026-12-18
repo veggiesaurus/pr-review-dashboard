@@ -3,7 +3,8 @@ import type { LocalEdit } from "shared/local";
 import type { LineAnchor } from "shared/messages";
 import type { Hunk, Layer, ReviewFile, Tell } from "shared/payload";
 import { openComposer, useChatStore } from "src/components/chat/chat.store";
-import { type Thread, useAnchoredThreads } from "src/components/chat/useThreads";
+import { GithubThreadBlock } from "src/components/chat/ThreadBlock";
+import { type Thread, useAnchoredThreads, useFileGithubThreads } from "src/components/chat/useThreads";
 import { CrossLayerRow, useCrossLinks } from "src/components/diff/CrossLayer";
 import { DiffContext, type DiffContextValue } from "src/components/diff/context";
 import { GapBody, type GapSelection, type HeadMarks } from "src/components/diff/GapBody";
@@ -62,6 +63,9 @@ export function DiffTable({ layer, file, hunks, section, changed = NONE_CHANGED 
   const wide = useWide();
   const split = layout === "split" && wide;
   const threads = useAnchoredThreads(layer.id, file.id);
+  // Shown once per file, with its first hunk, when a file is split across sections.
+  const fileThreads = useFileGithubThreads(layer.id, file.path);
+  const firstCard = hunks[0]?.id === file.hunks[0]?.id;
   const composer = useChatStore(state => state.composer);
   const edits = useLocalChanges(layer.id).data?.files[file.id];
   // The places being previewed, by the head line each edit comes after.
@@ -327,6 +331,7 @@ export function DiffTable({ layer, file, hunks, section, changed = NONE_CHANGED 
         onMouseLeave={onMouseLeave}
         onClick={onClick}
       >
+        {firstCard && fileThreads.map(view => <GithubThreadBlock key={view.root.id} view={view} className="border-b font-sans" />)}
         {elsewhere.length > 0 && (
           <p className="border-b bg-card px-3 py-1.5 font-sans text-xs text-muted-foreground">
             Your checkout also changes {elsewhere.length === 1 ? "line" : "lines"} {elsewhere.join(", ")} of this file, outside what the
