@@ -1,20 +1,8 @@
-import { createHash } from "node:crypto";
-
 import { z } from "zod";
 
-import type {
-  GithubThread,
-  GithubUser,
-  InlinePlace,
-  IssueOption,
-  PostMode,
-  PostPreview,
-  ReactionContent,
-  ReviewComment,
-  ThreadPlace,
-} from "../shared/comments";
+import type { GithubThread, GithubUser, InlinePlace, IssueOption, ReactionContent, ThreadPlace } from "../shared/comments";
 import { REACTIONS } from "../shared/comments";
-import type { LineAnchor, Message } from "../shared/messages";
+import type { LineAnchor } from "../shared/messages";
 import type { Layer } from "../shared/payload";
 import { resolveAnchor } from "./anchors";
 import { parseJson, type RunResult } from "./exec";
@@ -23,7 +11,6 @@ import type { Review } from "./review";
 export type Runner = (cmd: string[], cwd: string, timeoutMs?: number, input?: string) => Promise<RunResult>;
 
 export const REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
-const SHA = /^[0-9a-f]{40}$/;
 
 const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -31,7 +18,6 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
     pullRequest(number: $number) {
       headRefOid
       participants(first: 50) { nodes { login name avatarUrl } }
-      reviews(states: PENDING, first: 1) { totalCount }
       reviewThreads(first: 100) {
         totalCount
         nodes {
@@ -59,7 +45,6 @@ const threadsSchema = z.object({
       pullRequest: z.object({
         headRefOid: z.string(),
         participants: userNodes,
-        reviews: z.object({ totalCount: z.number() }),
         reviewThreads: z.object({
           totalCount: z.number(),
           nodes: z.array(
@@ -105,7 +90,6 @@ export type ThreadsRead = {
   threads: GithubThread[];
   more: boolean;
   head: string | null;
-  pendingReviews: number;
   // Each author's picture address stays here; the page asks for it by login.
   avatars: Map<string, string>;
   // The REST id of each thread's first comment, which GitHub's reply endpoint takes.
@@ -151,7 +135,6 @@ export async function readThreads(run: Runner, cwd: string, layer: Layer): Promi
     threads: [],
     more: false,
     head: null,
-    pendingReviews: 0,
     avatars: new Map(),
     replyTo: new Map(),
     people: [],
@@ -245,7 +228,6 @@ export async function readThreads(run: Runner, cwd: string, layer: Layer): Promi
     threads,
     more: pr.reviewThreads.totalCount > threads.length,
     head: pr.headRefOid,
-    pendingReviews: pr.reviews.totalCount,
     avatars,
     replyTo,
     people: [...people.values()],
@@ -300,7 +282,6 @@ export async function githubLogin(run: Runner, cwd: string) {
   return parsed.success ? parsed.data.login : null;
 }
 
-// A note as an inline comment, only on a line of this layer's diff as the server finds it now.
 // Where on GitHub a line of this layer's diff is, as path, line and side; or why it can't take a comment.
 export function inlinePlace(review: Review, layer: Layer, line: LineAnchor): InlinePlace | string {
   if (line.layer !== layer.id) {
@@ -321,107 +302,6 @@ export function inlinePlace(review: Review, layer: Layer, line: LineAnchor): Inl
   return { path: found.path, line: end, side, ...(end !== line.line && { startLine: line.line, startSide: side }) };
 }
 
-function toComment(review: Review, layer: Layer, note: Message | undefined): ReviewComment | string {
-  if (note?.from !== "user" || note.kind !== "note" || note.replyTo) {
-    return "not one of your notes";
-  }
-  if (note.posted) {
-    return "already on GitHub";
-  }
-  const { anchor } = note;
-  if (anchor.outdated) {
-    return "its line has gone from the diff since a rebuild";
-  }
-  if (anchor.kind !== "line" && anchor.kind !== "tell") {
-    return "only a note on a line can be an inline comment";
-  }
-  if (anchor.layer !== layer.id) {
-    return `it is on #${anchor.layer}, not this pull request`;
-  }
-  const line =
-    anchor.kind === "line"
-      ? anchor
-      : (() => {
-          const side = anchor.line[0] as "L" | "R";
-          const n = Number(anchor.line.slice(1));
-          const tell = layer.tells.find(t => t.file === anchor.file && t.line === anchor.line);
-          const found: LineAnchor | null = tell
-            ? { kind: "line", layer: layer.id, file: anchor.file, hunk: tell.hunk, side, line: n }
-            : null;
-          return found;
-        })();
-  const place = line ? inlinePlace(review, layer, line) : "its line isn't in the diff";
-  if (typeof place === "string") {
-    return place;
-  }
-  return {
-    id: note.id,
-    ...place,
-    // A nit and a question say so, as reviewers write them; a fix is what a review comment asks for anyway.
-    body: note.intent && note.intent !== "fix" ? `${note.intent}: ${note.text}` : note.text,
-  };
-}
-
-// The exact body gh sends to GitHub's create-a-review endpoint. Without an event GitHub keeps the review pending.
-export function reviewBody(commit: string, mode: PostMode, summary: string, comments: ReviewComment[]) {
-  return {
-    commit_id: commit,
-    ...(summary && { body: summary }),
-    ...(mode === "now" && { event: "COMMENT" }),
-    comments: comments.map(c => ({
-      path: c.path,
-      body: c.body,
-      line: c.line,
-      side: c.side,
-      ...(c.startLine !== undefined && { start_line: c.startLine, start_side: c.startSide }),
-    })),
-  };
-}
-
-export function buildPreview(
-  review: Review,
-  layer: Layer,
-  notes: (id: string) => Message | undefined,
-  request: { ids: string[]; mode: PostMode; summary: string },
-  context: { login: string; head: string | null; pendingReviews: number },
-): PostPreview | string {
-  const repo = repoOf(layer);
-  const number = layer.meta.number;
-  const commit = layer.meta.headSha;
-  if (!repo || !number || !commit || !SHA.test(commit)) {
-    return "this layer has no pull request on GitHub";
-  }
-  if (context.head !== commit) {
-    return "The pull request has moved past the commit this guide was built from, so its line numbers may be wrong. Ask Claude to rebuild the guide first.";
-  }
-  const comments: ReviewComment[] = [];
-  const refused: PostPreview["refused"] = [];
-  for (const id of new Set(request.ids)) {
-    const comment = toComment(review, layer, notes(id));
-    if (typeof comment === "string") {
-      refused.push({ id, reason: comment });
-    } else {
-      comments.push(comment);
-    }
-  }
-  const body = reviewBody(commit, request.mode, request.summary, comments);
-  const confirm = createHash("sha256")
-    .update(JSON.stringify({ login: context.login, repo, number, body }))
-    .digest("hex");
-  return {
-    login: context.login,
-    repo,
-    number,
-    commit,
-    mode: request.mode,
-    summary: request.summary,
-    comments,
-    refused,
-    pendingExists: context.pendingReviews > 0,
-    confirm,
-  };
-}
-
 const createdSchema = z.object({ id: z.number(), html_url: z.string().nullish() });
 
 // POST a JSON body to a GitHub REST path with the owner's gh, and the page's address for what it made.
@@ -434,11 +314,6 @@ async function ghPost(run: Runner, cwd: string, path: string, body: unknown) {
   }
   const url = created.data.html_url?.startsWith("https://") ? created.data.html_url : null;
   return { ok: true as const, url };
-}
-
-export function postReview(run: Runner, cwd: string, preview: PostPreview) {
-  const body = reviewBody(preview.commit, preview.mode, preview.summary, preview.comments);
-  return ghPost(run, cwd, `repos/${preview.repo}/pulls/${preview.number}/reviews`, body);
 }
 
 // The exact body of GitHub's create-a-review-comment endpoint: one comment on a line, posted straight away.

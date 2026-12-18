@@ -1,10 +1,9 @@
-import { Archive, ArchiveRestore, ArrowLeft, CircleSlash, Crosshair, MessageCircle, Plus, Send, Wrench, X } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeft, CircleSlash, Crosshair, MessageCircle, Plus, Wrench, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Anchor, PermissionsInfo } from "shared/messages";
 import { DISMISS_REASONS, DISMISS_TEXT, fixable } from "shared/reviews";
 import { Composer } from "src/components/chat/Composer";
 import { type Focus, useChatStore } from "src/components/chat/chat.store";
-import { NotesPanel } from "src/components/chat/NotesPanel";
 import { describe, firstLine, GROUPS, jumpTo, onCode, oneLine, shortLabel } from "src/components/chat/notes";
 import { ClaudeThreadBlock, ReplyBox, StateBadge, Thinking } from "src/components/chat/ThreadBlock";
 import { useSwipeAway } from "src/components/chat/useSwipeAway";
@@ -23,8 +22,7 @@ import {
 import { Summary } from "src/components/ui/disclosure";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "src/components/ui/empty";
 import { Resizer } from "src/components/ui/resizer";
-import { Segmented } from "src/components/ui/segmented";
-import { errorText, useAddMessage, useArchiveReview, useArchiveThread, useSendDrafts } from "src/queries/messages.mutation";
+import { errorText, useAddMessage, useArchiveReview, useArchiveThread } from "src/queries/messages.mutation";
 import { useSession } from "src/queries/messages.query";
 import { useAnswerPermission, usePermissions } from "src/queries/permissions.query";
 import { useReview } from "src/queries/review.query";
@@ -63,7 +61,7 @@ function ThreadMenu({ thread: { root, replies }, show }: { thread: ClaudeThread;
       )}
       {root.from === "claude" && root.review && !root.archived && fixable(root, replies) && (
         <>
-          <ContextMenuItem onSelect={() => add.mutate({ kind: "chat", text: "Fix this.", replyTo: root.id })}>
+          <ContextMenuItem onSelect={() => add.mutate({ text: "Fix this.", replyTo: root.id })}>
             <Wrench />
             Fix this
           </ContextMenuItem>
@@ -126,7 +124,6 @@ function ThreadItem({ thread, active }: { thread: ClaudeThread; active: boolean 
       <ContextMenu open={menuOpen} onOpenChange={open => setMenuOpen(open && !touched.current)}>
         <ContextMenuTrigger
           asChild
-          disabled={root.status === "draft"}
           onPointerDown={event => {
             touched.current = event.pointerType === "touch";
           }}
@@ -429,14 +426,14 @@ export function ClaudeButton() {
   const { threads, yours } = useThreads();
   const connected = useChatStore(state => state.connected);
   const { text, dot } = useClaudeStatus(connected);
-  const { chatOpen, setChatOpen, openDrawer } = useChatStore();
-  const open = threads.filter(t => t.root.status !== "draft" && !t.root.resolved).length;
+  const { chatOpen, setChatOpen, openChat } = useChatStore();
+  const open = threads.filter(t => !t.root.resolved).length;
   return (
     <Button
       size="sm"
       variant="outline"
       className={cn("shrink-0", chatOpen && PRESSED_BAR)}
-      onClick={() => (chatOpen ? setChatOpen(false) : openDrawer("chat"))}
+      onClick={() => (chatOpen ? setChatOpen(false) : openChat())}
       aria-pressed={chatOpen}
       title={text}
     >
@@ -451,7 +448,7 @@ export function ClaudeButton() {
   );
 }
 
-// Everything said with Claude and every draft note, beside the code rather than over it. page is a phone's whole
+// Everything said with Claude, beside the code rather than over it. page is a phone's whole
 // screen for it; otherwise it docks on the right of a wide window and slides over the page on a narrower one.
 // The panel's left edge sets its width.
 function PanelEdge() {
@@ -470,11 +467,10 @@ function PanelEdge() {
 }
 
 export function ClaudePanel({ page = false }: { page?: boolean }) {
-  const { threads, archived, yours, drafts, latestReply } = useThreads();
-  const send = useSendDrafts();
+  const { threads, archived, yours, latestReply } = useThreads();
   const archive = useArchiveThread();
   const connected = useChatStore(state => state.connected);
-  const { chatOpen, drawer, focus, composer, setChatOpen, openDrawer, setFocus, openThread } = useChatStore();
+  const { chatOpen, focus, setChatOpen, openChat, setFocus, openThread } = useChatStore();
   const status = useClaudeStatus(connected);
   const { prompting, permissions, busy, attention } = status;
 
@@ -482,9 +478,9 @@ export function ClaudePanel({ page = false }: { page?: boolean }) {
   const prompt = prompting ? permissions?.prompts[0]?.id : undefined;
   useEffect(() => {
     if (prompt) {
-      openDrawer("chat");
+      openChat();
     }
-  }, [prompt, openDrawer]);
+  }, [prompt, openChat]);
 
   // Escape closes the panel, unless a dialog or menu over it is open and takes the key first. What was typed is kept.
   useEffect(() => {
@@ -505,10 +501,7 @@ export function ClaudePanel({ page = false }: { page?: boolean }) {
   }
 
   // The thread the panel has open, which the icon beside Close puts away or brings back.
-  const shown =
-    drawer === "chat" && focus?.kind === "thread"
-      ? [...threads, ...archived].find(t => t.root.id === focus.id && t.root.status !== "draft")?.root
-      : undefined;
+  const shown = focus?.kind === "thread" ? [...threads, ...archived].find(t => t.root.id === focus.id)?.root : undefined;
   const archiveLabel = shown?.archived ? "Unarchive this thread" : "Archive this thread";
 
   return (
@@ -524,7 +517,7 @@ export function ClaudePanel({ page = false }: { page?: boolean }) {
       {!page && <PanelEdge />}
       <div className={cn("grid gap-2 border-b py-3", page ? "px-0" : "px-4")}>
         <div className="flex items-center gap-2">
-          {drawer === "chat" && focus ? (
+          {focus ? (
             <Button size="sm" variant="ghost" className="-ml-2 px-2" onClick={() => setFocus(null)}>
               <ArrowLeft />
               All threads
@@ -581,39 +574,16 @@ export function ClaudePanel({ page = false }: { page?: boolean }) {
             Claude: {firstLine(latestReply.text)}
           </button>
         )}
-        <Segmented
-          label="Claude's lists"
-          value={drawer}
-          onChange={openDrawer}
-          className="justify-self-start"
-          segments={[
-            { value: "chat", label: `Threads${threads.length ? ` (${threads.length})` : ""}` },
-            { value: "notes", label: `Notes${drafts ? ` (${drafts})` : ""}` },
-          ]}
-        />
       </div>
       {/* On a phone the panel is the whole screen and scrolls with the page; a scroll box of its own there would hold
           the swipe without being able to scroll. */}
       <div className={cn("py-3", page ? "px-0" : "min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4")}>
-        {drawer === "notes" ? (
-          <div className="motion-fade">
-            <NotesPanel embedded />
-          </div>
-        ) : focus ? (
+        {focus ? (
           <Pane threads={threads} archived={archived} focus={focus} />
         ) : (
           <ThreadList threads={threads} archived={archived} yours={yours} focus={focus} />
         )}
       </div>
-      {/* The Notes list has its own, beside Copy and Post. */}
-      {drafts > 0 && drawer !== "notes" && composer === null && (
-        <div className={cn("flex items-center justify-end gap-2 border-t py-3", page ? "px-0" : "px-4")}>
-          <Button onClick={() => send.mutate()} disabled={send.isPending}>
-            <Send />
-            Send {drafts} {drafts === 1 ? "note" : "notes"}
-          </Button>
-        </div>
-      )}
     </aside>
   );
 }

@@ -137,18 +137,14 @@ const tab = async name => {
 };
 const outline = () => page.getByRole("navigation", { name: "Outline" });
 const panel = () => page.getByRole("complementary", { name: "Claude" });
-// Opens the Claude panel from the top bar's button, if it isn't open, on its list of threads or of notes.
-const claude = async (list = "Threads") => {
+// Opens the Claude panel from the top bar's button, if it isn't open.
+const claude = async () => {
   if (!(await panel().isVisible())) {
     await page
       .getByRole("banner")
       .getByRole("button", { name: /^Claude/ })
       .click();
   }
-  await panel()
-    .getByRole("group", { name: "Claude's lists" })
-    .getByRole("button", { name: new RegExp(`^${list}`) })
-    .click();
 };
 // The panel keeps the thread it last had open; this goes back to the list.
 const allThreads = async () => {
@@ -285,7 +281,7 @@ try {
     .click({ timeout: 2000 })
     .catch(() => {});
   await summary.getByRole("button", { name: "Product" }).click();
-  await claude("Threads");
+  await claude();
   await allThreads();
   await threadList()
     .getByRole("button", { name: /And the RSS feed/ })
@@ -450,7 +446,7 @@ try {
     ([explained, hunk, pinned, code]) =>
       explained === 1 && hunk === 1 && pinned === 1 && code.includes("/blog/") && code.includes("export function postPath"),
   );
-  await check("and the box for a note at its foot is about that part, by name", () =>
+  await check("and the box at its foot is about that part, by name", () =>
     partPanel.getByRole("textbox", { name: /^Message about the diagram "Where slugs come from", the node "posts\.ts postPath"/ }).count(),
   );
   await page.keyboard.press("Escape");
@@ -808,13 +804,13 @@ try {
 
   const line = page.locator("td[data-ln][id$='-R5']").first();
   await line.hover();
-  await line.getByRole("button", { name: "Note on line 5" }).hover();
+  await line.getByRole("button", { name: "Comment on line 5" }).hover();
   await page.mouse.down();
   // posts.ts ends at line 5, so the drag runs up.
   await page.locator(`[id='${(await line.getAttribute("id")).replace(/R5$/, "R3")}']`).hover();
   await page.mouse.up();
   await check(
-    "a drag from a line's + across two more lines opens a note on all three",
+    "a drag from a line's + across two more lines opens a box on all three",
     () =>
       composerBox()
         .getAttribute("aria-label", { timeout: 500 })
@@ -822,7 +818,7 @@ try {
     label => label?.endsWith(":R3-R5"),
   );
   await line.hover();
-  await line.getByRole("button", { name: "Note on line 5" }).click();
+  await line.getByRole("button", { name: "Comment on line 5" }).click();
   await page.getByRole("textbox", { name: /^Message about/ }).fill("Why /blog and not /posts?");
   await page.getByRole("button", { name: "Send to Claude", exact: true }).click();
   await check(
@@ -831,7 +827,7 @@ try {
     n => n === 1,
   );
 
-  await claude("Threads");
+  await claude();
   await allThreads();
   await panel().getByRole("button", { name: "Ask Claude about the review as a whole" }).click();
   // The owner's chat box offers the skills the session listed after /.
@@ -958,7 +954,7 @@ try {
     text => ["Act on this", "The prefix is hard-coded.", "An empty title", "Act on the first"].every(part => text?.includes(part)),
   );
   await check("the button is free again once Claude has answered", () => page.getByRole("button", { name: "Claude Review" }).isEnabled());
-  await claude("Threads");
+  await claude();
   await allThreads();
   const newest = panel().getByRole("button", { name: /^Claude: Act on the first/ });
   await check("Claude's newest answer shows at the top of the Claude panel", () => newest.count());
@@ -1093,7 +1089,7 @@ try {
     () => found.textContent(),
     text => text?.includes("1 fixed, 1 declined, 1 dismissed") && !text.includes("Act on this"),
   );
-  await claude("Threads");
+  await claude();
   await allThreads();
   await page.getByRole("button", { name: `Archive every thread of review ${reviewNo}` }).click();
   await check(
@@ -1101,7 +1097,7 @@ try {
     () => found.count(),
     n => n === 0,
   );
-  // Claude settles a thread while a follow-up is half typed: the text stays, through the panel closing and a look at the notes.
+  // Claude settles a thread while a follow-up is half typed: the text stays, through the panel closing.
   await threadList()
     .getByRole("button", { name: /Is this safe to merge/ })
     .click();
@@ -1115,16 +1111,9 @@ try {
     ([answer, text]) => answer > 0 && text === "And is it safe to dep",
   );
   await page.keyboard.press("Escape");
-  await claude("Threads");
+  await claude();
   await check(
     "it is still there after the panel closes and opens",
-    () => typed(followUp()),
-    text => text === "And is it safe to dep",
-  );
-  await claude("Notes");
-  await claude("Threads");
-  await check(
-    "and after a look at the notes",
     () => typed(followUp()),
     text => text === "And is it safe to dep",
   );
@@ -1257,7 +1246,7 @@ try {
   await page.getByRole("button", { name: "Split", exact: true }).click();
   await check("split view draws every diff in two halves", unsplit, n => n === 0);
   await check(
-    "the note finds its line again after the redraw",
+    "the thread finds its line again after the redraw",
     () =>
       page
         .locator(`.prg-diff tr:has(${NOTE_ID})`)
@@ -1597,8 +1586,7 @@ try {
   console.log("evidence ok");
 
   {
-    // A note Claude asks about first waits on the user, who can have every such note fixed at once.
-    // The fix then says where the change is and what was run to check it.
+    // A thread Claude asks about first waits on the user. The fix then says where the change is and what was run to check it.
     await open(work.link);
     const ownerKey = new URL(work.link).searchParams.get("t");
     const asOwner = (path, data) =>
@@ -1608,8 +1596,7 @@ try {
     const hunk = file.hunks.find(h => h.lines.some(row => row[0] === "+"));
     const line = hunk.lines.find(row => row[0] === "+")[2];
     const anchor = { kind: "line", layer: layer.id, file: file.id, hunk: hunk.id, side: "R", line };
-    const note = await (await asOwner("messages", { kind: "note", text: "Escape the slug first.", anchor })).json();
-    await asOwner("messages/send");
+    const note = await (await asOwner("messages", { text: "Escape the slug first.", anchor })).json();
     await asSession("replies", {
       replyTo: note.id,
       text: "That changes how every link is built.",
@@ -1617,7 +1604,7 @@ try {
     });
     const mine = () => panel().locator(`#t-${note.id}`);
     const openMine = async () => {
-      await claude("Threads");
+      await claude();
       await allThreads();
       await threadList()
         .getByRole("button", { name: /Escape the slug first/ })
@@ -1629,7 +1616,7 @@ try {
       () => page.title(),
       title => /^\(\d+\) /.test(title),
     );
-    await claude("Threads");
+    await claude();
     await check("the panel lists what waits on the reader first", () =>
       threadList()
         .getByText(/^Waiting on you \(\d+\)$/)
@@ -1637,23 +1624,6 @@ try {
     );
     await openMine();
     await check("and the thread says it is the reader's turn", () => mine().getByText("Your turn", { exact: true }).count());
-    await page.keyboard.press("Escape");
-
-    await claude("Notes");
-    await panel()
-      .getByRole("button", { name: /^Fix open notes \(\d+\)$/ })
-      .click();
-    await check("Fix open notes asks for the note on its own thread", async () =>
-      (await said()).some(m => m.replyTo === note.id && m.from === "user" && m.text === "Fix this."),
-    );
-    await check(
-      "and a note that has been asked for isn't offered again",
-      () =>
-        panel()
-          .getByRole("button", { name: /^Fix open notes/ })
-          .count(),
-      n => n === 0,
-    );
     await page.keyboard.press("Escape");
 
     await asSession("replies", {

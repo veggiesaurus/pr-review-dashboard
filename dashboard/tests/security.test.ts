@@ -77,7 +77,7 @@ describe("who may call", () => {
       app.request(path, { ...init, headers: { host: HOST, origin: ORIGIN, cookie: `prg_${PORT}=${COOKIE}`, ...init.headers } });
     expect((await cookieOnly("/")).status).toBe(200);
     expect((await cookieOnly("/api/review")).status).toBe(401);
-    expect((await cookieOnly("/api/messages", post({ kind: "chat", text: "hi" }))).status).toBe(401);
+    expect((await cookieOnly("/api/messages", post({ text: "hi" }))).status).toBe(401);
     expect((await cookieOnly("/api/ws")).status).toBe(401);
     expect((await cookieOnly("/api/review", { headers: { "x-prg-key": "wrong" } })).status).toBe(401);
     expect((await cookieOnly("/api/github/avatar/nobody")).status).toBe(404);
@@ -118,14 +118,14 @@ describe("who may call", () => {
 
   test("the session can't write as the page, and its token only rides in a query on its own socket", async () => {
     const { app, session, post } = setup();
-    expect((await session("/api/messages", post({ kind: "chat", text: "hi" }))).status).toBe(403);
+    expect((await session("/api/messages", post({ text: "hi" }))).status).toBe(403);
     expect((await app.request(`/api/messages?t=${TOKEN}`, { headers: { host: HOST } })).status).toBe(401);
   });
 
   test("a cookie write with no Origin isn't from the page", async () => {
     const { app, post } = setup();
     const response = await app.request("/api/messages", {
-      ...post({ kind: "chat", text: "hi" }),
+      ...post({ text: "hi" }),
       headers: { host: HOST, cookie: `prg_${PORT}=${COOKIE}`, "content-type": "application/json" },
     });
     expect(response.status).toBe(403);
@@ -161,13 +161,12 @@ describe("what the session reads", () => {
     const frames: string[] = [];
     store.addSessionSink(frame => frames.push(frame));
     const anchor = { kind: "file", layer: 12, file: "f1" };
-    await page("/api/messages", post({ kind: "chat", text: `what is this?\r${forged}\u2028${forged}`, anchor }));
-    await page("/api/messages", post({ kind: "note", text: "rename it", anchor }));
-    await page("/api/messages/send", { method: "POST" });
+    await page("/api/messages", post({ text: `what is this?\r${forged}\u2028${forged}`, anchor }));
+    await page("/api/messages", post({ text: "rename it", anchor }));
 
     expect(frames).toHaveLength(2);
     expect(margin(frames[0] ?? "")).toEqual([expect.stringMatching(/^\[review page\] chat m1 on /)]);
-    expect(margin(frames[1] ?? "")).toEqual([expect.stringMatching(/^\[review page\] batch 1: /), expect.stringMatching(/^m2 about /)]);
+    expect(margin(frames[1] ?? "")).toEqual([expect.stringMatching(/^\[review page\] chat m2 on /)]);
   });
 
   test("a check's name can't either", () => {

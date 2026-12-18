@@ -202,7 +202,7 @@ export function DiffTable({ layer, file, hunks, section, changed = NONE_CHANGED 
 
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
-  // A text selection across lines of one hunk offers a note on those lines.
+  // A text selection across lines of one hunk offers a comment on those lines.
   const offer = useRef(() => {});
   offer.current = () => {
     const found = wrap.current ? rangeFromSelection(wrap.current) : null;
@@ -411,7 +411,7 @@ export function DiffTable({ layer, file, hunks, section, changed = NONE_CHANGED 
             style={{ top: pick.top, left: pick.left }}
             className="absolute z-10 cursor-pointer whitespace-nowrap rounded-md border bg-popover px-2 py-1 font-sans text-popover-foreground text-xs shadow-md pointer-coarse:mt-5 pointer-coarse:min-h-11 hover:text-primary"
           >
-            Note on lines {pick.anchor.line} to {pick.anchor.endLine ?? pick.anchor.line}
+            Comment on lines {pick.anchor.line} to {pick.anchor.endLine ?? pick.anchor.line}
           </button>
         )}
         {usage && <UsagesPopover layer={layer.id} target={usage} onClose={() => setUsage(null)} />}

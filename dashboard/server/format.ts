@@ -5,7 +5,7 @@ import { DISMISS_TEXT } from "../shared/reviews";
 import { typedText } from "../shared/typed";
 
 const FRAME_LIMIT = 6000;
-const NOTE_LIMIT = 2500;
+const ITEM_LIMIT = 2500;
 
 // Every kind of line break becomes a newline first, so no line of quoted text can start at the margin.
 const indent = (text: string, by = "  ") => text.replace(/\r\n?|[\v\f\u0085\u2028\u2029]/g, "\n").replace(/^/gm, by);
@@ -76,26 +76,6 @@ function inParts(intro: string, items: string[], name: string) {
       ? `${intro} It comes in ${parts.length} parts.${part.slice(intro.length)}`
       : `[review page] ${name}, part ${i + 1} of ${parts.length}\n\n${part}`,
   );
-}
-
-export function notesFrames(notes: Message[], batch: number, scope: string, dir?: string) {
-  const intro =
-    `[review page] batch ${batch}: ${notes.length} ${notes.length === 1 ? "note" : "notes"} on ${flat(scope)}. ` +
-    "Fix what they ask in the working tree and leave it unstaged; answer questions in the reply. " +
-    'For each note, POST /api/replies {"replyTo":"<id>","state":"working"} when you start it, then ' +
-    '{"replyTo":"<id>","state":"done"|"answered"|"declined","text":"what you did, the answer, or why not"}. ' +
-    FIX_FIELDS +
-    (notes.some(note => note.intent)
-      ? " A note marked (fix) wants the change made, (question) an answer and no change, (nit) the change only if it is trivial."
-      : "");
-  const items = notes.map(note =>
-    clip(
-      [`${note.id}${note.intent ? ` (${note.intent})` : ""} ${about(note)}`, ...shots(note, dir), indent(typedText(note.text))].join("\n"),
-      NOTE_LIMIT,
-    ),
-  );
-  const frames = inParts(intro, items, `batch ${batch}`);
-  return frames;
 }
 
 const patchOf = (finding: Message, name: string) =>
@@ -240,7 +220,7 @@ export function securityReviewFrame(
 }
 
 const findingItem = (finding: Message) =>
-  clip([`${finding.id} ${about(finding)}`, indent(finding.text), ...patchOf(finding, "proposed patch")].join("\n"), NOTE_LIMIT);
+  clip([`${finding.id} ${about(finding)}`, indent(finding.text), ...patchOf(finding, "proposed patch")].join("\n"), ITEM_LIMIT);
 
 // Findings still open when the pull request gets a new head go back to the session to be looked at again.
 export function recheckFrames(findings: Message[], scope: string) {
@@ -252,16 +232,8 @@ export function recheckFrames(findings: Message[], scope: string) {
   return inParts(intro, findings.map(findingItem), "re-check");
 }
 
-// A person's thread as a frame lists it: what it is about, what they wrote, and Claude's last word on it.
-const threadItem = (thread: Message, last?: Message) =>
-  clip(
-    [
-      `${thread.id} ${about(thread)}`,
-      indent(typedText(thread.text)),
-      ...(last ? [indent(`you last said: ${flat(clip(typedText(last.text), 400))}`, "    ")] : []),
-    ].join("\n"),
-    NOTE_LIMIT,
-  );
+// A person's thread as a frame lists it: what it is about, and what they wrote.
+const threadItem = (thread: Message) => clip([`${thread.id} ${about(thread)}`, indent(typedText(thread.text))].join("\n"), ITEM_LIMIT);
 
 // Threads people left open on the change go back at a new head too, to be settled where it deals with them.
 export function recheckThreadFrames(threads: Message[], scope: string) {
@@ -274,20 +246,6 @@ export function recheckThreadFrames(threads: Message[], scope: string) {
     intro,
     threads.map(thread => threadItem(thread)),
     "re-check of threads",
-  );
-}
-
-// The open notes the user asked to have fixed in one go.
-export function fixNotesFrames(notes: { note: Message; last?: Message }[], scope: string) {
-  const intro =
-    `[review page] fix ${notes.length} open ${notes.length === 1 ? "note" : "notes"} on ${flat(scope)}. ` +
-    "Fix each in the working tree and leave it unstaged, then run what checks it. " +
-    'For each, POST /api/replies {"replyTo":"<id>","state":"working"} when you start it, then ' +
-    `{"replyTo":"<id>","state":"done"|"declined","text":"what you changed, or why not"}. ${FIX_FIELDS}`;
-  return inParts(
-    intro,
-    notes.map(({ note, last }) => threadItem(note, last)),
-    "fix of open notes",
   );
 }
 
@@ -307,7 +265,7 @@ export function tryFrames(asks: Message[], scope: string) {
   );
 }
 
-// The findings the user asked to have fixed in one go, answered one by one as a batch of notes is.
+// The findings the user asked to have fixed in one go, each answered on its own.
 export function fixFrames(findings: Message[], n: number, scope: string, branchRule?: string) {
   const intro =
     `[review page] fix ${findings.length} recommended ${findings.length === 1 ? "finding" : "findings"} of review ${n} on ${flat(scope)}. ` +

@@ -111,7 +111,7 @@ describe("references", () => {
     const gh = fakeGh();
     const { page, session, post } = await withText("Nothing here.", { runner: gh.runner });
 
-    expect((await page("/api/messages", post({ kind: "chat", text: "what about #8 and FRO-1?" }))).status).toBe(201);
+    expect((await page("/api/messages", post({ text: "what about #8 and FRO-1?" }))).status).toBe(201);
     expect((await page("/api/github/acme/shop/issues/8")).status).toBe(404);
     expect(gh.calls).toHaveLength(0);
 

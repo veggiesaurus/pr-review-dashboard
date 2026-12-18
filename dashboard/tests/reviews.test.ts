@@ -74,7 +74,7 @@ describe("a review asked for from the page", () => {
 
   test("asking for a fix quotes the finding, and the whole review archives at once", async () => {
     const { store, frames, page, post } = await reviewed();
-    await page("/api/messages", post({ kind: "chat", text: "Fix this.", replyTo: "m2" }));
+    await page("/api/messages", post({ text: "Fix this.", replyTo: "m2" }));
     expect(frames.at(-1)).toStartWith("[review page] chat m6 on acme/shop#12 at aaaaaaa, following up on m2");
     expect(frames.at(-1)).toContain("    the finding: trim() drops a leading tab too");
 
@@ -142,7 +142,7 @@ describe("a review asked for from the page", () => {
     expect(frame).not.toContain("past the end of the file");
     expect(frame).toContain("don't report them again:\n    - src/slug.ts: trim() drops a leading tab too");
 
-    await page("/api/messages", post({ kind: "chat", text: "Actually, look again.", replyTo: "m3" }));
+    await page("/api/messages", post({ text: "Actually, look again.", replyTo: "m3" }));
     expect(store.find("m3")?.review?.dismissed).toBeUndefined();
     expect(store.find("m3")?.archived).toBeUndefined();
   });

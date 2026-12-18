@@ -22,7 +22,7 @@ import { useSkills } from "src/queries/skills.query";
 import { useViewStore } from "src/store/view.store";
 import { cn } from "src/utils/cn";
 
-// How the boxes send: the chat boxes on Enter, the note composer on ⌘↵ (a note) and ⇧↵ or ⇧⌘↵ (a question now).
+// How the boxes send: the chat boxes on Enter, the line composer and GitHub reply box on ⌘↵ or ⇧↵, which leave Enter for new lines.
 export type SendKey = "enter" | "mod-enter";
 
 type Props = {
