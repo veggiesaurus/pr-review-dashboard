@@ -22,7 +22,19 @@ import { awaitsTry, TRY_TEXT } from "../shared/tries";
 import { leftOpen, openNote } from "../shared/turn";
 import { findingAnchor, reanchor, resolveAnchor } from "./anchors";
 import { openDb } from "./db";
-import { chatFrame, fixFrames, fixNotesFrames, notesFrames, recheckFrames, recheckThreadFrames, reviewFrame, tryFrames } from "./format";
+import {
+  branchRule,
+  chatFrame,
+  fixFrames,
+  fixNotesFrames,
+  notesFrames,
+  recheckFrames,
+  recheckThreadFrames,
+  reviewFrame,
+  securityReviewFrame,
+  stackReviewFrame,
+  tryFrames,
+} from "./format";
 import { Presence } from "./presence";
 import type { Review } from "./review";
 
@@ -296,7 +308,17 @@ export class Store {
       const told = thread.findLastIndex(m => m !== message && (m.from === "claude" || m.kind !== "post"));
       const posts = thread.slice(told + 1).filter(m => m.kind === "post" && m.from === "user");
       this.deliver(
-        [chatFrame(message, scopeOf(this.review), reopened, this.findingOf(message), this.options.attachments, posts)],
+        [
+          chatFrame(
+            message,
+            scopeOf(this.review),
+            reopened,
+            this.findingOf(message),
+            this.options.attachments,
+            posts,
+            this.branchRuleFor([this.findingOf(message)]),
+          ),
+        ],
         [message.id],
       );
     }
@@ -329,11 +351,100 @@ export class Store {
     return message;
   }
 
+  // The user asks Claude to review the whole stack in one run, with the skill's --stack. The request is about no
+  // layer in particular; each finding goes on the layer whose line it is about.
+  requestStackReview(effort: ReviewEffort): Message | null {
+    const { stack, layers } = this.review.response;
+    const anchor = resolveAnchor(this.review, { kind: "general" });
+    if (!stack || layers.length < 2 || !anchor) {
+      return null;
+    }
+    const last = this.db.query<{ n: number | null }, []>("select max(review) as n from messages").get();
+    const sigs = layers.flatMap(layer => layer.files.flatMap(file => file.hunks.map(hunk => hunk.sig)));
+    const message = this.insert({
+      from: "user",
+      kind: "chat",
+      text: `Review the whole stack, at ${effort} effort.`,
+      anchor,
+      status: "sent",
+      state: "open",
+      resolved: false,
+      review: { n: (last?.n ?? 0) + 1, effort, sigs, stack: layers.map(layer => layer.id) },
+      at: new Date().toISOString(),
+    });
+    this.deliver([this.reviewFrameFor(message)], [message.id]);
+    this.notify("messages");
+    return message;
+  }
+
+  // On a stack, which branch each finding's fix belongs on; nothing for a single PR.
+  private branchRuleFor(findings: (Message | undefined)[]) {
+    if (!this.review.response.stack) {
+      return undefined;
+    }
+    const ids = new Set(findings.flatMap(finding => (finding ? [this.layerOf(finding.anchor)?.id] : [])));
+    const layers = this.review.response.layers.filter(layer => ids.has(layer.id)).map(layer => layer.meta);
+    return layers.length ? branchRule(layers, this.options.repo) : undefined;
+  }
+
+  // The user asks for the security-review skill. It reviews the checked-out branch against the default branch, so
+  // on a stack one run covers every layer; each finding goes on the layer whose line it is about.
+  requestSecurityReview(): Message | null {
+    const { stack, layers } = this.review.response;
+    const top = layers.at(-1);
+    const anchor = resolveAnchor(this.review, stack ? { kind: "general" } : { kind: "general", layer: top?.id });
+    if (!top || !anchor) {
+      return null;
+    }
+    const last = this.db.query<{ n: number | null }, []>("select max(review) as n from messages").get();
+    const sigs = layers.flatMap(layer => layer.files.flatMap(file => file.hunks.map(hunk => hunk.sig)));
+    const message = this.insert({
+      from: "user",
+      kind: "chat",
+      text: stack ? "Security review of the whole stack." : "Security review of this pull request.",
+      anchor,
+      status: "sent",
+      state: "open",
+      resolved: false,
+      review: { n: (last?.n ?? 0) + 1, sigs, security: true, ...(stack && { stack: layers.map(layer => layer.id) }) },
+      at: new Date().toISOString(),
+    });
+    this.deliver([this.reviewFrameFor(message)], [message.id]);
+    this.notify("messages");
+    return message;
+  }
+
   private layerOf(anchor: Message["anchor"]) {
     return "layer" in anchor && anchor.layer !== undefined ? this.review.layer(anchor.layer) : undefined;
   }
 
   private reviewFrameFor(request: Message) {
+    const { stack } = this.review.response;
+    if (request.review?.security) {
+      const covered = new Set(request.review.stack ?? [this.layerOf(request.anchor)?.id ?? -1]);
+      const layers = this.review.response.layers.filter(layer => covered.has(layer.id));
+      const before = {
+        dismissed: layers[0] ? this.dismissedIn(layers[0].meta.repo) : [],
+        open: this.openFindings().filter(m => m.review?.n !== request.review?.n && covered.has(this.layerOf(m.anchor)?.id ?? -1)),
+      };
+      return securityReviewFrame(
+        request,
+        scopeOf(this.review),
+        layers.map(layer => layer.meta),
+        stack !== null,
+        this.options.repo,
+        before,
+      );
+    }
+    if (request.review?.stack && stack) {
+      const covered = new Set(request.review.stack);
+      const before = {
+        dismissed: this.dismissedIn(stack.repo),
+        open: this.openFindings().filter(m => m.review?.n !== request.review?.n && covered.has(this.layerOf(m.anchor)?.id ?? -1)),
+      };
+      const layers = this.review.response.layers.filter(layer => covered.has(layer.id)).map(layer => layer.meta);
+      return stackReviewFrame(request, scopeOf(this.review), layers, this.options.repo, before);
+    }
     const layer = this.layerOf(request.anchor);
     const target = layer?.meta.url ?? (layer?.meta.number ? `#${layer.meta.number}` : (layer?.meta.head ?? "the current branch"));
     const before = {
@@ -357,25 +468,35 @@ export class Store {
   // What the review found, each as a thread Claude starts on the line, the file or the PR it is about.
   addFindings(n: number, findings: Finding[]): Message[] | null {
     const request = this.messages.find(m => m.review?.n === n && m.from === "user" && !m.replyTo);
-    const layer = request && "layer" in request.anchor ? request.anchor.layer : undefined;
-    if (!request || layer === undefined) {
+    const covered =
+      request?.review?.stack ?? (request && "layer" in request.anchor && request.anchor.layer !== undefined ? [request.anchor.layer] : []);
+    if (!request || covered.length === 0) {
       return null;
     }
-    // What earlier reviews of this PR read: a finding on a hunk they had too is one they missed.
-    const earlier = new Set(
-      this.messages.flatMap(m =>
-        m.from === "user" && m.review && m.review.n < n && this.layerOf(m.anchor)?.id === layer ? (m.review.sigs ?? []) : [],
-      ),
-    );
+    // What earlier reviews of the same kind read on each PR: a finding on a hunk they had too is one they missed.
+    const security = Boolean(request.review?.security);
+    const earlier = (layer: number) =>
+      new Set(
+        this.messages.flatMap(m =>
+          m.from === "user" &&
+          m.review &&
+          m.review.n < n &&
+          Boolean(m.review.security) === security &&
+          (m.review.stack?.includes(layer) || this.layerOf(m.anchor)?.id === layer)
+            ? (m.review.sigs ?? [])
+            : [],
+        ),
+      );
     const sigOf = (anchor: Message["anchor"]) =>
       anchor.kind === "line"
         ? this.review
-            .layer(layer)
+            .layer(anchor.layer)
             ?.files.find(file => file.id === anchor.file)
             ?.hunks.find(hunk => hunk.id === anchor.hunk)?.sig
         : undefined;
     const threads = findings.flatMap(finding => {
       const line = Number.parseInt(String(finding.line ?? ""), 10);
+      const layer = this.layerForFinding(covered, finding, line > 0 ? line : undefined);
       const anchor = findingAnchor(this.review, layer, finding.file, line > 0 ? line : undefined);
       if (!anchor) {
         return [];
@@ -397,13 +518,32 @@ export class Store {
           recommended: finding.recommended || undefined,
           patch: finding.patch?.trim() ? finding.patch : undefined,
           seen: this.layerOf(anchor)?.meta.headSha,
-          missed: (sig && earlier.has(sig)) || undefined,
+          missed: (sig && earlier(layer).has(sig)) || undefined,
         },
         at: new Date().toISOString(),
       });
     });
     this.notify("messages");
     return threads;
+  }
+
+  // The layer a finding goes on: the one it names, when the review covered it; else, top first, one whose diff has
+  // the line, then one that changes the file; else the top layer, where it shows on the PR as a whole.
+  private layerForFinding(covered: number[], finding: Finding, line?: number): number {
+    const named = Number.parseInt(String(finding.layer ?? "").replace(/^#/, ""), 10);
+    if (covered.includes(named)) {
+      return named;
+    }
+    const path = finding.file.replace(/^\.\//, "");
+    const files = [...covered].reverse().flatMap(id => {
+      const file = this.review.layer(id)?.files.find(f => f.path === path);
+      return file ? [{ id, file }] : [];
+    });
+    const onLine =
+      line === undefined
+        ? undefined
+        : files.find(({ file }) => file.hunks.some(hunk => hunk.lines.some(([kind, , number]) => kind !== "-" && number === line)));
+    return (onLine ?? files[0])?.id ?? covered.at(-1) ?? 0;
   }
 
   archiveReview(n: number) {
@@ -421,13 +561,14 @@ export class Store {
   }
 
   // The recommended findings of a review with no ask still waiting on them, sent to the session to fix in one go.
-  fixRecommended(n: number) {
+  fixRecommended(n: number, layer?: number) {
     if (!this.messages.some(m => m.review?.n === n && !m.replyTo)) {
       return null;
     }
     const findings = this.openFindings().filter(
       m =>
         m.review?.n === n &&
+        (layer === undefined || this.layerOf(m.anchor)?.id === layer) &&
         m.review.recommended &&
         fixable(
           m,
@@ -453,7 +594,7 @@ export class Store {
         ),
       );
       this.deliver(
-        fixFrames(findings, n, scopeOf(this.review)),
+        fixFrames(findings, n, scopeOf(this.review), this.branchRuleFor(findings)),
         asks.map(ask => ask.id),
       );
       this.notify("messages");
@@ -559,7 +700,9 @@ export class Store {
       return notesFrames([ask], ask.batch, scope, this.options.attachments);
     }
     return [
-      ask.review && !ask.replyTo ? this.reviewFrameFor(ask) : chatFrame(ask, scope, false, this.findingOf(ask), this.options.attachments),
+      ask.review && !ask.replyTo
+        ? this.reviewFrameFor(ask)
+        : chatFrame(ask, scope, false, this.findingOf(ask), this.options.attachments, [], this.branchRuleFor([this.findingOf(ask)])),
     ];
   }
 
