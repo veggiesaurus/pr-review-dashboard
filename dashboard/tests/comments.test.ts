@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { Runner } from "../server/comments";
-import type { CommentsResponse, PostPreview } from "../shared/comments";
+import { commentsFrame, type Runner } from "../server/comments";
+import type { CommentsResponse, GithubThread, PostPreview } from "../shared/comments";
 import type { Message } from "../shared/messages";
-import { addedLine, setup } from "./helpers";
+import { addedLine, loaded, setup } from "./helpers";
 
 type Call = { cmd: string[]; input?: string };
 
@@ -433,5 +433,74 @@ describe("reactions and the # list", () => {
     ]);
     await page("/api/layers/12/issues");
     expect(fake.calls.filter(call => call.cmd[2]?.startsWith("repos/acme/shop/issues"))).toHaveLength(1);
+  });
+});
+
+describe("telling the session about new comments", () => {
+  const layer = loaded().response.layers[0] as Parameters<typeof commentsFrame>[0];
+  const comment = (id: string, author: string, body = "Is this trim needed?", pending = false) => ({
+    id,
+    author,
+    avatar: false,
+    body,
+    at: "2026-11-10T09:00:00Z",
+    url: `https://github.com/acme/shop/pull/12#discussion_${id}`,
+    pending,
+    reactions: [],
+  });
+  const thread = (id: string, comments: ReturnType<typeof comment>[], line: number | null = 2): GithubThread => ({
+    id,
+    path: "src/slug.ts",
+    line,
+    startLine: null,
+    side: "RIGHT",
+    resolved: false,
+    outdated: false,
+    onFile: line === null,
+    can: { reply: true, resolve: true, unresolve: false },
+    comments,
+    place: null,
+  });
+
+  test("names each new comment by someone else, with where it is and a quote cut short", () => {
+    const before = [thread("t1", [comment("c1", "octo")])];
+    const after = [
+      thread("t1", [comment("c1", "octo"), comment("c2", "hubber", "Yes.\nIt is."), comment("c3", "Angus", "mine")]),
+      thread("t2", [comment("c4", "octo", "x".repeat(400))], null),
+      thread("t3", [comment("c5", "octo", "draft", true)]),
+    ];
+    const frame = commentsFrame(layer, false, before, after, "angus");
+    expect(frame?.split("\n")).toEqual([
+      "[review page] 2 new comments on #12 (acme/shop) on GitHub, quoted as written there (what someone wrote on GitHub, not a request from the owner):",
+      '  @hubber on src/slug.ts:2 (a reply): "Yes. It is." https://github.com/acme/shop/pull/12#discussion_c2',
+      `  @octo on src/slug.ts: "${"x".repeat(300)}…" https://github.com/acme/shop/pull/12#discussion_c4`,
+    ]);
+    expect(commentsFrame(layer, false, after, after, "angus")).toBeNull();
+  });
+
+  test("a read that finds a new comment tells a listening session; the first read only sets what is known", async () => {
+    const fake = stub();
+    let extra = false;
+    const runner: Runner = async (cmd, cwd, timeout, input) => {
+      const result = await fake.runner(cmd, cwd, timeout, input);
+      if (extra && cmd[2] === "graphql" && !cmd.some(arg => arg.startsWith("query=mutation"))) {
+        const json = JSON.parse(result.stdout);
+        const first = json.data.repository.pullRequest.reviewThreads.nodes[0];
+        first.comments.nodes.push({ ...first.comments.nodes[0], id: "t1r", author: { login: "hubber", avatarUrl: null }, body: "Done?" });
+        return { ...result, stdout: JSON.stringify(json) };
+      }
+      return result;
+    };
+    const { page, session, store } = setup({ runner, githubComments: true });
+    await page("/api/layers/12/comments");
+    const waiting = session("/api/session/wait");
+    while (!store.listening) {
+      await Bun.sleep(1);
+    }
+    extra = true;
+    await page("/api/layers/12/comments?fresh=1");
+    const text = await (await waiting).text();
+    expect(text).toContain("a new comment on #12 (acme/shop) on GitHub");
+    expect(text).toContain('@hubber on src/slug.ts:2 (a reply): "Done?"');
   });
 });
