@@ -16,13 +16,36 @@ import {
   type ThreadEvent,
 } from "../shared/messages";
 import { noteOrder } from "../shared/order";
-import { DISMISS_TEXT, type DismissReason, fixable, type ReviewEffort } from "../shared/reviews";
+import {
+  DISMISS_TEXT,
+  type DismissReason,
+  type FeedbackResponse,
+  fixable,
+  type Miss,
+  RATING_TEXT,
+  RATINGS,
+  type Rated,
+  type Rating,
+  type RepoFeedback,
+  type ReviewEffort,
+  ratingOf,
+} from "../shared/reviews";
 import { prKey, TICK_PREFIX } from "../shared/ticks";
 import { awaitsTry, TRY_TEXT } from "../shared/tries";
 import { leftOpen, openNote } from "../shared/turn";
 import { findingAnchor, reanchor, resolveAnchor } from "./anchors";
 import { openDb } from "./db";
-import { chatFrame, fixFrames, fixNotesFrames, notesFrames, recheckFrames, recheckThreadFrames, reviewFrame, tryFrames } from "./format";
+import {
+  chatFrame,
+  fixFrames,
+  fixNotesFrames,
+  notesFrames,
+  recheckFrames,
+  recheckThreadFrames,
+  reviewFrame,
+  suggestFrames,
+  tryFrames,
+} from "./format";
 import { Presence } from "./presence";
 import type { Review } from "./review";
 
@@ -338,20 +361,187 @@ export class Store {
     const target = layer?.meta.url ?? (layer?.meta.number ? `#${layer.meta.number}` : (layer?.meta.head ?? "the current branch"));
     const before = {
       dismissed: layer ? this.dismissedIn(layer.meta.repo) : [],
-      open: this.openFindings().filter(m => m.review?.n !== request.review?.n && this.layerOf(m.anchor) === layer),
+      // One rated noise or wrong is in the list above, not this one.
+      open: this.openFindings().filter(m => m.review?.n !== request.review?.n && this.layerOf(m.anchor) === layer && !this.leftOut(m)),
     };
     return reviewFrame(request, scopeOf(this.review), target, this.options.repo, before);
   }
 
-  // What the user called wrong or intended in earlier reviews of this repo, newest first, for the next review to leave out.
+  private leftOut = (finding: Message) => finding.review?.rating === "noise" || finding.review?.rating === "wrong";
+
+  // What the user called wrong or intended in earlier reviews of this repo, or rated noise or wrong, newest first, for
+  // the next review to leave out.
   private dismissedIn(repo: string) {
     return this.db
       .query<{ body: string }, [string, string, string]>(
         "select body from messages where substr(pr, 1, length(?) + 1) in (? || '#', ? || '@') " +
-          "and body ->> '$.review.dismissed' in ('false-positive', 'intentional') order by n desc limit 20",
+          "and (body ->> '$.review.dismissed' in ('false-positive', 'intentional') or body ->> '$.review.rating' in ('noise', 'wrong')) " +
+          "order by n desc limit 20",
       )
       .all(repo, repo, repo)
       .map(row => JSON.parse(row.body) as Message);
+  }
+
+  // Every finding of every review of this repo kept on this machine that has a rating, the user's or one what became
+  // of it gives, newest first.
+  private ratedIn(repo: string) {
+    // A finding in this review is read as it is now, which a save may not have written yet.
+    const here = new Map(this.messages.map(m => [m.id, m]));
+    return this.db
+      .query<{ n: number; body: string }, [string, string, string]>(
+        "select n, body from messages where substr(pr, 1, length(?) + 1) in (? || '#', ? || '@') " +
+          "and sender = 'claude' and reply_to is null and review is not null order by n desc",
+      )
+      .all(repo, repo, repo)
+      .map(row => here.get(`m${row.n}`) ?? { ...(JSON.parse(row.body) as Message), id: `m${row.n}` })
+      .flatMap(finding => {
+        const rated = ratingOf(finding);
+        return rated ? [{ finding, rated }] : [];
+      });
+  }
+
+  private missesWhere(where: string, ...params: string[]) {
+    return this.db
+      .query<{ body: string }, string[]>(`select body from misses where ${where} order by body ->> '$.at' desc`)
+      .all(...params)
+      .map(row => JSON.parse(row.body) as Miss);
+  }
+
+  // The repos of this review, each with how its findings were rated and how many lines its reviews missed, and the
+  // misses on this review's PRs, so the page can show which of its threads are marked.
+  feedback(): FeedbackResponse {
+    const { layers } = this.review.response;
+    const repos = [...new Set(layers.map(layer => layer.meta.repo))].map((repo): RepoFeedback => {
+      const ratings = Object.fromEntries(RATINGS.map(rating => [rating, 0])) as Record<Rating, number>;
+      for (const { rated } of this.ratedIn(repo)) {
+        ratings[rated.rating] += 1;
+      }
+      return { repo, ratings, misses: this.missesWhere("repo = ?", repo).length };
+    });
+    const prs = JSON.stringify(layers.map(layer => prKey(layer.meta)));
+    const misses = this.missesWhere("pr in (select value from json_each(?))", prs).map(miss => {
+      const layer = layers.find(l => prKey(l.meta) === miss.pr);
+      return layer ? { ...miss, layer: layer.id } : miss;
+    });
+    return { repos, misses };
+  }
+
+  // The user rates a finding, or takes their rating back; the thread notes it.
+  rateFinding(id: string, rating: Rating | null, why?: string) {
+    const thread = this.root(id);
+    if (thread?.from !== "claude" || !thread.review) {
+      return null;
+    }
+    const { rating: _rating, ratingWhy: _why, ...rest } = thread.review;
+    thread.review = { ...rest, ...(rating && { rating }), ...(rating && why && { ratingWhy: why }) };
+    this.log(thread, "note", rating ? `Rated ${RATING_TEXT[rating].toLowerCase()}${why ? `: ${why}` : ""}` : "Rating taken back");
+    this.notify("messages");
+    return thread;
+  }
+
+  // Whether a review was asked for on this PR, so there was one to miss what people flagged on it.
+  private reviewedLayer(layerId: number) {
+    return this.messages.some(m => m.review && m.from === "user" && !m.replyTo && this.layerOf(m.anchor)?.id === layerId);
+  }
+
+  // The user says a review missed what a thread of the page's flags on the code.
+  missThread(id: string): Miss | "not code" | "no review" | null {
+    const thread = this.root(id);
+    if (!thread || thread.status === "draft" || thread.from !== "user" || thread.review || thread.suggest) {
+      return null;
+    }
+    const layer = this.layerOf(thread.anchor);
+    const { anchor } = thread;
+    if (!layer || !anchor.path || !(anchor.kind === "line" || anchor.kind === "hunk" || anchor.kind === "file")) {
+      return "not code";
+    }
+    if (!this.reviewedLayer(layer.id)) {
+      return "no review";
+    }
+    return this.keepMiss({
+      source: thread.id,
+      repo: layer.meta.repo,
+      pr: prKey(layer.meta),
+      path: anchor.path,
+      line: anchor.kind === "line" ? anchor.line : null,
+      text: thread.text.slice(0, 2000),
+      author: thread.author?.login ?? null,
+      url: null,
+      at: new Date().toISOString(),
+    });
+  }
+
+  // The same for a review thread on GitHub, as the page shows it.
+  missGithub(
+    layerId: number,
+    github: { id: string; path: string; line: number | null; text: string; author: string | null; url: string | null },
+  ): Miss | "no review" | null {
+    const layer = this.review.layer(layerId);
+    if (!layer) {
+      return null;
+    }
+    if (!this.reviewedLayer(layer.id)) {
+      return "no review";
+    }
+    return this.keepMiss({
+      source: `gh:${github.id}`,
+      repo: layer.meta.repo,
+      pr: prKey(layer.meta),
+      path: github.path,
+      line: github.line,
+      text: github.text.slice(0, 2000),
+      author: github.author,
+      url: github.url,
+      at: new Date().toISOString(),
+    });
+  }
+
+  private keepMiss(miss: Miss) {
+    this.db
+      .query("insert into misses (source, repo, pr, body) values (?, ?, ?, ?) on conflict (source) do update set body = excluded.body")
+      .run(miss.source, miss.repo, miss.pr, JSON.stringify(miss));
+    this.notify("messages");
+    return miss;
+  }
+
+  unmiss(source: string) {
+    const gone = this.db.query("delete from misses where source = ?").run(source).changes > 0;
+    if (gone) {
+      this.notify("messages");
+    }
+    return gone;
+  }
+
+  // The user asks for REVIEW.md changes for the repo of one PR. The ask is a chat thread, so Claude's answer, with
+  // the pull request it opens, shows as any other thread does.
+  requestSuggestion(layerId: number): Message | "nothing" | null {
+    const anchor = resolveAnchor(this.review, { kind: "general", layer: layerId });
+    const repo = this.review.layer(layerId)?.meta.repo;
+    if (!anchor || !repo) {
+      return null;
+    }
+    if (this.ratedIn(repo).length === 0 && this.missesWhere("repo = ?", repo).length === 0) {
+      return "nothing";
+    }
+    const message = this.insert({
+      from: "user",
+      kind: "chat",
+      text: `Suggest changes to REVIEW.md for ${repo}, from how its reviews were rated and what they missed.`,
+      anchor,
+      status: "sent",
+      state: "open",
+      resolved: false,
+      suggest: { repo },
+      at: new Date().toISOString(),
+    });
+    this.deliver(this.suggestFramesFor(message, repo), [message.id]);
+    this.notify("messages");
+    return message;
+  }
+
+  private suggestFramesFor(message: Message, repo: string) {
+    const rated: { finding: Message; rated: Rated }[] = this.ratedIn(repo).slice(0, 60);
+    return suggestFrames(message, repo, this.options.repo, rated, this.missesWhere("repo = ?", repo).slice(0, 30));
   }
 
   // What the review found, each as a thread Claude starts on the line, the file or the PR it is about.
@@ -557,6 +747,9 @@ export class Store {
     const scope = scopeOf(this.review);
     if (ask.batch !== undefined) {
       return notesFrames([ask], ask.batch, scope, this.options.attachments);
+    }
+    if (ask.suggest && !ask.replyTo) {
+      return this.suggestFramesFor(ask, ask.suggest.repo);
     }
     return [
       ask.review && !ask.replyTo ? this.reviewFrameFor(ask) : chatFrame(ask, scope, false, this.findingOf(ask), this.options.attachments),

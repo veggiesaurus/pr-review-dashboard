@@ -1,7 +1,16 @@
 import { z } from "zod";
 
 import { NOTE_INTENTS, type NoteIntent } from "./intents";
-import { DISMISS_REASONS, type DismissReason, REVIEW_EFFORTS, type ReviewEffort, SEVERITIES, type Severity } from "./reviews";
+import {
+  DISMISS_REASONS,
+  type DismissReason,
+  RATINGS,
+  type Rating,
+  REVIEW_EFFORTS,
+  type ReviewEffort,
+  SEVERITIES,
+  type Severity,
+} from "./reviews";
 import { TABS, type Tab } from "./tabs";
 import { TRIED, type Tried } from "./tries";
 
@@ -144,7 +153,12 @@ export type Message = {
     seen?: string;
     missed?: boolean;
     dismissed?: DismissReason;
+    // On a finding: how useful the user found it, and why in a line.
+    rating?: Rating;
+    ratingWhy?: string;
   };
+  // On the user's ask for REVIEW.md changes: the repo they are for.
+  suggest?: { repo: string };
   // On a note, when the user said what it asks for.
   intent?: NoteIntent;
   // Screenshots the user or Claude attached, by id under GET /api/attachments/<id>.
@@ -190,6 +204,24 @@ export const editSchema = z.object({ text: z.string().trim().min(1).max(8000) })
 export const archiveSchema = z.object({ archived: z.boolean(), reason: z.enum(DISMISS_REASONS).optional() });
 export const reviewRequestSchema = z.object({ layer, effort: z.enum(REVIEW_EFFORTS) });
 export const triesRequestSchema = z.object({ layer });
+// The user rates a finding, or takes the rating back with null; why is a line, and only kept with a rating.
+export const ratingSchema = z.object({ rating: z.enum(RATINGS).nullable(), why: z.string().trim().max(200).optional() });
+// A line the user says a review missed: a thread of the page's by id, or a GitHub review thread as the page shows it.
+export const missSchema = z.union([
+  z.object({ thread: messageId }),
+  z.object({
+    layer,
+    github: z.object({
+      id: z.string().regex(/^[A-Za-z0-9_=-]{1,100}$/),
+      path: z.string().min(1).max(500),
+      line: z.number().int().positive().nullable(),
+      text: z.string().max(4000),
+      author: z.string().max(100).nullable(),
+      url: z.string().url().max(500).nullable(),
+    }),
+  }),
+]);
+export const suggestSchema = z.object({ layer });
 // What the code-review skill reports for each finding, plus whether Claude says to act on it.
 export const findingsSchema = z.object({
   findings: z

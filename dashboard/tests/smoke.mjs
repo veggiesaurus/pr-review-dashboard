@@ -1041,6 +1041,32 @@ try {
     () => found.textContent(),
     text => text?.includes("1 open, 1 fixed, 1 dismissed") && text.includes("Dismissed: false positive"),
   );
+  // A fixed finding is useful and a false positive wrong by themselves; the owner rates the open one noise, with why,
+  // and asks Claude to turn the ratings into REVIEW.md changes.
+  await check(
+    "what became of a finding rates it",
+    () => found.textContent(),
+    text => text?.includes("Rated across repo's reviews: 1 useful, 1 wrong."),
+  );
+  await found.getByRole("button", { name: "Noise", exact: true }).first().click();
+  await page.getByRole("textbox", { name: /Why, in a line/ }).fill("the prefix is set in config");
+  await page.keyboard.press("Enter");
+  await check(
+    "a finding rated by hand keeps its reason",
+    async () => (await finding("The prefix is hard-coded.")).review,
+    review => review?.rating === "noise" && review.ratingWhy === "the prefix is set in config",
+  );
+  await check(
+    "the review counts the ratings across the repo",
+    () => found.textContent(),
+    text => text?.includes("1 useful, 1 noise, 1 wrong."),
+  );
+  await found.getByRole("button", { name: "Suggest REVIEW.md changes" }).click();
+  await check(
+    "Suggest REVIEW.md changes asks Claude for a pull request on the repo",
+    async () => (await (await fetch(`${work.origin}/api/messages`, { headers: auth })).json()).at(-1),
+    last => last?.suggest?.repo === "repo" && last.from === "user",
+  );
   // A rebuild at a new head sends the open finding back to Claude. An answer that it still holds settles nothing, so
   // the finding can still be fixed or dismissed; one Claude declines is no longer open.
   await page.keyboard.press("Escape");

@@ -4,6 +4,7 @@ import { fixable, REVIEW_EFFORTS, type ReviewEffort, STANDINGS, standing } from 
 
 import { useChatStore } from "src/components/chat/chat.store";
 import { jumpTo, oneLine, shortLabel } from "src/components/chat/notes";
+import { RateFinding, SuggestReviewMd } from "src/components/chat/Rating";
 import { FindingBadges, SeverityBadge, StateBadge } from "src/components/chat/ThreadBlock";
 import { type ClaudeThread, useThreads } from "src/components/chat/useThreads";
 import { MessageText } from "src/components/links/Markdown";
@@ -97,6 +98,7 @@ export function ReviewBlock({ layer }: { layer: number }) {
   const fix = useFixRecommended();
   const owner = useIsOwner();
   const { request, findings } = useLatestReview(layer);
+  const repo = useLayer(layer)?.meta.repo;
   const n = request?.root.review?.n;
   if (!request || n === undefined) {
     return null;
@@ -137,6 +139,11 @@ export function ReviewBlock({ layer }: { layer: number }) {
               )}
             </p>
           )}
+          {owner && answer && repo && (
+            <p className={NOTE}>
+              <SuggestReviewMd layer={layer} repo={repo} />
+            </p>
+          )}
         </>
       }
     >
@@ -162,6 +169,7 @@ export function ReviewBlock({ layer }: { layer: number }) {
               <SeverityBadge message={root} />
               <StateBadge state={root.state} />
               <FindingBadges message={root} />
+              <RateFinding finding={root} className="ml-1" />
               <button
                 type="button"
                 title="Open this finding's thread"

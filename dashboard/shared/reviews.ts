@@ -39,3 +39,48 @@ export const DISMISS_TEXT: Record<DismissReason, string> = {
   intentional: "Intentional",
   later: "Fix later",
 };
+
+// How useful the user found a finding, which later reviews and the suggested REVIEW.md changes learn from.
+export const RATINGS = ["useful", "noise", "wrong"] as const;
+export type Rating = (typeof RATINGS)[number];
+export const RATING_TEXT: Record<Rating, string> = { useful: "Useful", noise: "Noise", wrong: "Wrong" };
+export const RATING_HINT: Record<Rating, string> = {
+  useful: "Worth raising",
+  noise: "True, but not worth raising",
+  wrong: "Not true of the code",
+};
+
+// A finding's rating: the user's own, else what became of it says. A fixed finding was useful, one dismissed as a
+// false positive was wrong, one dismissed as intended was noise, and one put off for later was useful still.
+export type Rated = { rating: Rating; why?: string; auto: boolean };
+const BY_DISMISSAL: Record<DismissReason, Rating> = { "false-positive": "wrong", intentional: "noise", later: "useful" };
+export function ratingOf(finding: Pick<Message, "state" | "anchor" | "review">): Rated | null {
+  const { review } = finding;
+  if (review?.rating) {
+    return { rating: review.rating, ...(review.ratingWhy && { why: review.ratingWhy }), auto: false };
+  }
+  if (review?.dismissed) {
+    return { rating: BY_DISMISSAL[review.dismissed], auto: true };
+  }
+  return standing(finding) === "fixed" ? { rating: "useful", auto: true } : null;
+}
+
+// A line people flagged that a review of its PR didn't: a thread started on the page, or a review thread on GitHub.
+// source is the thread's id, the page's own or GitHub's.
+export type Miss = {
+  source: string;
+  repo: string;
+  // The PR as stored records name it, and its layer in this review when it is in it.
+  pr: string;
+  layer?: number;
+  path: string;
+  line: number | null;
+  text: string;
+  author: string | null;
+  url: string | null;
+  at: string;
+};
+
+// What the owner has said of reviews of one repo, over every PR of it this machine has seen.
+export type RepoFeedback = { repo: string; ratings: Record<Rating, number>; misses: number };
+export type FeedbackResponse = { repos: RepoFeedback[]; misses: Miss[] };
