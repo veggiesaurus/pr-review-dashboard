@@ -8,6 +8,7 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Suggestion } from "@tiptap/suggestion";
 import { useEffect, useRef } from "react";
+import type { GithubUser } from "shared/comments";
 import type { Person, Skill } from "shared/messages";
 
 import { emojiNow, loadEmoji, matchEmoji } from "src/components/chat/emoji";
@@ -35,6 +36,8 @@ type Props = {
   className?: string;
   // Off where what is typed doesn't reach Claude, as in a post between people.
   skills?: boolean;
+  // A box whose text can go to GitHub: @ also offers these GitHub users, after the people on the review.
+  github?: { layer: number; people: GithubUser[] };
 };
 
 const CONTENT = cn(
@@ -46,7 +49,7 @@ const CONTENT = cn(
   "[&_p.is-editor-empty:first-child]:before:pointer-events-none [&_p.is-editor-empty:first-child]:before:float-left [&_p.is-editor-empty:first-child]:before:h-0 [&_p.is-editor-empty:first-child]:before:text-muted-foreground [&_p.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]",
 );
 
-type Mentionable = { id: string; label: string; person: Person };
+type Mentionable = { id: string; label: string; person: Person; picture?: string | null };
 
 // Written as the plain @handle the server looks for, and above the send keys so Enter picks from the list.
 const PlainMention = Mention.extend({
@@ -54,9 +57,9 @@ const PlainMention = Mention.extend({
   renderMarkdown: node => `@${node.attrs?.label ?? ""}`,
 });
 
-const mentionRow = ({ label, person }: Mentionable) => (
+const mentionRow = ({ label, person, picture }: Mentionable) => (
   <>
-    <PersonFace person={person} />
+    <PersonFace person={person} src={picture} />
     <span className="truncate">{label}</span>
     {person.login && person.name && <span className="truncate text-muted-foreground text-xs">{person.name}</span>}
   </>
@@ -146,12 +149,25 @@ export function MarkdownEditor({
   autoFocus,
   className,
   skills: offerSkills = true,
+  github,
 }: Props) {
   // The editor is made once; the latest handlers are read through this.
   const me = useMe()?.person?.id;
-  const people = usePeople().filter(p => p.id !== me);
+  const reviewers = usePeople().filter(p => p.id !== me);
   const known = useSkills();
   const skills = offerSkills ? known : [];
+  const onReview: Mentionable[] = reviewers.map(person => ({ id: String(person.id), label: person.login || person.name || "", person }));
+  const taken = new Set(reviewers.map(p => p.login.toLowerCase()).filter(Boolean));
+  // Each written as the plain @login GitHub pings.
+  const onGithub: Mentionable[] = (github?.people ?? [])
+    .filter(p => !taken.has(p.login.toLowerCase()))
+    .map(p => ({
+      id: `gh-${p.login}`,
+      label: p.login,
+      person: { id: 0, login: p.login, name: p.name, avatar: "" },
+      picture: p.avatar ? `/api/layers/${github?.layer}/comments/avatar/${encodeURIComponent(p.login)}` : null,
+    }));
+  const people = [...onReview, ...onGithub];
   const latest = useRef({ onChange, onSend, onEscape, onFiles, sendKey, people, skills });
   latest.current = { onChange, onSend, onEscape, onFiles, sendKey, people, skills };
 
@@ -170,8 +186,12 @@ export function MarkdownEditor({
           allow: outsideCode,
           items: ({ query }): Mentionable[] =>
             latest.current.people
-              .map(person => ({ id: String(person.id), label: person.login || person.name || "", person }))
-              .filter(item => item.label !== "" && item.label.toLowerCase().startsWith(query.toLowerCase()))
+              .filter(
+                item =>
+                  item.label !== "" &&
+                  (item.label.toLowerCase().startsWith(query.toLowerCase()) ||
+                    Boolean(query && item.person.name?.toLowerCase().includes(query.toLowerCase()))),
+              )
               .slice(0, 8),
           floatingUi: onScreen,
           render: suggestRender(mentionRow, "People"),

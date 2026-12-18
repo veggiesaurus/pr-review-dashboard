@@ -1,5 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CommentsResponse, PostPreview, PostRequest, PostResult, PreviewRequest } from "shared/comments";
+import type {
+  CommentResult,
+  CommentsResponse,
+  LineCommentRequest,
+  PostPreview,
+  PostRequest,
+  PostResult,
+  PreviewRequest,
+} from "shared/comments";
 
 import { api } from "src/queries/api";
 
@@ -28,3 +36,29 @@ export function usePostReview(layer: number) {
     },
   });
 }
+
+// One comment, reply or resolve straight to GitHub, then the threads read again so it shows under its line.
+function useGithubWrite<T>(layer: number, send: (request: T) => Promise<unknown>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: send,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["comments", layer] }),
+  });
+}
+
+export const useCommentOnLine = (layer: number) =>
+  useGithubWrite(layer, (request: LineCommentRequest) =>
+    api.post(`layers/${layer}/comments/line`, { json: request, timeout: 45_000 }).json<CommentResult>(),
+  );
+
+export const useReplyOnGithub = (layer: number, thread: string) =>
+  useGithubWrite(layer, (body: string) =>
+    api
+      .post(`layers/${layer}/comments/threads/${encodeURIComponent(thread)}/reply`, { json: { body }, timeout: 45_000 })
+      .json<CommentResult>(),
+  );
+
+export const useResolveOnGithub = (layer: number, thread: string) =>
+  useGithubWrite(layer, (resolved: boolean) =>
+    api.post(`layers/${layer}/comments/threads/${encodeURIComponent(thread)}/resolve`, { json: { resolved }, timeout: 45_000 }).json(),
+  );

@@ -72,7 +72,13 @@ The diff is the pull request as pushed. Where the checkout's code differs from i
 
 Messages and reviewed ticks are kept in `prg.db`, a SQLite file in the state file's folder shared by every review started there, each thread with the PR it is about and, in a stack, the stack's number on GitHub. A restart brings them back, a thread shows wherever its PR or its stack is reviewed, and a tick made on one device shows on another. After a reload each thread finds its line again by its code, or is marked as no longer in the diff.
 
-The PR's existing review threads show under their lines, read-only. With `--github-comments` you can also post your notes to the pull request as one review. A dialog first shows exactly what would go, on which commit and under whose login, and it defaults to a pending review. Without the flag the posting routes answer 403. There is no merge button.
+The PR's existing review threads show under their lines. A thread on the whole file, on an earlier version of the code or on a line the diff doesn't show sits at the top of its file's card instead. The owner can also talk on GitHub from the page, as their own `gh` login and never as Claude:
+
+- Reply on GitHub under a thread posts a reply to it, and Resolve or Unresolve settles it there, where GitHub allows that login to.
+- Comment on GitHub in a line's composer posts what is typed as a comment on that line or range straight away, on the commit the guide was built from. It is refused when the PR has moved past that commit, until a rebuild, and for unchanged lines outside the diff, which GitHub doesn't take comments on.
+- Post to GitHub in the notes panel posts notes as one review. A dialog first shows exactly what would go, on which commit and under whose login, and it defaults to a pending review.
+
+In a box that goes to GitHub, `@` also offers the PR's participants and the repo's mentionable users, and a pick is written as the `@login` GitHub pings. A typed-name guest's `@` is dropped, since that name may be someone else's login. Claude doesn't see any of it. `--no-github-comments` keeps the page read-only: the posting routes then answer 403 and the buttons don't show. Guests never get them. There is no merge button.
 
 ## Who can call it
 
@@ -111,7 +117,7 @@ bun scripts/diagrams.mjs WORK/diagrams.json
 
 ## Not done, or not tried
 
-- Posting to GitHub has only run against a stand-in for `gh`, never against GitHub, so GitHub's own answers to it (a review with no summary, a line it refuses) are untested.
+- Posting to GitHub has only run against a stand-in for `gh`, never against GitHub, so GitHub's own answers to it (a review with no summary, a line it refuses, a single comment while you have a pending review open) are untested.
 - Only Chromium has been tried. Not WebKit or Firefox, not a touch device, and not the desktop app's browser pane.
 - The diagram worker's prompts were tuned on about 50 real PRs, but diagrams have only just moved into the guide beside their sections, so how that reads on a long PR with several diagrams is untested.
 - A long heading on a folded block can run under the count of what it holds.

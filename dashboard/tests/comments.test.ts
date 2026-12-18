@@ -10,8 +10,9 @@ const HEAD = "a".repeat(40);
 const POSTED = { id: 7, html_url: "https://github.com/acme/shop/pull/12#pullrequestreview-7", state: "PENDING" };
 
 function threadsJson(head = HEAD, pending = 0) {
-  const comment = (id: string, login: string) => ({
+  const comment = (id: string, login: string, databaseId = 100) => ({
     id,
+    databaseId,
     author: { login, avatarUrl: "https://avatars.githubusercontent.com/u/1?v=4" },
     body: "Is this trim needed?",
     createdAt: "2026-11-10T09:00:00Z",
@@ -27,13 +28,24 @@ function threadsJson(head = HEAD, pending = 0) {
     startLine: null,
     diffSide: side,
     subjectType: "LINE",
-    comments: { nodes: [comment(`${id}c`, "octo")] },
+    viewerCanReply: id !== "t3",
+    viewerCanResolve: true,
+    viewerCanUnresolve: false,
+    comments: { nodes: [comment(`${id}c`, "octo", Number(id.slice(1)) * 100)] },
   });
   return JSON.stringify({
     data: {
       repository: {
+        mentionableUsers: {
+          nodes: [
+            { login: "octo", name: "Octo Cat", avatarUrl: "https://avatars.githubusercontent.com/u/1?v=4" },
+            { login: "hubber", name: null, avatarUrl: "https://avatars.githubusercontent.com/u/2?v=4" },
+            { login: "bad login", name: null, avatarUrl: null },
+          ],
+        },
         pullRequest: {
           headRefOid: head,
+          participants: { nodes: [{ login: "Octo", name: "Octo Cat", avatarUrl: "https://avatars.githubusercontent.com/u/1?v=4" }] },
           reviews: { totalCount: pending },
           reviewThreads: {
             totalCount: 4,
@@ -50,12 +62,21 @@ function threadsJson(head = HEAD, pending = 0) {
   });
 }
 
+const RESOLVED = (verb: string, isResolved: boolean) => JSON.stringify({ data: { [verb]: { thread: { id: "t1", isResolved } } } });
+
 function stub(options: { head?: string; pending?: number; refuse?: string } = {}) {
   const calls: Call[] = [];
   const runner: Runner = async (cmd, _cwd, _timeout, input) => {
     calls.push({ cmd, input });
     const out = (stdout: string) => ({ code: 0, stdout, stderr: "" });
     if (cmd[2] === "graphql") {
+      const query = cmd.find(arg => arg.startsWith("query=")) ?? "";
+      if (query.startsWith("query=mutation")) {
+        if (options.refuse) {
+          return { code: 1, stdout: JSON.stringify({ errors: [{ message: "Resource not accessible" }] }), stderr: "" };
+        }
+        return out(query.includes("unresolve") ? RESOLVED("unresolveReviewThread", false) : RESOLVED("resolveReviewThread", true));
+      }
       return out(threadsJson(options.head, options.pending));
     }
     if (cmd[2] === "user") {
@@ -63,7 +84,12 @@ function stub(options: { head?: string; pending?: number; refuse?: string } = {}
     }
     return options.refuse ? { code: 1, stdout: options.refuse, stderr: "gh: Validation Failed (HTTP 422)" } : out(JSON.stringify(POSTED));
   };
-  return { calls, runner, posts: () => calls.filter(call => call.cmd.includes("--method")) };
+  return {
+    calls,
+    runner,
+    posts: () => calls.filter(call => call.cmd.includes("--method")),
+    mutations: () => calls.filter(call => call.cmd.some(arg => arg.startsWith("query=mutation"))),
+  };
 }
 
 async function withNotes(options: Parameters<typeof stub>[0] = {}, githubComments = true) {
@@ -262,5 +288,129 @@ describe("posting notes as a review", () => {
     expect(response.status).toBe(502);
     expect(((await response.json()) as { error: string }).error).toBe("GitHub refused it: Validation Failed");
     expect((store.find("m1") as Message).posted).toBeUndefined();
+  });
+});
+
+describe("commenting on GitHub from the page", () => {
+  const COMMENT = { id: 9, html_url: "https://github.com/acme/shop/pull/12#discussion_r9" };
+
+  test("the owner is told it can post, under which login, and who an @ can name; guests aren't", async () => {
+    const fake = stub();
+    const fetcher = (async () =>
+      new Response(new Uint8Array([137, 80, 78, 71]), { headers: { "content-type": "image/png" } })) as unknown as typeof fetch;
+    const { page, guest } = setup({ runner: fake.runner, fetcher, githubComments: true, guestCode: () => GUEST_CODE });
+    const owner = (await (await page("/api/layers/12/comments")).json()) as CommentsResponse;
+    expect(owner).toMatchObject({ canPost: true, login: "angus" });
+    expect(owner.people).toEqual([
+      { login: "Octo", name: "Octo Cat", avatar: true },
+      { login: "hubber", name: null, avatar: true },
+    ]);
+    expect(owner.threads[0]?.can).toEqual({ reply: true, resolve: true, unresolve: false });
+    const theirs = (await (await guest("/api/layers/12/comments")).json()) as CommentsResponse;
+    expect(theirs).toMatchObject({ canPost: false, login: null, people: [] });
+    expect((await page("/api/layers/12/comments/avatar/hubber")).status).toBe(200);
+  });
+
+  test("a comment on a line goes straight to GitHub on the guide's commit, a range as start_line", async () => {
+    const fake = stub();
+    fake.runner = (original => async (cmd, cwd, timeout, input) => {
+      const result = await original(cmd, cwd, timeout, input);
+      return cmd.includes("--method") ? { ...result, stdout: JSON.stringify(COMMENT) } : result;
+    })(fake.runner);
+    const { page, post } = setup({ runner: fake.runner, githubComments: true });
+    const response = await page(
+      "/api/layers/12/comments/line",
+      post({ anchor: { ...addedLine, line: 1, endLine: 2 }, body: "Why trim here?" }),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ url: COMMENT.html_url });
+    const [call] = fake.posts();
+    expect(call?.cmd).toEqual(["gh", "api", "--method", "POST", "repos/acme/shop/pulls/12/comments", "--input", "-"]);
+    expect(JSON.parse(call?.input ?? "")).toEqual({
+      commit_id: HEAD,
+      path: "src/slug.ts",
+      body: "Why trim here?",
+      line: 2,
+      side: "RIGHT",
+      start_line: 1,
+      start_side: "RIGHT",
+    });
+  });
+
+  test("a typed-name guest's @ is dropped and a GitHub login's kept", async () => {
+    const fake = stub();
+    const { page, post, people } = setup({ runner: fake.runner, githubComments: true });
+    people.issue({ id: -5, login: "", name: "Alex Smith", avatar: "" });
+    await page("/api/layers/12/comments/line", post({ anchor: addedLine, body: "@Alex Smith and @octo, see" }));
+    expect(JSON.parse(fake.posts()[0]?.input ?? "").body).toBe("Alex Smith and @octo, see");
+  });
+
+  test("nothing goes for a line outside the diff, a moved PR, the session, or with --no-github-comments", async () => {
+    const fake = stub();
+    const app = setup({ runner: fake.runner, githubComments: true });
+    const outside = await app.page("/api/layers/12/comments/line", app.post({ anchor: { ...addedLine, line: 3 }, body: "x" }));
+    expect(outside.status).toBe(409);
+    expect(((await outside.json()) as { error: string }).error).toContain("outside the diff");
+    expect(
+      (await app.page("/api/layers/12/comments/line", app.post({ anchor: { kind: "file", layer: 12, file: "f1" }, body: "x" }))).status,
+    ).toBe(400);
+    expect((await app.session("/api/layers/12/comments/line", app.post({ anchor: addedLine, body: "x" }))).status).toBe(403);
+
+    const moved = stub({ head: "c".repeat(40) });
+    const movedApp = setup({ runner: moved.runner, githubComments: true });
+    const refused = await movedApp.page("/api/layers/12/comments/line", movedApp.post({ anchor: addedLine, body: "x" }));
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as { error: string }).error).toContain("moved past the commit");
+
+    const off = stub();
+    const offApp = setup({ runner: off.runner, githubComments: false });
+    expect((await offApp.page("/api/layers/12/comments/line", offApp.post({ anchor: addedLine, body: "x" }))).status).toBe(403);
+    expect((await offApp.page("/api/layers/12/comments/threads/t1/reply", offApp.post({ body: "x" }))).status).toBe(403);
+    expect((await offApp.page("/api/layers/12/comments/threads/t1/resolve", offApp.post({ resolved: true }))).status).toBe(403);
+    expect([...fake.posts(), ...moved.posts(), ...off.calls]).toEqual([]);
+  });
+
+  test("a reply goes on the thread's first comment by its REST id, only for a thread on this PR that GitHub allows", async () => {
+    const fake = stub();
+    const { page, post } = setup({ runner: fake.runner, githubComments: true });
+    expect((await page("/api/layers/12/comments/threads/t1/reply", post({ body: "Done in the form." }))).status).toBe(200);
+    expect(fake.posts()[0]?.cmd).toEqual([
+      "gh",
+      "api",
+      "--method",
+      "POST",
+      "repos/acme/shop/pulls/12/comments/100/replies",
+      "--input",
+      "-",
+    ]);
+    expect(JSON.parse(fake.posts()[0]?.input ?? "")).toEqual({ body: "Done in the form." });
+    expect((await page("/api/layers/12/comments/threads/nope/reply", post({ body: "x" }))).status).toBe(404);
+    expect((await page("/api/layers/12/comments/threads/t3/reply", post({ body: "x" }))).status).toBe(403);
+    expect((await page("/api/layers/12/comments/threads/t1/reply", post({ body: "  " }))).status).toBe(400);
+    expect(fake.posts()).toHaveLength(1);
+  });
+
+  test("resolving runs GitHub's mutation on that thread; one GitHub won't allow isn't asked", async () => {
+    const fake = stub();
+    const { page, post } = setup({ runner: fake.runner, githubComments: true });
+    const response = await page("/api/layers/12/comments/threads/t1/resolve", post({ resolved: true }));
+    expect(response.status).toBe(200);
+    const [call] = fake.mutations();
+    expect(call?.cmd).toContain("id=t1");
+    expect(call?.cmd.find(arg => arg.startsWith("query="))).toContain("resolveReviewThread");
+    expect((await page("/api/layers/12/comments/threads/t1/resolve", post({ resolved: false }))).status).toBe(403);
+    expect(fake.mutations()).toHaveLength(1);
+  });
+
+  test("GitHub's refusal is passed on", async () => {
+    const fake = stub({ refuse: JSON.stringify({ message: "pull_request_review_thread.line must be part of the diff" }) });
+    const { page, post } = setup({ runner: fake.runner, githubComments: true });
+    const line = await page("/api/layers/12/comments/line", post({ anchor: addedLine, body: "x" }));
+    expect(line.status).toBe(502);
+    expect(((await line.json()) as { error: string }).error).toBe(
+      "GitHub refused it: pull_request_review_thread.line must be part of the diff",
+    );
+    const resolved = await page("/api/layers/12/comments/threads/t1/resolve", post({ resolved: true }));
+    expect(((await resolved.json()) as { error: string }).error).toBe("GitHub refused it: Resource not accessible");
   });
 });

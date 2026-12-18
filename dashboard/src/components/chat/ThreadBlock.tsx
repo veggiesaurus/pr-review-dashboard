@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, ExternalLink, Pencil, Reply, Trash2 } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ExternalLink, Pencil, Reply, RotateCcw, Trash2 } from "lucide-react";
 import { type FormEvent, Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { GithubComment } from "shared/comments";
 import type { Anchor, Message, NoteState } from "shared/messages";
@@ -22,6 +22,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "src/components/ui/avatar";
 import { Badge } from "src/components/ui/badge";
 import { Button } from "src/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "src/components/ui/dropdown-menu";
+import { useComments, useReplyOnGithub, useResolveOnGithub } from "src/queries/comments.query";
 import { useIsOwner, useMe } from "src/queries/me.query";
 import { errorText, useAddMessage, useArchiveThread, useDeleteDraft, useEditDraft, useMarkSeen } from "src/queries/messages.mutation";
 import { useSession } from "src/queries/messages.query";
@@ -530,15 +531,75 @@ function CommentView({ comment, layer }: { comment: GithubComment; layer: number
   );
 }
 
-// A review thread already on the pull request, in GitHub's grey rather than Claude's colour.
+// The owner's answer to a GitHub thread, posted on the pull request as their gh login. What is typed is kept as a
+// follow-up's is, so it outlives the thread folding.
+function GithubReplyBox({ layer, thread, onDone }: { layer: number; thread: string; onDone: () => void }) {
+  const key = `gh:${replyKey(thread)}`;
+  const [text, setText] = useState(() => draftText(key));
+  const { data: comments } = useComments(layer, true);
+  const reply = useReplyOnGithub(layer, thread);
+  const update = (value: string) => {
+    setText(value);
+    saveDraftText(key, value);
+  };
+  const send = () => {
+    if (text.trim() && !reply.isPending) {
+      reply.mutate(text, {
+        onSuccess: () => {
+          update("");
+          onDone();
+        },
+      });
+    }
+  };
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
+      <MarkdownEditor
+        autoFocus
+        value={text}
+        onChange={update}
+        onSend={send}
+        onEscape={onDone}
+        sendKey="mod-enter"
+        label="Reply on GitHub"
+        placeholder="Reply on GitHub"
+        skills={false}
+        github={{ layer, people: comments?.people ?? [] }}
+        className="bg-background [&_.ProseMirror]:min-h-12"
+      />
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {reply.isError && <span className="mr-auto text-danger text-sm">{errorText(reply.error, "GitHub didn't take it.")}</span>}
+        <span className="text-muted-foreground text-xs">As @{comments?.login ?? "your gh login"}; Claude doesn't see it</span>
+        <Button size="sm" variant="ghost" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button size="sm" onClick={send} disabled={!text.trim() || reply.isPending} title="Posts it on the pull request now (⌘↵)">
+          {reply.isPending ? "Replying…" : "Reply on GitHub"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+// A review thread already on the pull request, in GitHub's grey rather than Claude's colour. The owner can reply to
+// it and resolve it there.
 export function GithubThreadBlock({ view, className }: { view: GithubThreadView; className?: string }) {
   const { thread, layer } = view;
   const [open, setOpen] = useState(!thread.resolved);
   const [toggled, setToggled] = useState(false);
+  const [replying, setReplying] = useState(() => draftText(`gh:${replyKey(thread.id)}`) !== "");
+  const owner = useIsOwner();
+  const { data: comments } = useComments(layer, owner);
+  const canPost = owner && Boolean(comments?.canPost);
+  const resolve = useResolveOnGithub(layer, thread.id);
   const link = thread.comments.find(c => c.url)?.url;
   const Toggle = open ? ChevronDown : ChevronRight;
+  const canResolve = canPost && (thread.resolved ? thread.can.unresolve : thread.can.resolve);
   return (
-    <div className={cn("grid gap-2.5 border-l-2 border-l-foreground/30 bg-muted/50 px-3 py-2.5 font-sans", className)}>
+    <div
+      id={`t-gh-${thread.id}`}
+      className={cn("grid gap-2.5 border-l-2 border-l-foreground/30 bg-muted/50 px-3 py-2.5 font-sans", className)}
+    >
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <button
           type="button"
@@ -551,6 +612,7 @@ export function GithubThreadBlock({ view, className }: { view: GithubThreadView;
         >
           <Toggle className="size-3.5" />
           On GitHub
+          {view.where ? `, ${view.where}` : ""}
           {thread.startLine && thread.line && thread.startLine !== thread.line ? `, lines ${thread.startLine} to ${thread.line}` : ""}
         </button>
         {thread.resolved && <Badge tone="success">Resolved</Badge>}
@@ -571,6 +633,30 @@ export function GithubThreadBlock({ view, className }: { view: GithubThreadView;
           {thread.comments.map(comment => (
             <CommentView key={comment.id} comment={comment} layer={layer} />
           ))}
+          {replying && <GithubReplyBox layer={layer} thread={thread.id} onDone={() => setReplying(false)} />}
+          {canPost && !replying && (thread.can.reply || canResolve) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {thread.can.reply && (
+                <Button size="sm" variant="outline" className="pointer-coarse:h-11" onClick={() => setReplying(true)}>
+                  <Reply />
+                  Reply on GitHub
+                </Button>
+              )}
+              {canResolve && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="pointer-coarse:h-11"
+                  disabled={resolve.isPending}
+                  onClick={() => resolve.mutate(!thread.resolved, { onSuccess: () => setOpen(thread.resolved) })}
+                >
+                  {thread.resolved ? <RotateCcw /> : <Check />}
+                  {thread.resolved ? "Unresolve" : "Resolve"}
+                </Button>
+              )}
+              {resolve.isError && <span className="text-danger text-sm">{errorText(resolve.error, "GitHub didn't take it.")}</span>}
+            </div>
+          )}
         </div>
       )}
     </div>

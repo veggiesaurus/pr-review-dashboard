@@ -27,16 +27,18 @@ const { values } = parseArgs({
     scripts: { type: "string" },
     static: { type: "string" },
     "idle-minutes": { type: "string", default: "60" },
-    "github-comments": { type: "boolean", default: false },
+    // The owner posts comments to the pull request from the page, as their gh login; --no-github-comments keeps it read-only.
+    "github-comments": { type: "boolean", default: true },
     host: { type: "string" },
     "github-client-id": { type: "string" },
     "allowed-mail": { type: "string" },
   },
+  allowNegative: true,
 });
 
 if (!values.state || !values.data) {
   console.error(
-    "usage: bun run server/index.ts --state FILE --data DIR [--repo DIR] [--scripts DIR] [--static DIR] [--idle-minutes N] [--github-comments] [--host ADDRESS] [--github-client-id ID] [--allowed-mail LIST]",
+    "usage: bun run server/index.ts --state FILE --data DIR [--repo DIR] [--scripts DIR] [--static DIR] [--idle-minutes N] [--no-github-comments] [--host ADDRESS] [--github-client-id ID] [--allowed-mail LIST]",
   );
   process.exit(2);
 }

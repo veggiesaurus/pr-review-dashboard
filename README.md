@@ -55,7 +55,7 @@ The summary at the top of a review is written once for each of five personas: Ex
 
 A list that doesn't read is passed over with a warning when the review is built, and the next one used.
 
-Two things are per review, and off unless you ask for them when you ask for the review: posting your notes to the PR as a GitHub review from the page ("with posting to GitHub on"), and a plain HTTP link a phone on the same network can open ("with a link for my phone").
+One thing is per review, and off unless you ask for it when you ask for the review: a plain HTTP link a phone on the same network can open ("with a link for my phone"). Commenting on the PR from the page is on for you, the owner, as your `gh` login; ask for a review "with GitHub read-only" to turn it off.
 
 ## The dashboard
 

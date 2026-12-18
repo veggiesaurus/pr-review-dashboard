@@ -53,10 +53,12 @@ export function GithubAvatar({ person, size = "xs" }: { person: GithubPerson; si
 export const handleOf = (person: Person) => (person.login ? `@${person.login}` : (person.name ?? "a guest"));
 
 // Someone reading the review. A guest who only typed a name has no GitHub picture.
-export function PersonFace({ person, size = "xs" }: { person: Person; size?: "xs" | "sm" }) {
+// src is where the picture is served when it isn't the server's usual one for the login.
+export function PersonFace({ person, size = "xs", src }: { person: Person; size?: "xs" | "sm"; src?: string | null }) {
+  const picture = src === undefined ? (person.login ? `/api/github/avatar/${person.login}` : null) : src;
   return (
     <Avatar size={size}>
-      {person.login && <AvatarImage src={`/api/github/avatar/${person.login}`} alt="" />}
+      {picture && <AvatarImage src={picture} alt="" />}
       <AvatarFallback>{(person.login || person.name || "?").slice(0, 2).toUpperCase()}</AvatarFallback>
     </Avatar>
   );
