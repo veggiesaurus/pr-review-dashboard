@@ -6,6 +6,8 @@ import {
   CircleSlash,
   CircleX,
   ExternalLink,
+  GitPullRequestArrow,
+  GitPullRequestDraft,
   LoaderCircle,
   type LucideIcon,
   RefreshCw,
@@ -21,8 +23,9 @@ import { Badge, type Tone } from "src/components/ui/badge";
 import { Button } from "src/components/ui/button";
 import { Switch } from "src/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "src/components/ui/tooltip";
-import { fetchGithub, useCiNotify, useGithub, useLinearIssue, useSetCiNotify } from "src/queries/live.query";
-import { useIsOwner } from "src/queries/me.query";
+import { fetchGithub, useCiNotify, useGithub, useLinearIssue, useSetCiNotify, useSetDraft } from "src/queries/live.query";
+import { useIsOwner, useMe } from "src/queries/me.query";
+import { errorText } from "src/queries/messages.mutation";
 import { useLayer, useReview } from "src/queries/review.query";
 import { cn } from "src/utils/cn";
 import { ago, fullDate } from "src/utils/dates";
@@ -275,6 +278,32 @@ function NotifySwitch() {
   );
 }
 
+// Only on the owner's own open PR: GitHub lets a PR's author move it between draft and ready, and the server checks again.
+function DraftToggle({ layer, pr }: { layer: number; pr: LivePr }) {
+  const me = useMe();
+  const set = useSetDraft(layer);
+  const login = me?.role === "owner" ? me.person?.login : undefined;
+  if (!login || pr.state !== "OPEN" || pr.author?.login.toLowerCase() !== login.toLowerCase()) {
+    return null;
+  }
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        className="ml-auto self-center"
+        onClick={() => set.mutate(!pr.isDraft)}
+        disabled={set.isPending}
+        title={pr.isDraft ? "Mark this pull request ready for review on GitHub" : "Turn this pull request back into a draft on GitHub"}
+      >
+        {pr.isDraft ? <GitPullRequestArrow /> : <GitPullRequestDraft />}
+        {pr.isDraft ? "Ready for review" : "Convert to draft"}
+      </Button>
+      {set.isError && <p className="basis-full text-danger text-xs">{errorText(set.error)}</p>}
+    </>
+  );
+}
+
 export function LivePanel({ layer }: { layer: number }) {
   const queryClient = useQueryClient();
   const owner = useIsOwner();
@@ -349,11 +378,12 @@ export function LivePanel({ layer }: { layer: number }) {
           <>
             <MovedNotice pr={pr} layer={layer} />
             {/* The branches are in the PR's facts just above, so only the state and how it merges are said here. */}
-            <div className="flex items-baseline gap-2 text-sm">
+            <div className="flex flex-wrap items-baseline gap-2 text-sm">
               <Badge tone={pr.isDraft ? "neutral" : (STATE_TONES[pr.state] ?? "neutral")} className="shrink-0">
                 {pr.isDraft ? "Draft" : pr.state.toLowerCase()}
               </Badge>
               {merge && <span className={cn("min-w-0 font-medium", merge.tone)}>{merge.text}</span>}
+              {owner && <DraftToggle layer={layer} pr={pr} />}
             </div>
             <Checks live={live} layer={layer} />
             <Reviewers pr={pr} />

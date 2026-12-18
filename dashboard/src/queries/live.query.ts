@@ -31,6 +31,15 @@ export function useSetCiNotify() {
   });
 }
 
+// Marks the owner's own PR ready for review (draft false) or back to draft; the answer is the PR as GitHub has it now.
+export function useSetDraft(layer: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (draft: boolean) => api.post(`layers/${layer}/github/draft`, { json: { draft } }).json<GithubLive>(),
+    onSuccess: data => queryClient.setQueryData(["github", layer], data),
+  });
+}
+
 // The references the server answers for. Anything else in the text shows as written.
 export const useAllowedRefs = () =>
   useQuery({

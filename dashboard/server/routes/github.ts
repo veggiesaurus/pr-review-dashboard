@@ -5,8 +5,9 @@ import { z } from "zod";
 import type { AllowedRefs, CiNotify, GithubRefResponse } from "../../shared/live";
 import { REPO, type Ref, refId, SHA, UPLOAD_ID, uploadUrl } from "../../shared/refs";
 import type { AppDeps } from "../app";
+import { githubLogin } from "../comments";
 import { run } from "../exec";
-import { type Avatars, ciFrame, fetchUpload, githubRef, isGithubAvatarHost, Poller, type Runner } from "../github";
+import { type Avatars, ciFrame, fetchUpload, githubRef, isGithubAvatarHost, Poller, type Runner, setDraft } from "../github";
 import { type Env, findLayer, only, small } from "../guards";
 import { type Avatar, avatarHeaders, fetchAvatar } from "../linear";
 import { refIndex } from "../refs";
@@ -77,6 +78,45 @@ export function githubRoutes(deps: AppDeps) {
       return c.json({ error: "this layer has no pull request" }, 404);
     }
     return c.json(await poller.get(layer, Boolean(c.req.query("fresh"))));
+  });
+
+  // The owner marks their own open PR ready for review or back to draft. GitHub is asked first, so the PR's state and
+  // author are what they are now, and only the login gh writes as may change a PR it opened.
+  let changing = false;
+  app.post("/layers/:layer/github/draft", only("owner"), small, zValidator("json", z.object({ draft: z.boolean() })), async c => {
+    const layer = findLayer(deps.review, c.req.param("layer"));
+    if (!layer) {
+      return c.json({ error: "no such layer" }, 404);
+    }
+    if (!layer.meta.number) {
+      return c.json({ error: "this layer has no pull request" }, 404);
+    }
+    if (changing) {
+      return c.json({ error: "a pull request is already being changed" }, 409);
+    }
+    changing = true;
+    try {
+      const { draft } = c.req.valid("json");
+      const [live, login] = await Promise.all([poller.get(layer, true), githubLogin(runner, deps.repo)]);
+      if (!live.pr) {
+        return c.json({ error: live.error ?? "gh couldn't read the pull request" }, 502);
+      }
+      if (live.pr.state !== "OPEN") {
+        return c.json({ error: `the pull request is ${live.pr.state.toLowerCase()}` }, 409);
+      }
+      if (!login || live.pr.author?.login.toLowerCase() !== login.toLowerCase()) {
+        return c.json({ error: "only the pull request's author may do this" }, 403);
+      }
+      if (live.pr.isDraft !== draft) {
+        const refused = await setDraft(runner, deps.repo, layer.meta.repo, layer.meta.number, draft);
+        if (refused) {
+          return c.json({ error: refused }, 502);
+        }
+      }
+      return c.json(await poller.get(layer, true));
+    } finally {
+      changing = false;
+    }
   });
 
   app.get("/github/notify", c => c.json(notify));
