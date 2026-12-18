@@ -8,13 +8,18 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Suggestion } from "@tiptap/suggestion";
 import { useEffect, useRef } from "react";
+import type { GithubUser, IssueOption } from "shared/comments";
 import type { Person, Skill } from "shared/messages";
 
 import { emojiNow, loadEmoji, matchEmoji } from "src/components/chat/emoji";
+import { matchIssues } from "src/components/chat/issues";
 import { onScreen, outsideCode, suggestRender } from "src/components/chat/suggest";
-import { PersonFace } from "src/components/links/Github";
+import { PersonFace, StateIcon } from "src/components/links/Github";
+import { useIssueList } from "src/queries/comments.query";
 import { useMe } from "src/queries/me.query";
+import { useLayer } from "src/queries/review.query";
 import { useSkills } from "src/queries/skills.query";
+import { useViewStore } from "src/store/view.store";
 import { cn } from "src/utils/cn";
 
 // How the boxes send: the chat boxes on Enter, the note composer on ⌘↵ (a note) and ⇧↵ or ⇧⌘↵ (a question now).
@@ -34,8 +39,8 @@ type Props = {
   className?: string;
   // Off where what is typed doesn't reach Claude.
   skills?: boolean;
-  // Who @ offers; without anyone, @ offers nothing.
-  people?: Person[];
+  // A box whose text can go to GitHub: @ also offers these GitHub users, the only people it offers; without them @ offers nothing.
+  github?: { layer: number; people: GithubUser[] };
 };
 
 const CONTENT = cn(
@@ -47,8 +52,7 @@ const CONTENT = cn(
   "[&_p.is-editor-empty:first-child]:before:pointer-events-none [&_p.is-editor-empty:first-child]:before:float-left [&_p.is-editor-empty:first-child]:before:h-0 [&_p.is-editor-empty:first-child]:before:text-muted-foreground [&_p.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]",
 );
 
-type Mentionable = { id: string; label: string; person: Person };
-const NO_ONE: Person[] = [];
+type Mentionable = { id: string; label: string; person: Person; picture?: string | null };
 
 // Written as the plain @handle, as GitHub reads one, and above the send keys so Enter picks from the list.
 const PlainMention = Mention.extend({
@@ -56,11 +60,19 @@ const PlainMention = Mention.extend({
   renderMarkdown: node => `@${node.attrs?.label ?? ""}`,
 });
 
-const mentionRow = ({ label, person }: Mentionable) => (
+const mentionRow = ({ label, person, picture }: Mentionable) => (
   <>
-    <PersonFace person={person} />
+    <PersonFace person={person} src={picture} />
     <span className="truncate">{label}</span>
     {person.login && person.name && <span className="truncate text-muted-foreground text-xs">{person.name}</span>}
+  </>
+);
+
+const issueRow = ({ number, title, state }: IssueOption) => (
+  <>
+    <StateIcon state={state} />
+    <span className="shrink-0 text-muted-foreground tabular-nums">#{number}</span>
+    <span className="truncate">{title}</span>
   </>
 );
 
@@ -148,15 +160,28 @@ export function MarkdownEditor({
   autoFocus,
   className,
   skills: offerSkills = true,
-  people: offered = NO_ONE,
+  github,
 }: Props) {
   // The editor is made once; the latest handlers are read through this.
-  const me = useMe()?.person?.id;
-  const people = offered.filter(p => p.id !== me);
+  const me = useMe()?.person?.login.toLowerCase();
   const known = useSkills();
   const skills = offerSkills ? known : [];
-  const latest = useRef({ onChange, onSend, onEscape, onFiles, sendKey, people, skills });
-  latest.current = { onChange, onSend, onEscape, onFiles, sendKey, people, skills };
+  // #12 offers the repo's issues and pull requests, which the owner's gh reads.
+  const shown = useViewStore(state => state.layer);
+  const issueLayer = github?.layer ?? shown;
+  const repoOnGithub = Boolean(useLayer(issueLayer)?.capabilities.github);
+  const issues = useIssueList(issueLayer, repoOnGithub) ?? [];
+  // Each written as the plain @login GitHub pings.
+  const people: Mentionable[] = (github?.people ?? [])
+    .filter(p => p.login.toLowerCase() !== me)
+    .map(p => ({
+      id: `gh-${p.login}`,
+      label: p.login,
+      person: { id: 0, login: p.login, name: p.name, avatar: "" },
+      picture: p.avatar ? `/api/layers/${github?.layer}/comments/avatar/${encodeURIComponent(p.login)}` : null,
+    }));
+  const latest = useRef({ onChange, onSend, onEscape, onFiles, sendKey, people, skills, issues });
+  latest.current = { onChange, onSend, onEscape, onFiles, sendKey, people, skills, issues };
 
   const take = (files: FileList | undefined) => Boolean(files?.length && latest.current.onFiles?.(files));
 
@@ -173,14 +198,36 @@ export function MarkdownEditor({
           allow: outsideCode,
           items: ({ query }): Mentionable[] =>
             latest.current.people
-              .map(person => ({ id: String(person.id), label: person.login || person.name || "", person }))
-              .filter(item => item.label !== "" && item.label.toLowerCase().startsWith(query.toLowerCase()))
+              .filter(
+                item =>
+                  item.label !== "" &&
+                  (item.label.toLowerCase().startsWith(query.toLowerCase()) ||
+                    Boolean(query && item.person.name?.toLowerCase().includes(query.toLowerCase()))),
+              )
               .slice(0, 8),
           floatingUi: onScreen,
           render: suggestRender(mentionRow, "People"),
         },
       }),
       EmojiPicker,
+      Extension.create({
+        name: "issuePicker",
+        priority: 1001,
+        addProseMirrorPlugins() {
+          return [
+            Suggestion<IssueOption, IssueOption>({
+              editor: this.editor,
+              pluginKey: new PluginKey("issueSuggestion"),
+              char: "#",
+              allow: outsideCode,
+              items: ({ query }) => matchIssues(latest.current.issues, query),
+              command: ({ editor, range, props }) => editor.chain().focus().insertContentAt(range, `#${props.number} `).run(),
+              floatingUi: onScreen,
+              render: suggestRender(issueRow, "Issues and pull requests"),
+            }),
+          ];
+        },
+      }),
       // /rev offers the skills the session can run, written into the message as /code-review for the session to run.
       Extension.create({
         name: "skillPicker",

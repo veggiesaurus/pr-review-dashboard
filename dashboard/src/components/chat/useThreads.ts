@@ -10,7 +10,8 @@ import { anchorKey, lineKey } from "src/utils/anchors";
 
 // A conversation with Claude, or a review thread already on the pull request. Both have root.id for a key.
 export type ClaudeThread = { kind: "claude"; root: Message; replies: Message[] };
-export type GithubThreadView = { kind: "github"; root: { id: string }; layer: number; thread: GithubThread };
+// where says what a thread off the diff's lines is on, such as "on the file", for the top of its file card.
+export type GithubThreadView = { kind: "github"; root: { id: string }; layer: number; thread: GithubThread; where?: string };
 export type Thread = ClaudeThread | GithubThreadView;
 
 const NONE: Message[] = [];
@@ -82,6 +83,29 @@ export function useAnchoredThreads(layer: number, fileId: string): Map<string, T
     }
     return byLine;
   }, [threads, comments, shown, layer, fileId]);
+}
+
+// GitHub's threads on a file that can't sit under a line: on the whole file, outdated, or on a line the diff doesn't show.
+export function useFileGithubThreads(layer: number, path: string): GithubThreadView[] {
+  const shown = useLayer(layer);
+  const { data: comments } = useComments(layer, Boolean(shown?.capabilities.github));
+  return useMemo(
+    () =>
+      (comments?.threads ?? [])
+        .filter(thread => thread.path === path && !thread.place)
+        .map(thread => ({
+          kind: "github" as const,
+          root: { id: `gh-${thread.id}` },
+          layer,
+          thread,
+          where: thread.onFile
+            ? "on the file"
+            : thread.outdated
+              ? `on an earlier version${thread.line ? ` of line ${thread.line}` : ""}`
+              : `on line ${thread.line}, outside the diff`,
+        })),
+    [comments, layer, path],
+  );
 }
 
 // Every thread about one thing, for the Ask Claude button that starts them.

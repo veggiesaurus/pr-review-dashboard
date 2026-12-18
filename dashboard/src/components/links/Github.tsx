@@ -41,6 +41,16 @@ const STATES: Record<string, { icon: LucideIcon; tone: string; label: string }> 
   "issue:closed": { icon: CircleCheck, tone: "text-primary", label: "Closed" },
 };
 
+// The icon GitHub shows for an issue's or pull request's state, by a key such as "pr:merged".
+export function StateIcon({ state, className }: { state: string; className?: string }) {
+  const shown = STATES[state] ?? STATES["issue:open"];
+  if (!shown) {
+    return null;
+  }
+  const Icon = shown.icon;
+  return <Icon className={cn("size-3.5 shrink-0", shown.tone, className)} aria-label={shown.label} />;
+}
+
 export function GithubAvatar({ person, size = "xs" }: { person: GithubPerson; size?: "xs" | "sm" }) {
   return (
     <Avatar size={size}>
@@ -54,10 +64,13 @@ export function GithubAvatar({ person, size = "xs" }: { person: GithubPerson; si
 export const handleOf = (person: Person) => (person.login ? `@${person.login}` : (person.name ?? "someone"));
 
 // A GitHub user's picture, through the server, with their initials until it loads or where it can't.
-export function PersonFace({ person, size = "xs" }: { person: Person; size?: "xs" | "sm" }) {
+// Someone with no login, a guest who typed a name on a review shared before sharing was taken out, has none.
+// src is where the picture is served when it isn't the server's usual one for the login.
+export function PersonFace({ person, size = "xs", src }: { person: Person; size?: "xs" | "sm"; src?: string | null }) {
+  const picture = src === undefined ? (person.login ? `/api/github/avatar/${person.login}` : null) : src;
   return (
     <Avatar size={size}>
-      {person.login && <AvatarImage src={`/api/github/avatar/${person.login}`} alt="" />}
+      {picture && <AvatarImage src={picture} alt="" />}
       <AvatarFallback>{(person.login || person.name || "?").slice(0, 2).toUpperCase()}</AvatarFallback>
     </Avatar>
   );

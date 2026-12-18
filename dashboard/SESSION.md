@@ -5,7 +5,7 @@ The session starts the server, gives the user the link, listens for what the pag
 ## Starting it
 
 ```
-bun run server/index.ts --state STATE.json --data DIR --repo CLONE [--github-comments]
+bun run server/index.ts --state STATE.json --data DIR --repo CLONE [--no-github-comments]
 ```
 
 `--data` is the folder `collect.py` or `stack.py` wrote. Run it in the background. When it is up it writes `STATE.json` (mode 0600):
@@ -25,7 +25,7 @@ Notes, chat and reviewed ticks are kept in `prg.db`, a SQLite file in the state 
 
 `--host ADDRESS` also listens on that address of this machine and adds `lanLink` to the state file, for a phone on the same network. Only start it that way when the user asks, and say that the link is plain HTTP on their network.
 
-`--github-comments` lets the user post their notes to the pull request as a review from the page. It is off by default. The session never posts; the page shows the user exactly what would go, under whose login, and posts only when they confirm.
+The owner can comment on the pull request from the page, as their own `gh` login: reply to and resolve its review threads, comment on a line, and post their notes as a review. Pass `--no-github-comments` only when the user asks for the review with GitHub read-only. The session never posts; each post is the user's own click, and none of it reaches the session.
 
 ## Listening
 

@@ -2,7 +2,18 @@ import { createHash } from "node:crypto";
 
 import { z } from "zod";
 
-import type { GithubThread, PostMode, PostPreview, ReviewComment, ThreadPlace } from "../shared/comments";
+import type {
+  GithubThread,
+  GithubUser,
+  InlinePlace,
+  IssueOption,
+  PostMode,
+  PostPreview,
+  ReactionContent,
+  ReviewComment,
+  ThreadPlace,
+} from "../shared/comments";
+import { REACTIONS } from "../shared/comments";
 import type { LineAnchor, Message } from "../shared/messages";
 import type { Layer } from "../shared/payload";
 import { resolveAnchor } from "./anchors";
@@ -16,25 +27,38 @@ const SHA = /^[0-9a-f]{40}$/;
 
 const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
+    mentionableUsers(first: 100) { nodes { login name avatarUrl } }
     pullRequest(number: $number) {
       headRefOid
+      participants(first: 50) { nodes { login name avatarUrl } }
       reviews(states: PENDING, first: 1) { totalCount }
       reviewThreads(first: 100) {
         totalCount
         nodes {
-          id isResolved isOutdated path line startLine diffSide subjectType
-          comments(first: 50) { nodes { id author { login avatarUrl } body createdAt url state } }
+          id isResolved isOutdated path line startLine diffSide subjectType viewerCanReply viewerCanResolve viewerCanUnresolve
+          comments(first: 50) {
+            nodes {
+              id databaseId author { login avatarUrl } body createdAt url state
+              reactionGroups { content viewerHasReacted reactors { totalCount } }
+            }
+          }
         }
       }
     }
   }
 }`;
 
+const userNodes = z
+  .object({ nodes: z.array(z.object({ login: z.string(), name: z.string().nullish(), avatarUrl: z.string().nullish() }).nullable()) })
+  .nullish();
+
 const threadsSchema = z.object({
   data: z.object({
     repository: z.object({
+      mentionableUsers: userNodes,
       pullRequest: z.object({
         headRefOid: z.string(),
+        participants: userNodes,
         reviews: z.object({ totalCount: z.number() }),
         reviewThreads: z.object({
           totalCount: z.number(),
@@ -48,15 +72,24 @@ const threadsSchema = z.object({
               startLine: z.number().nullish(),
               diffSide: z.enum(["LEFT", "RIGHT"]).nullish(),
               subjectType: z.string().nullish(),
+              viewerCanReply: z.boolean().nullish(),
+              viewerCanResolve: z.boolean().nullish(),
+              viewerCanUnresolve: z.boolean().nullish(),
               comments: z.object({
                 nodes: z.array(
                   z.object({
                     id: z.string(),
+                    databaseId: z.number().int().positive().nullish(),
                     author: z.object({ login: z.string(), avatarUrl: z.string().nullish() }).nullish(),
                     body: z.string(),
                     createdAt: z.string(),
                     url: z.string().nullish(),
                     state: z.string().nullish(),
+                    reactionGroups: z
+                      .array(
+                        z.object({ content: z.string(), viewerHasReacted: z.boolean(), reactors: z.object({ totalCount: z.number() }) }),
+                      )
+                      .nullish(),
                   }),
                 ),
               }),
@@ -75,8 +108,14 @@ export type ThreadsRead = {
   pendingReviews: number;
   // Each author's picture address stays here; the page asks for it by login.
   avatars: Map<string, string>;
+  // The REST id of each thread's first comment, which GitHub's reply endpoint takes.
+  replyTo: Map<string, number>;
+  // Who an @ in a comment can name: the PR's participants, then the repo's mentionable users.
+  people: GithubUser[];
   error: string | null;
 };
+
+const LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 
 // Owner and name for gh, only from a plain "owner/name".
 export function repoOf(layer: Layer) {
@@ -108,7 +147,16 @@ export function placeThread(
 }
 
 export async function readThreads(run: Runner, cwd: string, layer: Layer): Promise<ThreadsRead> {
-  const empty = (error: string): ThreadsRead => ({ threads: [], more: false, head: null, pendingReviews: 0, avatars: new Map(), error });
+  const empty = (error: string): ThreadsRead => ({
+    threads: [],
+    more: false,
+    head: null,
+    pendingReviews: 0,
+    avatars: new Map(),
+    replyTo: new Map(),
+    people: [],
+    error,
+  });
   const repo = repoOf(layer);
   if (!repo || !layer.meta.number) {
     return empty("this layer has no pull request on GitHub");
@@ -136,7 +184,23 @@ export async function readThreads(run: Runner, cwd: string, layer: Layer): Promi
   }
   const pr = parsed.data.data.repository.pullRequest;
   const avatars = new Map<string, string>();
+  const replyTo = new Map<string, number>();
+  const people = new Map<string, GithubUser>();
+  for (const user of [...(pr.participants?.nodes ?? []), ...(parsed.data.data.repository.mentionableUsers?.nodes ?? [])]) {
+    if (!user || !LOGIN.test(user.login) || people.has(user.login.toLowerCase())) {
+      continue;
+    }
+    const picture = user.avatarUrl?.startsWith("https://") ? user.avatarUrl : null;
+    if (picture && !avatars.has(user.login)) {
+      avatars.set(user.login, picture);
+    }
+    people.set(user.login.toLowerCase(), { login: user.login, name: user.name?.trim() || null, avatar: Boolean(picture) });
+  }
   const threads = pr.reviewThreads.nodes.map(node => {
+    const first = node.comments.nodes[0]?.databaseId;
+    if (first) {
+      replyTo.set(node.id, first);
+    }
     const comments = node.comments.nodes.map(comment => {
       const login = comment.author?.login ?? null;
       const picture = comment.author?.avatarUrl;
@@ -151,6 +215,12 @@ export async function readThreads(run: Runner, cwd: string, layer: Layer): Promi
         at: comment.createdAt,
         url: comment.url?.startsWith("https://") ? comment.url : null,
         pending: comment.state === "PENDING",
+        reactions: (comment.reactionGroups ?? []).flatMap(group => {
+          const content = REACTIONS.find(known => known === group.content);
+          return content && group.reactors.totalCount > 0
+            ? [{ content, count: group.reactors.totalCount, mine: group.viewerHasReacted }]
+            : [];
+        }),
       };
     });
     const thread = {
@@ -162,6 +232,11 @@ export async function readThreads(run: Runner, cwd: string, layer: Layer): Promi
       resolved: node.isResolved,
       outdated: node.isOutdated,
       onFile: node.subjectType === "FILE",
+      can: {
+        reply: Boolean(node.viewerCanReply && first),
+        resolve: Boolean(node.viewerCanResolve),
+        unresolve: Boolean(node.viewerCanUnresolve),
+      },
       comments,
     } as const;
     return { ...thread, place: placeThread(layer, thread) };
@@ -172,8 +247,49 @@ export async function readThreads(run: Runner, cwd: string, layer: Layer): Promi
     head: pr.headRefOid,
     pendingReviews: pr.reviews.totalCount,
     avatars,
+    replyTo,
+    people: [...people.values()],
     error: null,
   };
+}
+
+const issuesSchema = z.array(
+  z.object({
+    number: z.number().int().positive(),
+    title: z.string(),
+    state: z.string(),
+    state_reason: z.string().nullish(),
+    draft: z.boolean().nullish(),
+    pull_request: z.object({ merged_at: z.string().nullish() }).nullish(),
+  }),
+);
+
+// The repo's 100 most recently updated issues and pull requests, for # in a box.
+export async function readIssueList(run: Runner, cwd: string, repo: string): Promise<IssueOption[] | null> {
+  const result = await run(["gh", "api", `repos/${repo}/issues?state=all&sort=updated&direction=desc&per_page=100`], cwd);
+  const parsed = issuesSchema.safeParse(parseJson(result.stdout));
+  if (result.code !== 0 || !parsed.success) {
+    return null;
+  }
+  return parsed.data.map(item => {
+    const closed = item.state === "closed";
+    const state = item.pull_request
+      ? item.pull_request.merged_at
+        ? "pr:merged"
+        : closed
+          ? "pr:closed"
+          : item.draft
+            ? "pr:draft"
+            : "pr:open"
+      : !closed
+        ? "issue:open"
+        : item.state_reason === "not_planned"
+          ? "issue:not-planned"
+          : item.state_reason === "completed"
+            ? "issue:completed"
+            : "issue:closed";
+    return { number: item.number, title: item.title.replace(/[\r\n]+/g, " ").slice(0, 300), state };
+  });
 }
 
 const userSchema = z.object({ login: z.string().regex(/^[A-Za-z0-9-]{1,39}$/) });
@@ -185,6 +301,26 @@ export async function githubLogin(run: Runner, cwd: string) {
 }
 
 // A note as an inline comment, only on a line of this layer's diff as the server finds it now.
+// Where on GitHub a line of this layer's diff is, as path, line and side; or why it can't take a comment.
+export function inlinePlace(review: Review, layer: Layer, line: LineAnchor): InlinePlace | string {
+  if (line.layer !== layer.id) {
+    return `it is on #${line.layer}, not this pull request`;
+  }
+  const found = resolveAnchor(review, line);
+  if (!found?.path) {
+    return "its line isn't in the diff";
+  }
+  const side = line.side === "L" ? "LEFT" : "RIGHT";
+  const end = line.endLine ?? line.line;
+  const rows = layer.files.find(f => f.id === line.file)?.hunks.find(h => h.id === line.hunk)?.lines ?? [];
+  const inHunk = (n: number) =>
+    rows.some(([sign, oldNo, newNo]) => (line.side === "L" ? sign !== "+" && oldNo === n : sign !== "-" && newNo === n));
+  if (!inHunk(line.line) || !inHunk(end)) {
+    return "it is on unchanged lines outside the diff, which GitHub doesn't take comments on";
+  }
+  return { path: found.path, line: end, side, ...(end !== line.line && { startLine: line.line, startSide: side }) };
+}
+
 function toComment(review: Review, layer: Layer, note: Message | undefined): ReviewComment | string {
   if (note?.from !== "user" || note.kind !== "note" || note.replyTo) {
     return "not one of your notes";
@@ -214,24 +350,13 @@ function toComment(review: Review, layer: Layer, note: Message | undefined): Rev
             : null;
           return found;
         })();
-  const found = line ? resolveAnchor(review, line) : null;
-  if (!line || !found?.path) {
-    return "its line isn't in the diff";
-  }
-  const side = line.side === "L" ? "LEFT" : "RIGHT";
-  const end = line.endLine ?? line.line;
-  const rows = layer.files.find(f => f.id === line.file)?.hunks.find(h => h.id === line.hunk)?.lines ?? [];
-  const inHunk = (n: number) =>
-    rows.some(([sign, oldNo, newNo]) => (line.side === "L" ? sign !== "+" && oldNo === n : sign !== "-" && newNo === n));
-  if (!inHunk(line.line) || !inHunk(end)) {
-    return "it is on unchanged lines outside the diff, which GitHub doesn't take comments on";
+  const place = line ? inlinePlace(review, layer, line) : "its line isn't in the diff";
+  if (typeof place === "string") {
+    return place;
   }
   return {
     id: note.id,
-    path: found.path,
-    line: end,
-    side,
-    ...(end !== line.line && { startLine: line.line, startSide: side }),
+    ...place,
     // A nit and a question say so, as reviewers write them; a fix is what a review comment asks for anyway.
     body: note.intent && note.intent !== "fix" ? `${note.intent}: ${note.text}` : note.text,
   };
@@ -299,14 +424,9 @@ export function buildPreview(
 
 const createdSchema = z.object({ id: z.number(), html_url: z.string().nullish() });
 
-export async function postReview(run: Runner, cwd: string, preview: PostPreview) {
-  const body = reviewBody(preview.commit, preview.mode, preview.summary, preview.comments);
-  const result = await run(
-    ["gh", "api", "--method", "POST", `repos/${preview.repo}/pulls/${preview.number}/reviews`, "--input", "-"],
-    cwd,
-    30_000,
-    JSON.stringify(body),
-  );
+// POST a JSON body to a GitHub REST path with the owner's gh, and the page's address for what it made.
+async function ghPost(run: Runner, cwd: string, path: string, body: unknown) {
+  const result = await run(["gh", "api", "--method", "POST", path, "--input", "-"], cwd, 30_000, JSON.stringify(body));
   const created = createdSchema.safeParse(parseJson(result.stdout));
   if (result.code !== 0 || !created.success) {
     const said = z.object({ message: z.string() }).safeParse(parseJson(result.stdout));
@@ -314,4 +434,72 @@ export async function postReview(run: Runner, cwd: string, preview: PostPreview)
   }
   const url = created.data.html_url?.startsWith("https://") ? created.data.html_url : null;
   return { ok: true as const, url };
+}
+
+export function postReview(run: Runner, cwd: string, preview: PostPreview) {
+  const body = reviewBody(preview.commit, preview.mode, preview.summary, preview.comments);
+  return ghPost(run, cwd, `repos/${preview.repo}/pulls/${preview.number}/reviews`, body);
+}
+
+// The exact body of GitHub's create-a-review-comment endpoint: one comment on a line, posted straight away.
+export function lineCommentBody(commit: string, place: InlinePlace, body: string) {
+  return {
+    commit_id: commit,
+    path: place.path,
+    body,
+    line: place.line,
+    side: place.side,
+    ...(place.startLine !== undefined && { start_line: place.startLine, start_side: place.startSide }),
+  };
+}
+
+export const postLineComment = (run: Runner, cwd: string, repo: string, number: number, body: ReturnType<typeof lineCommentBody>) =>
+  ghPost(run, cwd, `repos/${repo}/pulls/${number}/comments`, body);
+
+// A reply goes on the thread's first comment, by its REST id.
+export const postReply = (run: Runner, cwd: string, repo: string, number: number, commentId: number, body: string) =>
+  ghPost(run, cwd, `repos/${repo}/pulls/${number}/comments/${commentId}/replies`, { body });
+
+const RESOLVE = (verb: "resolveReviewThread" | "unresolveReviewThread") =>
+  `mutation($id: ID!) { ${verb}(input: {threadId: $id}) { thread { id isResolved } } }`;
+
+const resolvedSchema = z.object({
+  data: z.record(z.string(), z.object({ thread: z.object({ id: z.string(), isResolved: z.boolean() }) }).nullable()),
+});
+
+const reactedSchema = z.object({ data: z.record(z.string(), z.object({ reaction: z.object({ content: z.string() }) }).nullable()) });
+
+// Adds or takes away the gh login's own reaction on a comment, by the comment's node id.
+export async function setReaction(run: Runner, cwd: string, subject: string, content: ReactionContent, on: boolean) {
+  const verb = on ? "addReaction" : "removeReaction";
+  const query = `mutation($id: ID!, $content: ReactionContent!) { ${verb}(input: {subjectId: $id, content: $content}) { reaction { content } } }`;
+  const result = await run(
+    ["gh", "api", "graphql", "-f", `query=${query}`, "-f", `id=${subject}`, "-f", `content=${content}`],
+    cwd,
+    30_000,
+  );
+  const parsed = reactedSchema.safeParse(parseJson(result.stdout));
+  if (result.code !== 0 || !parsed.success || !parsed.data.data[verb]) {
+    const said = z.object({ errors: z.array(z.object({ message: z.string() })).min(1) }).safeParse(parseJson(result.stdout));
+    return {
+      ok: false as const,
+      error: (said.success ? said.data.errors[0]?.message : result.stderr.trim())?.slice(0, 300) || "gh api graphql failed",
+    };
+  }
+  return { ok: true as const };
+}
+
+export async function setResolved(run: Runner, cwd: string, threadId: string, resolved: boolean) {
+  const verb = resolved ? "resolveReviewThread" : "unresolveReviewThread";
+  const result = await run(["gh", "api", "graphql", "-f", `query=${RESOLVE(verb)}`, "-f", `id=${threadId}`], cwd, 30_000);
+  const parsed = resolvedSchema.safeParse(parseJson(result.stdout));
+  const thread = parsed.success ? parsed.data.data[verb]?.thread : undefined;
+  if (result.code !== 0 || thread?.isResolved !== resolved) {
+    const said = z.object({ errors: z.array(z.object({ message: z.string() })).min(1) }).safeParse(parseJson(result.stdout));
+    return {
+      ok: false as const,
+      error: (said.success ? said.data.errors[0]?.message : result.stderr.trim())?.slice(0, 300) || "gh api graphql failed",
+    };
+  }
+  return { ok: true as const };
 }

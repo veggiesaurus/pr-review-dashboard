@@ -55,7 +55,7 @@ The session listens by arming Monitor on `bun scripts/listen.mjs STATE.json`, wh
 - screenshots dropped or pasted into a note or a chat box go with it, and the session reads them from disk
 - notes are drafts on the page until "Send N notes to Claude", then go as one batch for Claude to work through
 
-The note and chat boxes format markdown as it is typed (`code`, _emphasis_, lists, and a code block from ``` and a language followed by a space or Enter) and send markdown; a sent code block is coloured by its language. The chat boxes send on Enter, with Shift+Enter for a new line and Enter making a new line inside a code block; the note box keeps Enter for a new line, ⌘↵ for a note and ⇧↵ (or ⇧⌘↵) to send to Claude straight away, and ⌘↵ sends from either. `@` lists the people a box is given, and offers nothing where it has none: it is there for GitHub mentions in comments posted to the pull request. A `:` and two letters opens an emoji picker, and a typed `:thinking:` turns into the emoji once the list has loaded, which happens on first use. `/` lists the skills the session can run, searched by name and description: the server reads the ones on disk (yours, the repo's and enabled plugins') and the session adds its built-ins, and a pick writes `/code-review ` into the message for the session to run.
+The note and chat boxes format markdown as it is typed (`code`, _emphasis_, lists, and a code block from ``` and a language followed by a space or Enter) and send markdown; a sent code block is coloured by its language. The chat boxes send on Enter, with Shift+Enter for a new line and Enter making a new line inside a code block; the box under a line keeps Enter for a new line and sends to Claude on ⌘↵ or ⇧↵, and ⌘↵ sends from either. That box has Cancel, Post to GitHub (on a line of a PR) and Send to Claude; it no longer makes notes. A `:` and two letters opens an emoji picker, and a typed `:thinking:` turns into the emoji once the list has loaded, which happens on first use. `/` lists the skills the session can run, searched by name and description: the server reads the ones on disk (yours, the repo's and enabled plugins') and the session adds its built-ins, and a pick writes `/code-review ` into the message for the session to run.
 
 While the session is stopped at a permission prompt, the bar at the bottom of the page shows it with Allow and Deny buttons. They work on this machine and on the phone link (`--host`). Answering in the terminal works as before and clears the bar.
 
@@ -71,7 +71,14 @@ The diff is the pull request as pushed. Where the checkout's code differs from i
 
 Messages and reviewed ticks are kept in `prg.db`, a SQLite file in the state file's folder shared by every review started there, each thread with the PR it is about and, in a stack, the stack's number on GitHub. A restart brings them back, a thread shows wherever its PR or its stack is reviewed, and a tick made on one device shows on another. After a reload each thread finds its line again by its code, or is marked as no longer in the diff.
 
-The PR's existing review threads show under their lines, read-only. With `--github-comments` you can also post your notes to the pull request as one review. A dialog first shows exactly what would go, on which commit and under whose login, and it defaults to a pending review. Without the flag the posting routes answer 403. There is no merge button.
+The PR's existing review threads show under their lines. A thread on the whole file, on an earlier version of the code or on a line the diff doesn't show sits at the top of its file's card instead. The owner can also talk on GitHub from the page, as their own `gh` login and never as Claude:
+
+- Reply under a thread opens one box with Cancel, Post to GitHub, which replies on the thread as the owner's login, and Send to Claude, which sends what is typed to Claude about that line (or file) with the thread quoted ahead of it. Anyone gets Send to Claude; Post to GitHub is the owner's, where GitHub lets that login reply. Resolve or Unresolve settles the thread on GitHub.
+- Each comment shows its reactions. The owner adds one from the smiley button and takes theirs away with a click on it.
+- Comment on GitHub in a line's composer posts what is typed as a comment on that line or range straight away, on the commit the guide was built from. It is refused when the PR has moved past that commit, until a rebuild, and for unchanged lines outside the diff, which GitHub doesn't take comments on.
+- Post to GitHub in the notes panel posts notes as one review. A dialog first shows exactly what would go, on which commit and under whose login, and it defaults to a pending review.
+
+In the message boxes `#` lists the repo's 100 most recently updated issues and pull requests, matched by number or title, and a pick writes `#123`. In a box that goes to GitHub, `@` offers the PR's participants and the repo's mentionable users, and a pick is written as the `@login` GitHub pings. Claude doesn't see any of it. `--no-github-comments` keeps the page read-only: the posting routes then answer 403 and the buttons don't show. There is no merge button.
 
 ## Who can call it
 
@@ -96,7 +103,7 @@ bun scripts/diagrams.mjs WORK/diagrams.json
 
 ## Not done, or not tried
 
-- Posting to GitHub has only run against a stand-in for `gh`, never against GitHub, so GitHub's own answers to it (a review with no summary, a line it refuses) are untested.
+- Posting to GitHub has only run against a stand-in for `gh`, never against GitHub, so GitHub's own answers to it (a review with no summary, a line it refuses, a single comment while you have a pending review open) are untested.
 - Only Chromium has been tried. Not WebKit or Firefox, not a touch device, and not the desktop app's browser pane.
 - The diagram worker's prompts were tuned on about 50 real PRs, but diagrams have only just moved into the guide beside their sections, so how that reads on a long PR with several diagrams is untested.
 - A long heading on a folded block can run under the count of what it holds.
