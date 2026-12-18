@@ -30,15 +30,22 @@ export const useArchiveThread = () =>
 
 export const useMarkSeen = () => useMessagesMutation((id: string) => api.post(`messages/${id}/seen`).json<Message>());
 
+// One PR by its layer, or the whole stack.
 export const useRequestReview = () =>
-  useMessagesMutation((request: { layer: number; effort: ReviewEffort }) => api.post("reviews", { json: request }).json<Message>());
+  useMessagesMutation((request: { layer: number; effort: ReviewEffort } | { stack: true; effort: ReviewEffort }) =>
+    api.post("reviews", { json: request }).json<Message>(),
+  );
 
 export const useRequestTries = () =>
   useMessagesMutation((layer: number) => api.post("tries", { json: { layer } }).json<{ sent: number }>());
 
 export const useArchiveReview = () => useMessagesMutation((n: number) => api.post(`reviews/${n}/archive`).json());
 
-export const useFixRecommended = () => useMessagesMutation((n: number) => api.post(`reviews/${n}/fix`).json<{ sent: number }>());
+// On a review of the whole stack, layer keeps the fix to that layer's findings.
+export const useFixRecommended = () =>
+  useMessagesMutation(({ n, layer }: { n: number; layer?: number }) =>
+    api.post(`reviews/${n}/fix`, { json: layer === undefined ? {} : { layer } }).json<{ sent: number }>(),
+  );
 
 export const useFixOpenNotes = () => useMessagesMutation<void, { sent: number }>(() => api.post("messages/fix").json());
 

@@ -177,3 +177,125 @@ describe("a review asked for from the page", () => {
     expect(onSameCode.map(t => t.review?.missed ?? false)).toEqual([true, true, false, false]);
   });
 });
+
+// Two layers: #11 trims the slug, #12 builds the post path on it.
+const bottom = { ...structuredClone(rawReview), meta: { ...rawReview.meta, number: 11, head: "abc-11-trim", headSha: "b".repeat(40) } };
+const top = {
+  ...structuredClone(rawReview),
+  meta: { ...rawReview.meta, number: 12, head: "abc-12-posts", headSha: "c".repeat(40) },
+  files: [
+    {
+      id: "f1",
+      path: "src/posts.ts",
+      status: "added",
+      newText: [
+        "import { slug } from './slug';",
+        "",
+        "export function postPath(title: string) {",
+        "  return '/blog/' + slug(title);",
+        "}",
+        "",
+      ],
+      hunks: [
+        {
+          id: "f1h1",
+          oldStart: 0,
+          newStart: 1,
+          lines: [
+            ["+", null, 1, "import { slug } from './slug';"],
+            ["+", null, 2, ""],
+            ["+", null, 3, "export function postPath(title: string) {"],
+            ["+", null, 4, "  return '/blog/' + slug(title);"],
+            ["+", null, 5, "}"],
+          ],
+        },
+      ],
+    },
+  ],
+  sections: [{ kind: "guide", title: "Post paths", why: "w", how: "h", risk: "", files: [{ id: "f1", hunks: ["f1h1"] }] }],
+  tells: [],
+};
+const stacked = {
+  stack: {
+    repo: "acme/shop",
+    layers: [
+      { number: 11, dir: "11", head: "abc-11-trim", headSha: "b".repeat(40) },
+      { number: 12, dir: "12", head: "abc-12-posts", headSha: "c".repeat(40) },
+    ],
+  },
+  layers: [bottom, top],
+};
+
+describe("a review of the whole stack", () => {
+  async function stackReviewed() {
+    const made = setup({ raw: stacked, repo: "/clones/shop" });
+    const frames: string[] = [];
+    made.store.addSessionSink(frame => frames.push(frame));
+    const response = await made.page("/api/reviews", made.post({ stack: true, effort: "high" }));
+    return { ...made, frames, response };
+  }
+
+  test("runs once with --stack, from a worktree of the top layer, naming every layer", async () => {
+    const { frames, response, store } = await stackReviewed();
+    expect(response.status).toBe(201);
+    const request = (await response.json()) as Message;
+    expect(request).toMatchObject({ text: "Review the whole stack, at high effort.", review: { n: 1, effort: "high", stack: [11, 12] } });
+    expect(request.anchor).toMatchObject({ kind: "general", label: null });
+    expect(store.messages[0]?.review?.sigs?.length).toBe(2);
+    const frame = frames[0] ?? "";
+    expect(frame).toStartWith("[review page] review 1 requested on acme/shop #11, #12, a stack, as chat m1\nabout the whole stack");
+    expect(frame).toContain("/code-review high --stack");
+    expect(frame).toContain(`    - #11 branch abc-11-trim at ${"b".repeat(12)}\n    - #12 branch abc-12-posts at ${"c".repeat(12)}`);
+    expect(frame).toContain(`worktree add -b prg-stack-review-1 <folder> ${"c".repeat(40)}`);
+    expect(frame).toContain('"layer" the PR number of the layer whose diff has the line');
+    expect(frame).toContain("Don't pass --comment or --fix");
+  });
+
+  test("a single PR has no stack to review", async () => {
+    const { page, post } = setup();
+    expect((await page("/api/reviews", post({ stack: true, effort: "low" }))).status).toBe(400);
+    expect((await page("/api/reviews", post({ stack: false, effort: "low" }))).status).toBe(400);
+  });
+
+  test("each finding goes on the layer it names, else the one whose diff has its line or file", async () => {
+    const { session, post } = await stackReviewed();
+    const threads = (await (
+      await session(
+        "/api/reviews/1/findings",
+        post({
+          findings: [
+            { file: "src/slug.ts", line: 2, layer: 11, summary: "named", recommended: true },
+            { file: "src/posts.ts", line: 4, summary: "found by its line", recommended: true },
+            { file: "src/slug.ts", line: 2, layer: "#12", summary: "a layer that doesn't change the file" },
+            { file: "src/other.ts", line: 3, layer: 99, summary: "a layer the review didn't cover" },
+          ],
+        }),
+      )
+    ).json()) as Message[];
+    expect(threads.map(t => [t.anchor.kind, "layer" in t.anchor ? t.anchor.layer : null, t.anchor.loc])).toEqual([
+      ["line", 11, "#11 src/slug.ts:R2@bbbbbbb"],
+      ["line", 12, "#12 src/posts.ts:R4@ccccccc"],
+      ["general", 12, null],
+      ["general", 12, null],
+    ]);
+    expect(threads.map(t => t.review?.seen?.[0])).toEqual(["b", "c", "c", "c"]);
+  });
+
+  test("fix recommended on a stack review fixes one layer's findings", async () => {
+    const { frames, page, session, post } = await stackReviewed();
+    await session(
+      "/api/reviews/1/findings",
+      post({
+        findings: [
+          { file: "src/slug.ts", line: 2, layer: 11, summary: "on the bottom", recommended: true },
+          { file: "src/posts.ts", line: 4, layer: 12, summary: "on the top", recommended: true },
+        ],
+      }),
+    );
+    expect((await page("/api/reviews/1/fix", post({ layer: "eleven" }))).status).toBe(400);
+    expect(await (await page("/api/reviews/1/fix", post({ layer: 11 }))).json()).toEqual({ sent: 1 });
+    expect(frames.at(-1)).toContain("#11 src/slug.ts:R2@bbbbbbb");
+    expect(frames.at(-1)).not.toContain("on the top");
+    expect(await (await page("/api/reviews/1/fix", { method: "POST" })).json()).toEqual({ sent: 1 });
+  });
+});
