@@ -13,7 +13,6 @@ import {
   resolveSchema,
   threadReplySchema,
 } from "../../shared/comments";
-import type { Author } from "../../shared/messages";
 import type { AppDeps } from "../app";
 import {
   buildPreview,
@@ -30,7 +29,6 @@ import {
   setReaction,
   setResolved,
   type ThreadsRead,
-  unpingTyped,
 } from "../comments";
 import { run } from "../exec";
 import { isGithubAvatarHost } from "../github";
@@ -170,11 +168,7 @@ export function commentsRoutes(deps: AppDeps) {
   });
 
   // What would be posted, worked out from the notes on the server, with the login it would go under.
-  const preview = async (
-    layerParam: string,
-    request: { ids: string[]; mode: "pending" | "now"; summary: string },
-    author: Author | null,
-  ) => {
+  const preview = async (layerParam: string, request: { ids: string[]; mode: "pending" | "now"; summary: string }) => {
     const layer = findLayer(deps.review, layerParam);
     if (!layer?.meta.number) {
       return { status: 404 as const, error: "this layer has no pull request" };
@@ -186,14 +180,11 @@ export function commentsRoutes(deps: AppDeps) {
     if (read.error) {
       return { status: 502 as const, error: `GitHub didn't answer: ${read.error}` };
     }
-    // Someone else's draft is as missing here as it is from their page.
-    const notes = deps.store.messagesFor(author);
+    const notes = deps.store.messages;
     const built = buildPreview(deps.review, layer, id => notes.find(m => m.id === id), request, {
       login,
       head: read.head,
       pendingReviews: read.pendingReviews,
-      // A guest who has left is still named on their own messages.
-      people: [...deps.people.known(), ...deps.store.messages.flatMap(m => m.author ?? [])],
     });
     return typeof built === "string" ? { status: 409 as const, error: built } : { status: 200 as const, preview: built };
   };
@@ -202,7 +193,7 @@ export function commentsRoutes(deps: AppDeps) {
     if (!deps.githubComments) {
       return c.json({ error: OFF }, 403);
     }
-    const result = await preview(c.req.param("layer"), c.req.valid("json"), c.get("author"));
+    const result = await preview(c.req.param("layer"), c.req.valid("json"));
     return result.status === 200 ? c.json(result.preview) : c.json({ error: result.error }, result.status);
   });
 
@@ -216,7 +207,7 @@ export function commentsRoutes(deps: AppDeps) {
     posting = true;
     try {
       const request = c.req.valid("json");
-      const result = await preview(c.req.param("layer"), request, c.get("author"));
+      const result = await preview(c.req.param("layer"), request);
       if (result.status !== 200) {
         return c.json({ error: result.error }, result.status);
       }
@@ -258,7 +249,6 @@ export function commentsRoutes(deps: AppDeps) {
       posting = false;
     }
   };
-  const people = () => [...deps.people.known(), ...deps.store.messages.flatMap(m => m.author ?? [])];
 
   app.post("/layers/:layer/comments/line", only("owner"), small, zValidator("json", lineCommentSchema), async c => {
     if (!deps.githubComments) {
@@ -286,13 +276,7 @@ export function commentsRoutes(deps: AppDeps) {
       if (read.head !== commit) {
         return { status: 409 as const, error: MOVED };
       }
-      const posted = await postLineComment(
-        runner,
-        deps.repo,
-        repo,
-        layer.meta.number as number,
-        lineCommentBody(commit, place, unpingTyped(body, people())),
-      );
+      const posted = await postLineComment(runner, deps.repo, repo, layer.meta.number as number, lineCommentBody(commit, place, body));
       return posted.ok ? { status: 200 as const, url: posted.url } : { status: 502 as const, error: `GitHub refused it: ${posted.error}` };
     });
     cache.delete(layer.id);
@@ -327,14 +311,7 @@ export function commentsRoutes(deps: AppDeps) {
       if (!found.thread.can.reply) {
         return { status: 403 as const, error: "GitHub doesn't let your login reply to this thread." };
       }
-      const posted = await postReply(
-        runner,
-        deps.repo,
-        found.repo,
-        found.number,
-        commentId,
-        unpingTyped(c.req.valid("json").body, people()),
-      );
+      const posted = await postReply(runner, deps.repo, found.repo, found.number, commentId, c.req.valid("json").body);
       cache.delete(found.layer.id);
       return posted.ok ? { status: 200 as const, url: posted.url } : { status: 502 as const, error: `GitHub refused it: ${posted.error}` };
     });

@@ -9,7 +9,6 @@ import { SEND_KEYS } from "src/components/chat/SendControls";
 import { ClaudeMark, GithubMark } from "src/components/ui/brands";
 import { Button } from "src/components/ui/button";
 import { useCommentOnLine, useComments } from "src/queries/comments.query";
-import { useIsOwner } from "src/queries/me.query";
 import { errorText, useAddMessage } from "src/queries/messages.mutation";
 import { useLayer, useReview } from "src/queries/review.query";
 import { anchorKey } from "src/utils/anchors";
@@ -36,8 +35,7 @@ export function Composer({
   // The owner can also put what is typed on a line straight onto the pull request, as their own GitHub comment.
   const layerId = "layer" in anchor && anchor.layer !== undefined ? anchor.layer : 0;
   const layer = useLayer(layerId);
-  const owner = useIsOwner();
-  const onLine = anchor.kind === "line" && owner && Boolean(layer?.capabilities.github);
+  const onLine = anchor.kind === "line" && Boolean(layer?.capabilities.github);
   const { data: comments } = useComments(layerId, onLine);
   const toGithub = onLine && comments?.canPost ? comments : null;
   const github = useCommentOnLine(layerId);

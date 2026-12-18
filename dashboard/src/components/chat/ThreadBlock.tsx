@@ -11,10 +11,10 @@ import { IntentBadge } from "src/components/chat/Intent";
 import { MarkdownEditor } from "src/components/chat/MarkdownEditor";
 import { oneLine, STATE_TEXT, STATE_TONE } from "src/components/chat/notes";
 import { Screenshots, useScreenshots } from "src/components/chat/Screenshots";
-import { SEND_KEYS, SendControls, type SendKind, useSendKind } from "src/components/chat/SendControls";
+import { SEND_KEYS, SendControls } from "src/components/chat/SendControls";
 import { Ask, Note, Steps, timeline } from "src/components/chat/Timeline";
 import { FixNote, TurnBadge } from "src/components/chat/Turn";
-import { type ClaudeThread, type GithubThreadView, mentionsOf, type Thread, unread, unseenReply } from "src/components/chat/useThreads";
+import { type ClaudeThread, type GithubThreadView, type Thread, unseenReply } from "src/components/chat/useThreads";
 import { awaited, verbFor } from "src/components/chat/verbs";
 import { CodeText } from "src/components/diff/CodeText";
 import { useHighlighter } from "src/components/diff/hooks";
@@ -26,7 +26,7 @@ import { ClaudeMark, GithubMark } from "src/components/ui/brands";
 import { Button } from "src/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "src/components/ui/dropdown-menu";
 import { useComments, useReactOnGithub, useReplyOnGithub, useResolveOnGithub } from "src/queries/comments.query";
-import { useIsOwner, useMe } from "src/queries/me.query";
+import { useMe } from "src/queries/me.query";
 import { errorText, useAddMessage, useArchiveThread, useDeleteDraft, useEditDraft, useMarkSeen } from "src/queries/messages.mutation";
 import { useSession } from "src/queries/messages.query";
 import { useLayer } from "src/queries/review.query";
@@ -217,7 +217,7 @@ export function DraftNote({ message }: { message: Message }) {
       {editing ? (
         <DraftEditor message={message} onDone={() => setEditing(false)} />
       ) : (
-        <MessageText text={message.text} layer={layerOf(message, shown)} mentions={message.mentions} />
+        <MessageText text={message.text} layer={layerOf(message, shown)} />
       )}
       <Screenshots ids={message.images} />
     </div>
@@ -230,21 +230,21 @@ export function Bubble({ message }: { message: Message }) {
   const mine = message.from === "user";
   const me = useMe();
   const { author } = message;
-  // No author is the owner's: sent before guests, or with no login known.
-  const own = author ? author.id === me?.person?.id : me?.role === "owner";
+  // Someone else's only on a review shared before sharing was taken out; no author is when gh couldn't say who.
+  const own = !author || author.id === me?.person?.id;
   return (
     <div className={cn("rounded-md border px-2.5 py-2", mine ? "bg-background" : "border-primary/25 bg-primary/6")}>
       <div className="flex flex-wrap items-center gap-x-2 text-xs">
         <span className={cn("inline-flex items-center gap-1.5 font-medium", mine ? "text-foreground/75" : "text-primary")}>
           {mine && !own && author && <PersonFace person={author} />}
-          {!mine ? "Claude" : own ? "You" : author ? handleOf(author) : "Owner"}
+          {!mine ? "Claude" : own ? "You" : handleOf(author)}
         </span>
         <time dateTime={message.at} title={fullDate(message.at)} className="text-muted-foreground">
           {ago(message.at)}
         </time>
         {mine && message.replyTo && <Delivery message={message} />}
       </div>
-      <MessageText text={message.text} layer={layer} mentions={message.mentions} className="mt-1" />
+      <MessageText text={message.text} layer={layer} className="mt-1" />
       <FixNote message={message} layer={layer} />
       {message.images && (
         <div className="mt-1.5">
@@ -274,18 +274,17 @@ export function ReplyBox({
   const [text, setText] = useState(() => draftText(key));
   const add = useAddMessage();
   const shots = useScreenshots();
-  const kind = useSendKind();
   const blocked = !text.trim() || add.isPending || shots.uploading;
 
   const update = (value: string) => {
     setText(value);
     saveDraftText(key, value);
   };
-  const submit = (as: SendKind | "note", event?: FormEvent) => {
+  const submit = (event?: FormEvent) => {
     event?.preventDefault();
     if (text.trim() && !add.isPending && !shots.uploading) {
       add.mutate(
-        { kind: as, text, replyTo, anchor, ...(shots.images.length && { images: shots.images }) },
+        { kind: "chat", text, replyTo, anchor, ...(shots.images.length && { images: shots.images }) },
         {
           onSuccess: () => {
             update("");
@@ -297,21 +296,21 @@ export function ReplyBox({
   };
 
   return (
-    <form onSubmit={event => submit(kind, event)} className="grid grid-cols-[minmax(0,1fr)] gap-1.5" {...shots.handlers}>
+    <form onSubmit={event => submit(event)} className="grid grid-cols-[minmax(0,1fr)] gap-1.5" {...shots.handlers}>
       <Screenshots ids={shots.images} onRemove={shots.remove} />
       <MarkdownEditor
         autoFocus={autoFocus}
         value={text}
         onChange={update}
-        onSend={() => submit(kind)}
+        onSend={() => submit()}
         onEscape={onEscape}
         onFiles={shots.take}
         sendKey="enter"
         label={placeholder}
         placeholder={placeholder}
-        skills={kind === "chat"}
+        skills
       />
-      <SendControls onSend={submit} disabled={blocked} sendKeys="↵">
+      <SendControls onSend={() => submit()} disabled={blocked} sendKeys="↵">
         {shots.error && <span className="mr-auto text-danger text-sm">{shots.error}</span>}
         {add.isError && <span className="mr-auto text-danger text-sm">{errorText(add.error, "That didn't go through.")}</span>}
       </SendControls>
@@ -333,13 +332,11 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
   const [wasResolved, setWasResolved] = useState(root.resolved);
   const add = useAddMessage();
   const archive = useArchiveThread();
-  const owner = useIsOwner();
-  // An answer or a mention counts as seen once its thread has been on screen, open, wherever on the page that is.
+  // An answer counts as seen once its thread has been on screen, open, wherever on the page that is.
   const box = useRef<HTMLDivElement>(null);
   const { mutate: markSeen } = useMarkSeen();
   const { data: session } = useSession();
-  const me = useMe()?.person?.id;
-  const unseen = open ? (unseenReply(thread) ?? mentionsOf(thread, me).findLast(m => unread(root, m)))?.id : undefined;
+  const unseen = open ? unseenReply(thread)?.id : undefined;
   useEffect(() => {
     if (!unseen || !box.current) {
       return;
@@ -368,7 +365,7 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
   // Questions stand until the user has said something after them.
   const last = replies.findLast(m => m.kind !== "post");
   const asking = last?.from === "claude" && last.ask?.length && !root.archived ? last : undefined;
-  const fixing = owner && finding && fixable(root, replies);
+  const fixing = finding && fixable(root, replies);
   return (
     <div
       ref={box}
@@ -436,11 +433,7 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
             );
           })}
           {asking && (
-            <Ask
-              message={asking}
-              pending={add.isPending}
-              onAnswer={text => add.mutate({ kind: "chat", text, replyTo: root.id, answer: true })}
-            />
+            <Ask message={asking} pending={add.isPending} onAnswer={text => add.mutate({ kind: "chat", text, replyTo: root.id })} />
           )}
           {asking && add.isError && <span className="text-danger text-sm">{errorText(add.error, "That didn't go through.")}</span>}
           {!(live && "steps" in (entries.at(-1) ?? {})) && <Working thread={root.id} waiting={awaited(root, replies)} />}
@@ -731,9 +724,8 @@ export function GithubThreadBlock({ view, className }: { view: GithubThreadView;
   const [open, setOpen] = useState(!thread.resolved);
   const [toggled, setToggled] = useState(false);
   const [replying, setReplying] = useState(() => draftText(`gh:${replyKey(thread.id)}`) !== "");
-  const owner = useIsOwner();
-  const { data: comments } = useComments(layer, owner);
-  const canPost = owner && Boolean(comments?.canPost);
+  const { data: comments } = useComments(layer, true);
+  const canPost = Boolean(comments?.canPost);
   const resolve = useResolveOnGithub(layer, thread.id);
   const link = thread.comments.find(c => c.url)?.url;
   const Toggle = open ? ChevronDown : ChevronRight;

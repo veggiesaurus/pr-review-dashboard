@@ -1,12 +1,10 @@
 import type { Message } from "./messages";
 
-// Who a thread waits on: Claude, the owner, one guest by id, or nobody.
-export type Turn = "claude" | "owner" | number | null;
+// Who a thread waits on: Claude, the user, or nobody.
+export type Turn = "claude" | "you" | null;
 
-const writer = (message: Message): "owner" | number => (message.author?.role === "guest" ? message.author.id : "owner");
-
-// Claude owes an answer while a person spoke to it last, and its question waits on whoever may answer it: the owner,
-// or whoever started the thread. A post between people changes none of that; a mention is how one gets a person.
+// Claude owes an answer while the user spoke to it last, and its question waits on the user. A post left from an
+// older shared review changes neither.
 export function turnOf(root: Message, replies: Message[]): Turn {
   if (root.status === "draft" || root.archived || root.resolved) {
     return null;
@@ -21,11 +19,10 @@ export function turnOf(root: Message, replies: Message[]): Turn {
   if (!said.ask?.length) {
     return null;
   }
-  return said.ask.some(question => question.owner) ? "owner" : writer(root);
+  return "you";
 }
 
-// A person's thread nobody has settled and nothing is in hand for: Claude spoke last on it, as when it asked the
-// owner before changing code for a guest.
+// A thread of the user's nobody has settled and nothing is in hand for: Claude spoke last on it.
 export const leftOpen = (root: Message, replies: Message[]) =>
   root.from === "user" &&
   !root.review &&

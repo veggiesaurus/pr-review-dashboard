@@ -24,7 +24,7 @@ import { Button } from "src/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "src/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "src/components/ui/tooltip";
 import { fetchGithub, useGithub, useLinearIssue, useSetDraft } from "src/queries/live.query";
-import { useIsOwner, useMe } from "src/queries/me.query";
+import { useMe } from "src/queries/me.query";
 import { errorText } from "src/queries/messages.mutation";
 import { useLayer, useReview } from "src/queries/review.query";
 import { cn } from "src/utils/cn";
@@ -258,12 +258,12 @@ function LinearCard({ issueKey, enabled }: { issueKey: string; enabled: boolean 
   );
 }
 
-// The PR's state. On the owner's own open PR it is a menu that moves it between open and draft, as its author may on
+// The PR's state. On the user's own open PR it is a menu that moves it between open and draft, as its author may on
 // GitHub; the server checks again.
-function PrState({ layer, pr, owner }: { layer: number; pr: LivePr; owner: boolean }) {
+function PrState({ layer, pr }: { layer: number; pr: LivePr }) {
   const me = useMe();
   const set = useSetDraft(layer);
-  const login = owner ? me?.person?.login : undefined;
+  const login = me?.person?.login;
   const tone = pr.isDraft ? "neutral" : (STATE_TONES[pr.state] ?? "neutral");
   const label = pr.isDraft ? "Draft" : pr.state.toLowerCase();
   if (!login || pr.state !== "OPEN" || pr.author?.login.toLowerCase() !== login.toLowerCase()) {
@@ -312,7 +312,6 @@ function PrState({ layer, pr, owner }: { layer: number; pr: LivePr; owner: boole
 
 export function LivePanel({ layer }: { layer: number }) {
   const queryClient = useQueryClient();
-  const owner = useIsOwner();
   const linear = useReview().data?.linear ?? false;
   const shown = useLayer(layer);
   const github = shown?.capabilities.github ?? false;
@@ -396,7 +395,7 @@ export function LivePanel({ layer }: { layer: number }) {
             <MovedNotice pr={pr} layer={layer} />
             {/* The branches are in the PR's facts just above, so only the state and how it merges are said here. */}
             <div className="flex flex-wrap items-baseline gap-2 text-sm">
-              <PrState layer={layer} pr={pr} owner={owner} />
+              <PrState layer={layer} pr={pr} />
               {merge && <span className={cn("min-w-0 font-medium", merge.tone)}>{merge.text}</span>}
             </div>
             <Checks live={live} layer={layer} />

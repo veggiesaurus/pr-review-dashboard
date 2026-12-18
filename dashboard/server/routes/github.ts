@@ -156,10 +156,16 @@ export function githubRoutes(deps: AppDeps) {
     return answer ? c.json(await answer) : c.json({ error: "this review doesn't mention that" }, 404);
   });
 
+  // The user's own picture, for their messages, when it is where GitHub keeps pictures, since the server fetches it.
+  const ownAvatar = (login: string) =>
+    deps.owner?.login.toLowerCase() === login.toLowerCase() && deps.owner.avatar.startsWith("https://avatars.githubusercontent.com/")
+      ? deps.owner.avatar
+      : undefined;
+
   // A GitHub user's picture, by login, for logins the server has seen in an answer it gave.
   app.get("/github/avatar/:login", async c => {
     const login = c.req.param("login");
-    const url = LOGIN.test(login) ? (avatars.get(login.toLowerCase()) ?? deps.store.presence.avatarOf(login)) : undefined;
+    const url = LOGIN.test(login) ? (avatars.get(login.toLowerCase()) ?? ownAvatar(login)) : undefined;
     if (!url) {
       return c.json({ error: "no picture" }, 404);
     }

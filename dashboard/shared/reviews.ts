@@ -27,7 +27,7 @@ export function standing({ review, state, anchor }: Finding): Standing {
 }
 
 // A finding that can still be asked to be fixed: open, Claude not at work on it, and no ask of the user's waiting
-// on an answer. A reply of Claude's that settles nothing, as a re-check's is, leaves it so, as does a post between people.
+// on an answer. A reply of Claude's that settles nothing, as a re-check's is, leaves it so, as does a post left from when reviews could be shared.
 export const fixable = (finding: Finding, replies: Pick<Message, "from" | "kind">[]) =>
   standing(finding) === "open" && finding.state === "open" && replies.findLast(m => m.kind !== "post")?.from !== "user";
 
