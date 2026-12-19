@@ -137,7 +137,7 @@ function ThreadItem({ thread, active }: { thread: ClaudeThread; active: boolean 
             className={cn(
               "relative grid w-full touch-pan-y cursor-pointer gap-0.5 rounded-md bg-card px-2 py-1.5 text-left hover:bg-muted data-[state=open]:bg-muted",
               active && "bg-muted text-foreground",
-              root.resolved && !active && "opacity-70",
+              root.resolved && !active && "text-muted-foreground",
             )}
           >
             <span className="flex min-w-0 items-center gap-1.5">
