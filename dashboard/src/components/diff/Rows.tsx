@@ -114,7 +114,9 @@ export function Half({ row, old, anchor, tone, segments, marks, fresh, selected,
             onClick={() => openComposer({ kind: "tell", layer: layer.id, file: file.id, line: at })}
             title={`${flags.map(flag => flag.label).join(", ")}. Click to ask Claude about it.`}
             aria-label={`Flagged: ${flags.map(flag => flag.label).join(", ")}. Ask Claude about it`}
-            className="absolute top-0 right-0.5 cursor-pointer font-bold font-sans text-xs text-danger leading-[1.6]"
+            // The mark stays where it was, just right of the number; the button runs on into the sign's cell, so a mouse
+            // has more than the mark's own 4px to hit.
+            className="absolute top-0 -right-2 w-3.5 cursor-pointer text-left font-bold font-sans text-xs text-danger leading-[1.6]"
           >
             !
           </button>

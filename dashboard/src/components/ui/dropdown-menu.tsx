@@ -41,3 +41,14 @@ export function DropdownMenuItem({ className, ...props }: ComponentProps<typeof 
     />
   );
 }
+
+// A heading inside a menu that says what its items do. It isn't an item, so the arrow keys pass it by.
+export function DropdownMenuLabel({ className, ...props }: ComponentProps<typeof MenuPrimitive.Label>) {
+  return (
+    <MenuPrimitive.Label
+      data-slot="dropdown-menu-label"
+      className={cn("px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs", className)}
+      {...props}
+    />
+  );
+}

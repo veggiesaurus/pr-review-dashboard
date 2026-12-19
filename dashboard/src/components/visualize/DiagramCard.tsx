@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Maximize2, Play, ShieldCheck, Square } from "lucide-react";
+import { ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Maximize2, Play, SearchCheck, Square } from "lucide-react";
 import { Fragment, type KeyboardEvent, type MouseEvent, useMemo, useRef, useState } from "react";
 
 import { changedLocally, compile, marksOf, type Part, partsOf, type Walk, walkOf } from "shared/diagram";
@@ -294,7 +294,8 @@ function CheckButton({ layer, index }: { layer: number; index: number }) {
         running ? openThread(running.root.id) : add.mutate({ text: CHECK, anchor }, { onSuccess: message => openThread(message.id) })
       }
     >
-      <ShieldCheck className={cn("size-4", busy && "animate-pulse text-primary")} />
+      {/* Not the shield: that is the security review's, beside Claude Review. */}
+      <SearchCheck className={cn("size-4", busy && "animate-pulse text-primary")} />
     </button>
   );
 }
@@ -309,7 +310,8 @@ function Drawing({
   theme,
   foldsOf,
   toggle,
-}: Shared & { index: number; fit: "card" | "width"; side?: boolean }) {
+  hint = true,
+}: Shared & { index: number; fit: "card" | "width"; side?: boolean; hint?: boolean }) {
   const diagram = diagrams[index];
   const model = diagram?.model ?? null;
   const picked = usePartStore(state => state.picked);
@@ -420,7 +422,7 @@ function Drawing({
             are underlined with dashes.
           </p>
         )}
-        {model && !part && !stepped && (
+        {model && !part && !stepped && hint && (
           <p className="pt-2 text-center text-muted-foreground text-xs">
             <span className="pointer-coarse:hidden">
               {side
@@ -532,7 +534,8 @@ function Viewer({
 }
 
 // One diagram as a card of its own, folding in place; its full-screen viewer steps through the layer's other diagrams.
-export function DiagramCard({ layer, index }: { layer: number; index: number }) {
+// hint is the line on how to explore the drawing, which a page says under its first diagram only.
+export function DiagramCard({ layer, index, hint = true }: { layer: number; index: number; hint?: boolean }) {
   const shown = useLayer(layer);
   const { data: review } = useReview();
   const theme = useDiagramTheme();
@@ -590,7 +593,7 @@ export function DiagramCard({ layer, index }: { layer: number; index: number }) 
       <SectionLinks layer={shown} diagram={diagram} />
       <Edits diagram={diagram} />
       <div className="pt-2">
-        <Drawing {...shared} index={index} fit="card" />
+        <Drawing {...shared} index={index} fit="card" hint={hint} />
       </div>
       <Viewer {...shared} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} />
     </article>

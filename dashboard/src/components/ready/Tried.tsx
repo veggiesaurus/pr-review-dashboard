@@ -19,6 +19,11 @@ const RAN_LABEL: Record<Tried, string> = {
 };
 const TRIED_TONE: Record<Tried, Tone> = { passed: "success", failed: "danger", blocked: "outline" };
 
+// How a step Claude tried, or the app it ran, went, as a badge.
+export function TriedBadge({ outcome, ran }: { outcome: Tried; ran?: boolean }) {
+  return <Badge tone={TRIED_TONE[outcome]}>{(ran ? RAN_LABEL : TRIED_LABEL)[outcome]}</Badge>;
+}
+
 // What Claude found when it tried a step: how it went, then what it did, folded unless open says otherwise.
 // head is the head on show, so an answer from an earlier one says it is.
 export function TriedAnswer({
@@ -41,7 +46,7 @@ export function TriedAnswer({
   return (
     <details data-tried={outcome} open={open} className="mt-1">
       <Summary>
-        <Badge tone={TRIED_TONE[outcome]}>{(ran ? RAN_LABEL : TRIED_LABEL)[outcome]}</Badge>
+        <TriedBadge outcome={outcome} ran={ran} />
         {answer.tried.head !== head && <span className="text-muted-foreground">before the latest changes</span>}
       </Summary>
       <div className="mt-1.5 grid gap-2 border-l-2 pl-3">

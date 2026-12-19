@@ -1,11 +1,12 @@
 import { Archive, ArchiveRestore, ArrowLeft, CircleSlash, Crosshair, MessageCircle, Plus, Wrench, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Anchor, PermissionsInfo } from "shared/messages";
-import { DISMISS_REASONS, DISMISS_TEXT, fixable } from "shared/reviews";
+import { DISMISS_REASONS, DISMISS_TEXT, fixable, type Severity } from "shared/reviews";
 import { Composer } from "src/components/chat/Composer";
 import { type Focus, useChatStore } from "src/components/chat/chat.store";
 import { describe, firstLine, GROUPS, jumpTo, onCode, oneLine, shortLabel } from "src/components/chat/notes";
-import { ClaudeThreadBlock, ReplyBox, StateBadge, Thinking } from "src/components/chat/ThreadBlock";
+import { placeLabel } from "src/components/chat/place";
+import { ClaudeThreadBlock, ReplyBox, Thinking, ThreadState } from "src/components/chat/ThreadBlock";
 import { useSwipeAway } from "src/components/chat/useSwipeAway";
 import { type ClaudeThread, useThreads } from "src/components/chat/useThreads";
 import { awaited, verbFor } from "src/components/chat/verbs";
@@ -96,10 +97,18 @@ function ThreadMenu({ thread: { root, replies }, show }: { thread: ClaudeThread;
 
 // The user archives a thread from its row's context menu, or on a touch screen by swiping the row left; the archive
 // button in the thread does it too.
+// A finding's severity leads its preview, in its badge's colour, so the findings of a review tell apart in the list.
+const SEVERITY_TEXT: Record<Severity, { word: string; ink: string }> = {
+  high: { word: "High", ink: "text-danger-ink" },
+  medium: { word: "Medium", ink: "text-warning-ink" },
+  low: { word: "Low", ink: "" },
+};
+
 function ThreadItem({ thread, active }: { thread: ClaudeThread; active: boolean }) {
   const openThread = useChatStore(state => state.openThread);
   const archive = useArchiveThread();
   const { root, replies } = thread;
+  const severity = root.review?.severity ? SEVERITY_TEXT[root.review.severity] : null;
   const show = useShow(root.anchor, root.anchor.outdated);
   const [menuOpen, setMenuOpen] = useState(false);
   // Keeps a long press from opening the menu over a swipe; preventDefault on pointerdown would stop taps in Safari.
@@ -137,7 +146,7 @@ function ThreadItem({ thread, active }: { thread: ClaudeThread; active: boolean 
             className={cn(
               "relative grid w-full touch-pan-y cursor-pointer gap-0.5 rounded-md bg-card px-2 py-1.5 text-left hover:bg-muted data-[state=open]:bg-muted",
               active && "bg-muted text-foreground",
-              root.resolved && !active && "opacity-70",
+              root.resolved && !active && "text-muted-foreground",
             )}
           >
             <span className="flex min-w-0 items-center gap-1.5">
@@ -146,13 +155,18 @@ function ThreadItem({ thread, active }: { thread: ClaudeThread; active: boolean 
               </span>
               {root.anchor.outdated && <span className="shrink-0 text-danger text-xs">gone</span>}
               <span className="ml-auto shrink-0">
-                <StateBadge state={root.state} />
+                <ThreadState thread={thread} />
               </span>
             </span>
-            <span className="truncate text-muted-foreground text-xs">
-              {root.kind === "note" ? "Note: " : root.kind === "post" ? "Post: " : ""}
-              {oneLine(root.text)}
-              {replies.length ? ` (${replies.length})` : ""}
+            <span className="flex min-w-0 gap-1.5 text-muted-foreground text-xs">
+              <span className="min-w-0 truncate">
+                {root.kind === "note" ? "Note: " : root.kind === "post" ? "Post: " : ""}
+                {severity && <span className={cn("font-medium", severity.ink)}>{severity.word}: </span>}
+                {/* A finding is its summary, then a blank line and the failure scenario, which would run on from it here. */}
+                {root.review ? firstLine(root.text) : oneLine(root.text)}
+              </span>
+              {/* Outside the cut, so a long preview doesn't hide it. */}
+              {replies.length > 0 && <span className="shrink-0">· {replies.length === 1 ? "1 reply" : `${replies.length} replies`}</span>}
             </span>
           </button>
         </ContextMenuTrigger>
@@ -296,7 +310,7 @@ function Pane({ threads, archived, focus }: { threads: ClaudeThread[]; archived:
     return (
       <div className="grid gap-2">
         <About
-          text={thread.root.anchor.loc ?? thread.root.anchor.label ?? "the review as a whole"}
+          text={placeLabel(thread.root.anchor, review) ?? thread.root.anchor.label ?? "the review as a whole"}
           anchor={thread.root.anchor}
           outdated={thread.root.anchor.outdated}
           code={onCode(thread.root.anchor)}

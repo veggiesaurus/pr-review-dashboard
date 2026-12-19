@@ -127,6 +127,9 @@ describe("whose turn a thread is", () => {
 
   test("a question of Claude's waits on the user", () => {
     expect(turnOf(message({}), [claude({ ask: question() })])).toBe("you");
+    // Asked while it was working on the thread, as the session does when it needs a choice to go on.
+    expect(turnOf(message({ state: "working" }), [claude({ ask: question() })])).toBe("you");
+    expect(turnOf(message({ state: "working" }), [claude({ ask: question() }), message({})])).toBe("claude");
     expect(turnOf(claude({ review: { n: 1 } }), [claude({ ask: question() })])).toBe("you");
   });
 

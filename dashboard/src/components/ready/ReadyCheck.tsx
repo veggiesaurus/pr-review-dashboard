@@ -30,6 +30,8 @@ const ELSEWHERE_SHOWN = 12;
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
 const Muted = ({ children }: { children: ReactNode }) => <span className="text-muted-foreground">{children}</span>;
+// What the linked issue asks for, closed as a sentence, so the reason after it doesn't run on from it.
+const sentence = (text: string) => (/[.!?…]$/.test(text.trim()) ? text : `${text.trim()}.`);
 const StackNote = ({ note }: { note?: string }) => (note ? <Muted> {note}</Muted> : null);
 
 // A link and its Ask Claude button, kept on one line.
@@ -218,7 +220,7 @@ export function ReadyCheck({ layer }: { layer: number }) {
         {issueAsks.map((row, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: findings have no id and keep their order
           <li key={`i${index}`}>
-            <b className="font-semibold">Not in the diff:</b> {row.ask} <Muted>{row.why}</Muted>
+            <b className="font-semibold">Not in the diff:</b> {sentence(row.ask)} <Muted>{row.why}</Muted>
             <StackNote note={row.stack} />
             <AskClaude anchor={claim("issue", index)} className="ml-1 align-middle" />
           </li>

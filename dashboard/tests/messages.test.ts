@@ -220,6 +220,19 @@ describe("notes and chat", () => {
     expect(store.messages[0]).toMatchObject({ state: "open", resolved: false });
   });
 
+  test("a question hands a thread the session was working on back to the user", async () => {
+    const { store, session, page, post } = setup();
+    await page("/api/messages", post({ text: "why trim here?", anchor: addedLine }));
+    await session("/api/replies", post({ replyTo: "m1", state: "working" }));
+    const ask = [{ question: "Trim where?", options: ["At the form", "In slug()"] }];
+    expect((await session("/api/replies", post({ replyTo: "m1", text: "Which?", ask }))).status).toBe(201);
+    expect(store.messages[0]).toMatchObject({ state: "open", resolved: false });
+    // Only the question does it: a reply without one leaves the work going.
+    await session("/api/replies", post({ replyTo: "m1", state: "working" }));
+    await session("/api/replies", post({ replyTo: "m1", text: "Still looking." }));
+    expect(store.messages[0]).toMatchObject({ state: "working" });
+  });
+
   test("a thread is marked seen up to its last message, by the page only", async () => {
     const { store, session, page, post } = setup();
     await page("/api/messages", post({ text: "why trim here?", anchor: addedLine }));

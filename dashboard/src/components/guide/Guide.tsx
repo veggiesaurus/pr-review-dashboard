@@ -120,7 +120,19 @@ export function SectionText({
 }
 
 // A section in the code column: a heading to mark where it starts, the diagrams that begin here, then its cards.
-function SectionView({ layer, shown, count, diagrams }: { layer: number; shown: ShownSection; count: number; diagrams: number[] }) {
+function SectionView({
+  layer,
+  shown,
+  count,
+  diagrams,
+  first,
+}: {
+  layer: number;
+  shown: ShownSection;
+  count: number;
+  diagrams: number[];
+  first: number | undefined;
+}) {
   const wide = useWide();
   const { index, section, parts } = shown;
   return (
@@ -144,7 +156,7 @@ function SectionView({ layer, shown, count, diagrams }: { layer: number; shown: 
       </h2>
       {!wide && <SectionText layer={layer} shown={shown} count={count} />}
       {diagrams.map(at => (
-        <DiagramCard key={at} layer={layer} index={at} />
+        <DiagramCard key={at} layer={layer} index={at} hint={at === first} />
       ))}
       {parts.map(part => (
         <FileCard key={part.id} layer={layer} file={part.id} hunkIds={part.hunks} section={index} />
@@ -175,16 +187,25 @@ export function Guide({ layer }: { layer: number }) {
     return null;
   }
   const count = shown.sections.filter(section => section.kind === "guide").length;
+  // How to explore a diagram is said once, under the first one drawn.
+  const first = [...(homes.get("top") ?? []), ...sections.flatMap(section => homes.get(section.index) ?? [])][0];
   return (
     <div>
       {sections.length === 0 && <p className="py-6 text-muted-foreground text-sm">Nothing in the guide is in this part of the change.</p>}
       {(homes.get("top") ?? []).map(at => (
         <div key={at} className="pt-2 pb-4">
-          <DiagramCard layer={layer} index={at} />
+          <DiagramCard layer={layer} index={at} hint={at === first} />
         </div>
       ))}
       {sections.map(section => (
-        <SectionView key={section.index} layer={layer} shown={section} count={count} diagrams={homes.get(section.index) ?? []} />
+        <SectionView
+          key={section.index}
+          layer={layer}
+          shown={section}
+          count={count}
+          diagrams={homes.get(section.index) ?? []}
+          first={first}
+        />
       ))}
     </div>
   );

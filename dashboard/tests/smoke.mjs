@@ -772,6 +772,19 @@ try {
   const primary = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--primary"));
   const own = await primary();
   await page.getByRole("button", { name: /^Theme: / }).click();
+  // Within the list's own scroll, which is all that shows of it.
+  const inList = radio =>
+    radio.evaluate(item => {
+      const at = item.getBoundingClientRect();
+      const list = item.closest("[role=radiogroup]").getBoundingClientRect();
+      return at.top >= list.top && at.bottom <= list.bottom;
+    });
+  const inUse = page.getByRole("radio", { name: "Modern Minimal" });
+  await check(
+    "the theme menu opens on the palette in use, ticked and in view",
+    async () => `${await inUse.getAttribute("aria-checked")} ${await inList(inUse)}`,
+    seen => seen === "true true",
+  );
   await page.getByRole("radio", { name: "Twitter" }).click();
   await check(
     "the theme menu lists the palettes under the modes, and picking one recolours the page",
@@ -915,10 +928,11 @@ try {
   await page.getByRole("button", { name: "Review effort" }).click();
   const efforts = await page.getByRole("menuitem").allInnerTexts();
   await check(
-    "the menu joined to the review button offers low to xhigh",
-    async () => efforts.join(),
-    list => list === "low,medium,high,xhigh",
+    "the menu joined to the review button offers low to xhigh, medium marked as the default",
+    async () => efforts.map(text => text.replace(/\s+/g, " ").trim()).join(),
+    list => list === "low,medium default,high,xhigh",
   );
+  await check("under a label that says what it picks", () => page.getByRole("menu").getByText("Review effort", { exact: true }).count());
   await page.getByRole("menuitem", { name: "xhigh", exact: true }).click();
   const running = page.getByRole("button", { name: /Review \d+ running/ });
   await check("asking for a review shows it running", () => running.count());
@@ -930,6 +944,7 @@ try {
         line: 4,
         summary: "The prefix is hard-coded.",
         failure_scenario: "A site under /news links to /blog.",
+        severity: "high",
         recommended: true,
       },
       { file: "src/slug.ts", line: 2, summary: "An empty title gives an empty slug." },
@@ -956,6 +971,16 @@ try {
   await check("the button is free again once Claude has answered", () => page.getByRole("button", { name: "Claude Review" }).isEnabled());
   await claude();
   await allThreads();
+  await check("a finding's row in the thread list leads with its severity", () =>
+    threadList()
+      .getByRole("button", { name: /High: The prefix is hard-coded\./ })
+      .count(),
+  );
+  await check("and a row with replies counts them in words", () =>
+    threadList()
+      .getByText(/^· \d+ repl(y|ies)$/)
+      .count(),
+  );
   const newest = panel().getByRole("button", { name: /^Claude: Act on the first/ });
   await check("Claude's newest answer shows at the top of the Claude panel", () => newest.count());
   await newest.click();
@@ -1534,8 +1559,15 @@ try {
     await socket.close();
   }
   await check("a dropped socket shows as a lost server", () => status("Lost the server"));
+  const lost = () => page.getByRole("alert").filter({ hasText: "Lost the server" }).count();
+  await check("but not across the page at once, since the socket may come straight back", lost, n => n === 0);
+  await page.waitForTimeout(4000);
+  await check("a few seconds on, the page says so across it, with how to get the server back", () =>
+    page.getByRole("alert").filter({ hasText: "ask Claude to open the dashboard again" }).count(),
+  );
   down = false;
   await check("and the page is live again once the socket is back", () => status("Not listening"));
+  await check("which takes the notice away", lost, n => n === 0);
   await page.close();
   console.log("phone page ok");
 

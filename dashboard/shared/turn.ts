@@ -3,8 +3,8 @@ import type { Message } from "./messages";
 // Who a thread waits on: Claude, the user, or nobody.
 export type Turn = "claude" | "you" | null;
 
-// Claude owes an answer while the user spoke to it last, and its question waits on the user. A post left from an
-// older shared review changes neither.
+// Claude owes an answer while the user spoke to it last or it says it is working, and its question waits on the
+// user, even one asked while it worked. A post left from an older shared review changes neither.
 export function turnOf(root: Message, replies: Message[]): Turn {
   if (root.archived || root.resolved) {
     return null;
@@ -13,13 +13,13 @@ export function turnOf(root: Message, replies: Message[]): Turn {
   if (!said) {
     return null;
   }
-  if (root.state === "working" || said.from === "user") {
+  if (said.from === "user") {
     return "claude";
   }
-  if (!said.ask?.length) {
-    return null;
+  if (said.ask?.length) {
+    return "you";
   }
-  return "you";
+  return root.state === "working" ? "claude" : null;
 }
 
 // A thread of the user's nobody has settled and nothing is in hand for: Claude spoke last on it.

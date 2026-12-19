@@ -243,9 +243,21 @@ export function Markdown({
           <span>{children}</span>
         );
       },
+      // A task list's box shows the state; a screen reader hears it said in words before the task, as the box has
+      // no label of its own.
       input: ({ type, checked }) =>
         type === "checkbox" ? (
-          <input type="checkbox" checked={Boolean(checked)} readOnly disabled className="mr-1.5 size-3.5 align-[-0.125em] accent-primary" />
+          <>
+            <input
+              type="checkbox"
+              checked={Boolean(checked)}
+              readOnly
+              disabled
+              aria-hidden
+              className="mr-1.5 size-3.5 align-[-0.125em] accent-primary"
+            />
+            <span className="sr-only">{checked ? "Done: " : "To do: "}</span>
+          </>
         ) : null,
       h1: ({ children }) => <h3 className="mt-5 font-semibold text-xl">{children}</h3>,
       h2: ({ children }) => <h3 className="mt-5 font-semibold text-lg">{children}</h3>,

@@ -12,6 +12,7 @@ import { FileList } from "src/components/guide/DiffTab";
 import { diagramHomes, SectionText } from "src/components/guide/Guide";
 import { FilterNote, ViewMenu } from "src/components/guide/ViewMenu";
 import { lineCounts, pad2, type ShownSection, shownSections, splitPath } from "src/components/guide/visible";
+import { LostServer } from "src/components/LostServer";
 import { Overview } from "src/components/overview/Overview";
 import { forgetScroll, restoreScroll, useKeptScroll } from "src/components/phone/keptScroll";
 import { ReadyPill } from "src/components/ready/ReadyChips";
@@ -230,8 +231,9 @@ function SectionPane({
     <div className="grid grid-cols-[minmax(0,1fr)] content-start gap-4">
       <h2 className="text-balance font-serif text-xl leading-tight">{part.section.title}</h2>
       <SectionText layer={layer} shown={part} count={count} files={false} />
-      {diagrams.map(index => (
-        <DiagramCard key={index} layer={layer} index={index} />
+      {/* Each section is a screen of its own, and its first diagram says how to explore them. */}
+      {diagrams.map((index, at) => (
+        <DiagramCard key={index} layer={layer} index={index} hint={at === 0} />
       ))}
       <ul className="grid grid-cols-[minmax(0,1fr)] gap-2" aria-label="Open a file">
         {part.parts.map((file, index) => {
@@ -584,6 +586,7 @@ export function PhoneShell({ layer }: { layer: number }) {
         {place === "claude" ? <ClaudePanel page /> : place === "overview" ? <Overview layer={layer} /> : <PhoneChanges layer={layer} />}
       </main>
       <div className="sticky bottom-0 z-30">
+        <LostServer className="border-t px-4 py-2" />
         {/* The session is stopped until this is answered, and the Claude place is the only other one that says so. */}
         {prompting && permissions && place !== "claude" && (
           <div className="border-t bg-card px-4 py-2">

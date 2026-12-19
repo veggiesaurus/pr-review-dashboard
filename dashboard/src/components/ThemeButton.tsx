@@ -1,6 +1,6 @@
 import { Check } from "lucide-react";
 import { RadioGroup } from "radix-ui";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useCallback, useState } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "src/components/ui/popover";
 import { applyPalette, currentPalette, type Palette } from "src/utils/palette";
@@ -91,6 +91,16 @@ export function ThemeButton() {
     }
   };
   const dark = mode !== "system" ? mode === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+  // The list opens on the palette in use, which can be far down it.
+  const toPicked = useCallback(
+    (list: HTMLDivElement | null) => {
+      const picked = palettes && list?.querySelector<HTMLElement>("[data-state=checked]");
+      if (list && picked) {
+        list.scrollTop = picked.offsetTop - (list.clientHeight - picked.offsetHeight) / 2;
+      }
+    },
+    [palettes],
+  );
 
   return (
     <Popover onOpenChange={onOpenChange}>
@@ -125,17 +135,18 @@ export function ThemeButton() {
         </RadioGroup.Root>
         <div className="mt-1 border-t px-2 pt-2 pb-1 font-medium text-muted-foreground text-xs">Palette</div>
         <RadioGroup.Root
+          ref={toPicked}
           value={palette}
           onValueChange={pickPalette}
           aria-label="Palette"
-          className="grid max-h-[min(26rem,60vh)] overflow-y-auto overscroll-contain"
+          className="relative grid max-h-[min(26rem,60vh)] overflow-y-auto overscroll-contain"
         >
           {!palettes && <p className="px-2 py-1.5 text-muted-foreground">Loading…</p>}
           {palettes?.map(entry => (
             <RadioGroup.Item
               key={entry.name}
               value={entry.name}
-              className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 pointer-coarse:min-h-11 text-left outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground"
+              className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 pointer-coarse:min-h-11 text-left outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground data-[state=checked]:font-medium"
             >
               <Swatch colours={dark ? entry.dark : entry.light} />
               <span className="min-w-0 flex-1 truncate">{entry.title}</span>

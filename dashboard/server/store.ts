@@ -941,8 +941,10 @@ export class Store {
     if (parent === null) {
       return null;
     }
-    // A step that was tried is answered however it went; how it went is on the message.
-    const given: NoteState | undefined = reply.state ?? (reply.tried && "answered");
+    // A step that was tried is answered however it went; how it went is on the message. A question hands the thread
+    // back to the user, so one the session was working on is open again until they answer.
+    const asked = reply.ask?.length && parent?.state === "working" ? "open" : undefined;
+    const given: NoteState | undefined = reply.state ?? (reply.tried && "answered") ?? asked;
     const state = given ?? (reply.resolved === undefined ? undefined : reply.resolved ? "done" : "open");
     const became = parent && state && parent.state !== state ? STATE_NOTES[state] : undefined;
     if (parent && state) {

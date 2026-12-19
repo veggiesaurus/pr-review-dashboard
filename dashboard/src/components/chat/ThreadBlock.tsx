@@ -5,6 +5,7 @@ import type { Anchor, Message, NoteState } from "shared/messages";
 import type { Layer } from "shared/payload";
 import { REACTION_EMOJI, REACTIONS, type ReactionContent } from "shared/reactions";
 import { DISMISS_REASONS, DISMISS_TEXT, fixable, standing } from "shared/reviews";
+import { turnOf } from "shared/turn";
 
 import { draftText, replyKey, saveDraftText } from "src/components/chat/chat.store";
 import { MarkdownEditor } from "src/components/chat/MarkdownEditor";
@@ -19,7 +20,8 @@ import { awaited, verbFor } from "src/components/chat/verbs";
 import { CodeText } from "src/components/diff/CodeText";
 import { useHighlighter } from "src/components/diff/hooks";
 import { handleOf, PersonFace } from "src/components/links/Github";
-import { Markdown, MessageText } from "src/components/links/Markdown";
+import { MessageText } from "src/components/links/Markdown";
+import { TriedBadge } from "src/components/ready/Tried";
 import { Avatar, AvatarFallback, AvatarImage } from "src/components/ui/avatar";
 import { Badge } from "src/components/ui/badge";
 import { ClaudeMark, GithubMark } from "src/components/ui/brands";
@@ -48,6 +50,14 @@ export function SeverityBadge({ message }: { message: Message }) {
 export function StateBadge({ state }: { state: NoteState }) {
   const text = STATE_TEXT[state];
   return text ? <Badge tone={STATE_TONE[state]}>{text}</Badge> : null;
+}
+
+// Where a thread stands: its state, or for a step Claude tried by hand or the app it ran, how that went, since
+// either is answered whatever happened.
+export function ThreadState({ thread }: { thread: ClaudeThread }) {
+  const { root, replies } = thread;
+  const tried = root.state === "answered" ? replies.findLast(m => m.from === "claude" && m.tried)?.tried : undefined;
+  return tried ? <TriedBadge outcome={tried.outcome} ran={root.action?.skill === "run"} /> : <StateBadge state={root.state} />;
 }
 
 // What else is known of a review finding: an earlier review read the same code, the user dismissed it, or its code is gone.
@@ -307,11 +317,12 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
         </button>
         <SeverityBadge message={root} />
         {finding && root.review?.recommended && !root.resolved && !gone && <Badge tone="primary">Act on this</Badge>}
-        <StateBadge state={root.state} />
+        <ThreadState thread={thread} />
         <TurnBadge thread={thread} />
         {finding && <FindingBadges message={root} />}
         {onCode && <MissBadge source={root.id} />}
-        <Delivery message={root} />
+        {/* Who has it is the turn's to say once Claude has asked something back. */}
+        {turnOf(root, replies) !== "you" && <Delivery message={root} />}
         {replies.length > 0 && !open && (
           <span className="text-muted-foreground">
             {replies.length} {replies.length === 1 ? "reply" : "replies"}
@@ -438,7 +449,7 @@ function Reactions({ comment, layer, canReact }: { comment: GithubComment; layer
           title={`${REACTION_NAME[content]}${canReact ? (mine ? ", click to take yours away" : ", click to add yours") : ""}`}
           className={cn(
             "inline-flex h-6 items-center gap-1 rounded-full border px-2 text-xs tabular-nums pointer-coarse:h-9",
-            mine ? "border-primary/50 bg-primary/10 text-primary" : "bg-background",
+            mine ? "border-primary/50 bg-primary/10 text-primary-ink" : "bg-background",
             canReact ? "cursor-pointer hover:border-primary/50" : "cursor-default",
           )}
         >
@@ -499,9 +510,8 @@ function CommentView({ comment, layer, canReact }: { comment: GithubComment; lay
           </time>
           {comment.pending && <Badge tone="warning">Pending, only you can see it</Badge>}
         </div>
-        <div className="mt-0.5 text-sm [overflow-wrap:anywhere]">
-          <Markdown source={comment.body} layer={layer} />
-        </div>
+        {/* At the size of the thread's other messages: Markdown on its own is set for a PR's description. */}
+        <MessageText text={comment.body} layer={layer} className="mt-0.5" />
         <Reactions comment={comment} layer={layer} canReact={canReact && !comment.pending} />
       </div>
     </div>

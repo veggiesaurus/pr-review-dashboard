@@ -11,7 +11,13 @@ import { MessageText } from "src/components/links/Markdown";
 import { Button } from "src/components/ui/button";
 import { ButtonGroup } from "src/components/ui/button-group";
 import { Block } from "src/components/ui/disclosure";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "src/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "src/components/ui/dropdown-menu";
 import { errorText, useFixRecommended, useRequestReview } from "src/queries/messages.mutation";
 import { useLayer, useReview } from "src/queries/review.query";
 import { progressKeys, useTickedCount } from "src/store/ticks.store";
@@ -91,9 +97,11 @@ export function ReviewButton({ layer }: { layer?: number }) {
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent>
+            <DropdownMenuLabel>Review effort</DropdownMenuLabel>
             {REVIEW_EFFORTS.map(effort => (
               <DropdownMenuItem key={effort} onSelect={() => send(effort)}>
                 {effort}
+                {effort === DEFAULT_EFFORT && <span className="ml-auto pl-6 text-muted-foreground text-xs">default</span>}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>

@@ -70,7 +70,7 @@ export function RateFinding({ finding, className }: { finding: Message; classNam
             aria-label="Useful"
             title={titleOf(true, current)}
             onClick={() => rate.mutate({ id: finding.id, vote: up && !current?.auto ? null : "up" })}
-            className={cn(VOTE, up && "bg-success/12 text-success")}
+            className={cn(VOTE, up && "bg-success/12 text-success-ink")}
           >
             <ThumbsUp className="size-3.5" />
           </button>
@@ -81,7 +81,7 @@ export function RateFinding({ finding, className }: { finding: Message; classNam
             aria-label="Not useful"
             title={titleOf(false, current)}
             onClick={open}
-            className={cn(VOTE, down && "bg-danger/12 text-danger")}
+            className={cn(VOTE, down && "bg-danger/12 text-danger-ink")}
           >
             <ThumbsDown className="size-3.5" />
             {down && current?.tag && <span className="text-xs">{DOWN_TAG[current.tag].text}</span>}
@@ -89,24 +89,10 @@ export function RateFinding({ finding, className }: { finding: Message; classNam
         </fieldset>
       </PopoverAnchor>
       <PopoverContent className="grid w-76 gap-2.5">
-        <p className="text-muted-foreground text-xs">Why isn't it useful? It helps the next REVIEW.md.</p>
-        <div className="flex flex-wrap gap-1.5">
-          {DOWN_TAGS.map(tag => (
-            <button
-              key={tag}
-              type="button"
-              title={DOWN_TAG[tag].hint}
-              aria-pressed={current?.tag === tag && !current.auto}
-              onClick={() => pickTag(tag)}
-              className={cn(
-                "cursor-pointer rounded-full border px-2.5 py-1 text-xs hover:border-primary/50 hover:bg-primary/10 pointer-coarse:py-2",
-                current?.tag === tag && !current.auto && "border-primary/50 bg-primary/12 text-primary",
-              )}
-            >
-              {DOWN_TAG[tag].text}
-            </button>
-          ))}
-        </div>
+        <p className="text-muted-foreground text-xs">
+          Why isn't it useful? Add a line if you like, then pick a tag. It helps the next REVIEW.md.
+        </p>
+        {/* First, since picking a tag saves the vote, with the line, and closes the box. */}
         <input
           aria-label="A line on why, if you like"
           value={why}
@@ -117,9 +103,26 @@ export function RateFinding({ finding, className }: { finding: Message; classNam
               pickTag(current.tag);
             }
           }}
-          placeholder="A line on why, if you like, then pick a tag"
+          placeholder="A line on why, if you like"
           className="h-8 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
+        <div className="flex flex-wrap gap-1.5">
+          {DOWN_TAGS.map(tag => (
+            <button
+              key={tag}
+              type="button"
+              title={DOWN_TAG[tag].hint}
+              aria-pressed={current?.tag === tag && !current.auto}
+              onClick={() => pickTag(tag)}
+              className={cn(
+                "cursor-pointer rounded-full border px-2.5 py-1 text-xs hover:border-primary/50 hover:bg-primary/10 pointer-coarse:py-2",
+                current?.tag === tag && !current.auto && "border-primary/50 bg-primary/12 text-primary-ink",
+              )}
+            >
+              {DOWN_TAG[tag].text}
+            </button>
+          ))}
+        </div>
         {down && !current?.auto && (
           <Button
             size="sm"
@@ -153,10 +156,11 @@ export function MissButton({ source, request, layer }: { source: string; request
   const error = mark.error ?? unmark.error;
   return (
     <>
+      {/* A quiet link at the end of the row: it is for the few threads a review should have caught. */}
       <Button
         size="sm"
         variant="ghost"
-        className="pointer-coarse:h-11"
+        className="ml-auto h-7 px-2 font-normal text-xs underline-offset-4 hover:bg-transparent hover:underline aria-pressed:text-foreground pointer-coarse:h-11 [&_svg]:size-3.5"
         disabled={busy}
         aria-pressed={Boolean(miss)}
         title={
