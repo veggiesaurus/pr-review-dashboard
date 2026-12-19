@@ -5,6 +5,7 @@ import { DISMISS_REASONS, DISMISS_TEXT, fixable, type Severity } from "shared/re
 import { Composer } from "src/components/chat/Composer";
 import { type Focus, useChatStore } from "src/components/chat/chat.store";
 import { describe, firstLine, GROUPS, jumpTo, onCode, oneLine, shortLabel } from "src/components/chat/notes";
+import { placeLabel } from "src/components/chat/place";
 import { ClaudeThreadBlock, ReplyBox, Thinking, ThreadState } from "src/components/chat/ThreadBlock";
 import { useSwipeAway } from "src/components/chat/useSwipeAway";
 import { type ClaudeThread, useThreads } from "src/components/chat/useThreads";
@@ -309,7 +310,7 @@ function Pane({ threads, archived, focus }: { threads: ClaudeThread[]; archived:
     return (
       <div className="grid gap-2">
         <About
-          text={thread.root.anchor.loc ?? thread.root.anchor.label ?? "the review as a whole"}
+          text={placeLabel(thread.root.anchor, review) ?? thread.root.anchor.label ?? "the review as a whole"}
           anchor={thread.root.anchor}
           outdated={thread.root.anchor.outdated}
           code={onCode(thread.root.anchor)}
