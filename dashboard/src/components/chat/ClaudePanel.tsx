@@ -5,7 +5,7 @@ import { DISMISS_REASONS, DISMISS_TEXT, fixable } from "shared/reviews";
 import { Composer } from "src/components/chat/Composer";
 import { type Focus, useChatStore } from "src/components/chat/chat.store";
 import { describe, firstLine, GROUPS, jumpTo, onCode, oneLine, shortLabel } from "src/components/chat/notes";
-import { ClaudeThreadBlock, ReplyBox, StateBadge, Thinking } from "src/components/chat/ThreadBlock";
+import { ClaudeThreadBlock, ReplyBox, Thinking, ThreadState } from "src/components/chat/ThreadBlock";
 import { useSwipeAway } from "src/components/chat/useSwipeAway";
 import { type ClaudeThread, useThreads } from "src/components/chat/useThreads";
 import { awaited, verbFor } from "src/components/chat/verbs";
@@ -146,7 +146,7 @@ function ThreadItem({ thread, active }: { thread: ClaudeThread; active: boolean 
               </span>
               {root.anchor.outdated && <span className="shrink-0 text-danger text-xs">gone</span>}
               <span className="ml-auto shrink-0">
-                <StateBadge state={root.state} />
+                <ThreadState thread={thread} />
               </span>
             </span>
             <span className="truncate text-muted-foreground text-xs">

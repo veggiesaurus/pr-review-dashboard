@@ -20,6 +20,7 @@ import { CodeText } from "src/components/diff/CodeText";
 import { useHighlighter } from "src/components/diff/hooks";
 import { handleOf, PersonFace } from "src/components/links/Github";
 import { Markdown, MessageText } from "src/components/links/Markdown";
+import { TriedBadge } from "src/components/ready/Tried";
 import { Avatar, AvatarFallback, AvatarImage } from "src/components/ui/avatar";
 import { Badge } from "src/components/ui/badge";
 import { ClaudeMark, GithubMark } from "src/components/ui/brands";
@@ -48,6 +49,14 @@ export function SeverityBadge({ message }: { message: Message }) {
 export function StateBadge({ state }: { state: NoteState }) {
   const text = STATE_TEXT[state];
   return text ? <Badge tone={STATE_TONE[state]}>{text}</Badge> : null;
+}
+
+// Where a thread stands: its state, or for a step Claude tried by hand or the app it ran, how that went, since
+// either is answered whatever happened.
+export function ThreadState({ thread }: { thread: ClaudeThread }) {
+  const { root, replies } = thread;
+  const tried = root.state === "answered" ? replies.findLast(m => m.from === "claude" && m.tried)?.tried : undefined;
+  return tried ? <TriedBadge outcome={tried.outcome} ran={root.action?.skill === "run"} /> : <StateBadge state={root.state} />;
 }
 
 // What else is known of a review finding: an earlier review read the same code, the user dismissed it, or its code is gone.
@@ -307,7 +316,7 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
         </button>
         <SeverityBadge message={root} />
         {finding && root.review?.recommended && !root.resolved && !gone && <Badge tone="primary">Act on this</Badge>}
-        <StateBadge state={root.state} />
+        <ThreadState thread={thread} />
         <TurnBadge thread={thread} />
         {finding && <FindingBadges message={root} />}
         {onCode && <MissBadge source={root.id} />}
