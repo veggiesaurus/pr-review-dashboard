@@ -44,7 +44,7 @@ export function AskClaude({
       data-ask={anchorKey(anchor)}
       onClick={click}
       title={label ? title : undefined}
-      aria-label={title}
+      aria-label={label && threads.length ? `${label}, ${title}` : title}
       className={cn("hit inline-flex cursor-pointer items-center gap-1 text-muted-foreground text-xs hover:text-primary", className)}
     >
       {threads.length ? <MessagesSquare className="size-3.5 text-primary" /> : <MessageSquarePlus className="size-3.5" />}
