@@ -13,7 +13,7 @@ import {
   Check as Tick,
   TriangleAlert,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { Check, CheckBucket, GithubLive, LivePr, Reviewer } from "shared/live";
 import { AskClaude } from "src/components/chat/AskClaude";
 import { plural } from "src/components/guide/visible";
@@ -318,6 +318,7 @@ export function LivePanel({ layer }: { layer: number }) {
   const issueKeys = shown?.issueKeys ?? [];
   const { data: live, isPending } = useGithub(layer, github);
   const [refreshing, setRefreshing] = useState(false);
+  const heading = useId();
   const pr = live?.pr;
   const merge = pr ? mergeText(pr) : null;
 
@@ -336,33 +337,18 @@ export function LivePanel({ layer }: { layer: number }) {
         "grid gap-4 rounded-lg border bg-card p-4 shadow-xs",
         issueKeys.length > 0 && "sm:max-lg:grid-cols-2 sm:max-lg:gap-x-8",
       )}
-      aria-label="Live from GitHub and Linear"
+      aria-labelledby={heading}
     >
-      <div className="flex items-center gap-2 sm:max-lg:col-span-full">
-        <h2 className="min-w-0 flex-1 text-balance font-serif text-base leading-tight">
-          Live from GitHub{issueKeys.length > 0 ? " and Linear" : ""}
-        </h2>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {pr?.previews.map((preview, i) => (
-            <a
-              key={preview.url}
-              href={preview.url}
-              target="_blank"
-              rel="noreferrer"
-              title={preview.url}
-              className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 font-medium text-xs hover:bg-accent pointer-coarse:h-11",
-                i > 0 && "font-normal text-muted-foreground",
-              )}
-            >
-              <ExternalLink className="size-3.5" />
-              {i === 0 ? "Preview" : preview.label}
-            </a>
-          ))}
+      {/* The previews get a row of their own: beside the heading they left it a word a line in a narrow column. */}
+      <div className="grid gap-3 sm:max-lg:col-span-full">
+        <div className="flex items-center gap-2">
+          <h2 id={heading} className="min-w-0 flex-1 text-balance font-serif text-base leading-tight">
+            Live from GitHub{issueKeys.length > 0 ? " and Linear" : ""}
+          </h2>
           {pr && (
             <Tooltip>
               <TooltipTrigger asChild>
-                <span className="text-muted-foreground text-xs">Checked {ago(live.at)}</span>
+                <span className="shrink-0 text-muted-foreground text-xs">Checked {ago(live.at)}</span>
               </TooltipTrigger>
               <TooltipContent>
                 {fullDate(live.at)}. The server asks again every 20 seconds while checks run and every few minutes once they settle, only
@@ -374,6 +360,7 @@ export function LivePanel({ layer }: { layer: number }) {
             <Button
               variant="ghost"
               size="icon"
+              className="shrink-0"
               onClick={refresh}
               disabled={refreshing}
               aria-label="Ask GitHub again"
@@ -383,6 +370,26 @@ export function LivePanel({ layer }: { layer: number }) {
             </Button>
           )}
         </div>
+        {pr && pr.previews.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {pr.previews.map((preview, i) => (
+              <a
+                key={preview.url}
+                href={preview.url}
+                target="_blank"
+                rel="noreferrer"
+                title={preview.url}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 font-medium text-xs hover:bg-accent pointer-coarse:h-11",
+                  i > 0 && "font-normal text-muted-foreground",
+                )}
+              >
+                <ExternalLink className="size-3.5" />
+                {i === 0 ? "Preview" : preview.label}
+              </a>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="grid min-w-0 content-start gap-4">
