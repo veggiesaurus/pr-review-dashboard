@@ -95,9 +95,16 @@ bunx biome check .
 bun tests/smoke.mjs [STATIC_DIR]
 bun tests/shot.mjs STATE OUT_DIR [light|dark] [WIDTH] [HASH]
 bun scripts/diagrams.mjs WORK/diagrams.json
+bun run e2e
+bun run storybook
+bun run storybook:build && bun run storybook:check
 ```
 
 `smoke.mjs` walks the page in headless Chromium against a fresh fixture and fails on any console error, page error or CSP violation. `shot.mjs` takes a full-page screenshot of a running server's page under the same rule. `diagrams.mjs` draws each diagram in a `diagrams.json` with the page's own mermaid and fails on any it can't draw; the diagram worker runs it.
+
+`bun run e2e` runs the Playwright tests in `e2e/` against the built page (`bun run build` first). Each test gets its own server on the fixture's work layer dressed as acme/blog#128, with `e2e/fake/gh.ts` first on its `PATH` as `gh`. The fake answers every call the server makes (the live query, review threads, issues, artifacts, required checks) from a scenario file, writes back what a call changes (a reply, a resolve, a reaction, the draft toggle) and logs each call, so a test can set GitHub up with `test.use({ github: { state: "MERGED" } })` or `gh.set(...)`, act on the page and check what went to GitHub with `gh.callsWith(...)`. The `session` fixture plays the Claude session over its socket and the bearer API. Tests fail on any console error, page error or CSP violation, unless one calls `allowErrors(pattern)` for a failure it set up. `PRG_E2E_CHROMIUM=/path/to/chromium` uses a Chromium of your own where Playwright's download isn't there.
+
+`bun run storybook` serves the stories in `src/**/*.stories.tsx` on port 6006 (no browser opens), with the page's own Vite config and theme, light and dark from the toolbar. The server is mocked by MSW: every GET answers from `.storybook/data/rich.json`, which is what the page read from a real server in the e2e harness, and a story changes a route with `beforeEach: serve({ "layers/128/github": … })`. `bun run stories:capture` records that file again after a change to the API or the fixture. `storybook:check` opens every built story in Chromium and fails on any error; a story tagged `http-errors` shows a failing server on purpose.
 
 ## Not done, or not tried
 

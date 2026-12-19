@@ -62,3 +62,19 @@ jobs:
         run: |
           bunx playwright install --with-deps chromium
           bun tests/smoke.mjs
+      - name: E2E tests
+        run: bun run e2e
+      - name: Storybook builds and every story draws
+        run: |
+          bun run storybook:build
+          bun run storybook:check
+      - name: Keep the e2e report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: |
+            dashboard/node_modules/.e2e/report
+            dashboard/node_modules/.e2e/results
+          retention-days: 7
+          include-hidden-files: true
