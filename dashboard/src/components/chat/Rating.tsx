@@ -156,10 +156,11 @@ export function MissButton({ source, request, layer }: { source: string; request
   const error = mark.error ?? unmark.error;
   return (
     <>
+      {/* A quiet link at the end of the row: it is for the few threads a review should have caught. */}
       <Button
         size="sm"
         variant="ghost"
-        className="pointer-coarse:h-11"
+        className="ml-auto h-7 px-2 font-normal text-xs underline-offset-4 hover:bg-transparent hover:underline aria-pressed:text-foreground pointer-coarse:h-11 [&_svg]:size-3.5"
         disabled={busy}
         aria-pressed={Boolean(miss)}
         title={
