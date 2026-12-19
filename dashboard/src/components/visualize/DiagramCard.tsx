@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Maximize2, Play, ShieldCheck, Square } from "lucide-react";
+import { ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Maximize2, Play, SearchCheck, Square } from "lucide-react";
 import { Fragment, type KeyboardEvent, type MouseEvent, useMemo, useRef, useState } from "react";
 
 import { changedLocally, compile, marksOf, type Part, partsOf, type Walk, walkOf } from "shared/diagram";
@@ -294,7 +294,8 @@ function CheckButton({ layer, index }: { layer: number; index: number }) {
         running ? openThread(running.root.id) : add.mutate({ text: CHECK, anchor }, { onSuccess: message => openThread(message.id) })
       }
     >
-      <ShieldCheck className={cn("size-4", busy && "animate-pulse text-primary")} />
+      {/* Not the shield: that is the security review's, beside Claude Review. */}
+      <SearchCheck className={cn("size-4", busy && "animate-pulse text-primary")} />
     </button>
   );
 }
