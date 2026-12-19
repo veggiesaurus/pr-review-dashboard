@@ -930,6 +930,7 @@ try {
         line: 4,
         summary: "The prefix is hard-coded.",
         failure_scenario: "A site under /news links to /blog.",
+        severity: "high",
         recommended: true,
       },
       { file: "src/slug.ts", line: 2, summary: "An empty title gives an empty slug." },
@@ -956,6 +957,11 @@ try {
   await check("the button is free again once Claude has answered", () => page.getByRole("button", { name: "Claude Review" }).isEnabled());
   await claude();
   await allThreads();
+  await check("a finding's row in the thread list leads with its severity", () =>
+    threadList()
+      .getByRole("button", { name: /High: The prefix is hard-coded\./ })
+      .count(),
+  );
   const newest = panel().getByRole("button", { name: /^Claude: Act on the first/ });
   await check("Claude's newest answer shows at the top of the Claude panel", () => newest.count());
   await newest.click();
