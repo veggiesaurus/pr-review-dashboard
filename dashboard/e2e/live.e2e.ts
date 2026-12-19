@@ -1,7 +1,7 @@
 // The Overview's live panel, which reads the pull request from GitHub through gh.
 import { expect, test } from "./fixtures";
 
-const live = (page: import("@playwright/test").Page) => page.getByRole("region", { name: "Live from GitHub and Linear" });
+const live = (page: import("@playwright/test").Page) => page.getByRole("region", { name: /^Live from GitHub/ });
 const group = (page: import("@playwright/test").Page, bucket: string) => live(page).locator(`details[data-group="${bucket}"]`);
 
 test("shows the pull request's checks, the required ones nothing reported, and its reviews", async ({ page }) => {
