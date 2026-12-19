@@ -12,6 +12,7 @@ import { FileList } from "src/components/guide/DiffTab";
 import { diagramHomes, SectionText } from "src/components/guide/Guide";
 import { FilterNote, ViewMenu } from "src/components/guide/ViewMenu";
 import { lineCounts, pad2, type ShownSection, shownSections, splitPath } from "src/components/guide/visible";
+import { LostServer } from "src/components/LostServer";
 import { Overview } from "src/components/overview/Overview";
 import { forgetScroll, restoreScroll, useKeptScroll } from "src/components/phone/keptScroll";
 import { ReadyPill } from "src/components/ready/ReadyChips";
@@ -585,6 +586,7 @@ export function PhoneShell({ layer }: { layer: number }) {
         {place === "claude" ? <ClaudePanel page /> : place === "overview" ? <Overview layer={layer} /> : <PhoneChanges layer={layer} />}
       </main>
       <div className="sticky bottom-0 z-30">
+        <LostServer className="border-t px-4 py-2" />
         {/* The session is stopped until this is answered, and the Claude place is the only other one that says so. */}
         {prompting && permissions && place !== "claude" && (
           <div className="border-t bg-card px-4 py-2">

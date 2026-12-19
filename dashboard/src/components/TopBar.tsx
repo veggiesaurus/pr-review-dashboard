@@ -6,6 +6,7 @@ import { RebuildButton } from "src/components/chat/RebuildButton";
 import { DeviceButton } from "src/components/devices/DeviceButton";
 import { KeysHelp } from "src/components/guide/Keyboard";
 import { ViewMenu } from "src/components/guide/ViewMenu";
+import { LostServer } from "src/components/LostServer";
 import { Prose } from "src/components/links/Prose";
 import { ReadyPill } from "src/components/ready/ReadyChips";
 import { ShutdownButton } from "src/components/ShutdownButton";
@@ -109,6 +110,7 @@ export function TopBar({ layer }: { layer: number }) {
         <ClaudeButton />
         <PageActions />
       </div>
+      <LostServer className="border-t px-4 py-1.5 min-[80rem]:px-6" />
     </header>
   );
 }

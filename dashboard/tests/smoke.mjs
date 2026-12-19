@@ -1534,8 +1534,15 @@ try {
     await socket.close();
   }
   await check("a dropped socket shows as a lost server", () => status("Lost the server"));
+  const lost = () => page.getByRole("alert").filter({ hasText: "Lost the server" }).count();
+  await check("but not across the page at once, since the socket may come straight back", lost, n => n === 0);
+  await page.waitForTimeout(4000);
+  await check("a few seconds on, the page says so across it, with how to get the server back", () =>
+    page.getByRole("alert").filter({ hasText: "ask Claude to open the dashboard again" }).count(),
+  );
   down = false;
   await check("and the page is live again once the socket is back", () => status("Not listening"));
+  await check("which takes the notice away", lost, n => n === 0);
   await page.close();
   console.log("phone page ok");
 
