@@ -962,6 +962,11 @@ try {
       .getByRole("button", { name: /High: The prefix is hard-coded\./ })
       .count(),
   );
+  await check("and a row with replies counts them in words", () =>
+    threadList()
+      .getByText(/^· \d+ repl(y|ies)$/)
+      .count(),
+  );
   const newest = panel().getByRole("button", { name: /^Claude: Act on the first/ });
   await check("Claude's newest answer shows at the top of the Claude panel", () => newest.count());
   await newest.click();

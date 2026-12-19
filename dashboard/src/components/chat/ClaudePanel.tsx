@@ -157,12 +157,15 @@ function ThreadItem({ thread, active }: { thread: ClaudeThread; active: boolean 
                 <ThreadState thread={thread} />
               </span>
             </span>
-            <span className="truncate text-muted-foreground text-xs">
-              {root.kind === "note" ? "Note: " : root.kind === "post" ? "Post: " : ""}
-              {severity && <span className={cn("font-medium", severity.ink)}>{severity.word}: </span>}
-              {/* A finding is its summary, then a blank line and the failure scenario, which would run on from it here. */}
-              {root.review ? firstLine(root.text) : oneLine(root.text)}
-              {replies.length ? ` (${replies.length})` : ""}
+            <span className="flex min-w-0 gap-1.5 text-muted-foreground text-xs">
+              <span className="min-w-0 truncate">
+                {root.kind === "note" ? "Note: " : root.kind === "post" ? "Post: " : ""}
+                {severity && <span className={cn("font-medium", severity.ink)}>{severity.word}: </span>}
+                {/* A finding is its summary, then a blank line and the failure scenario, which would run on from it here. */}
+                {root.review ? firstLine(root.text) : oneLine(root.text)}
+              </span>
+              {/* Outside the cut, so a long preview doesn't hide it. */}
+              {replies.length > 0 && <span className="shrink-0">· {replies.length === 1 ? "1 reply" : `${replies.length} replies`}</span>}
             </span>
           </button>
         </ContextMenuTrigger>
