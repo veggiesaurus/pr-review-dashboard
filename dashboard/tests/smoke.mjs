@@ -915,10 +915,11 @@ try {
   await page.getByRole("button", { name: "Review effort" }).click();
   const efforts = await page.getByRole("menuitem").allInnerTexts();
   await check(
-    "the menu joined to the review button offers low to xhigh",
-    async () => efforts.join(),
-    list => list === "low,medium,high,xhigh",
+    "the menu joined to the review button offers low to xhigh, medium marked as the default",
+    async () => efforts.map(text => text.replace(/\s+/g, " ").trim()).join(),
+    list => list === "low,medium default,high,xhigh",
   );
+  await check("under a label that says what it picks", () => page.getByRole("menu").getByText("Review effort", { exact: true }).count());
   await page.getByRole("menuitem", { name: "xhigh", exact: true }).click();
   const running = page.getByRole("button", { name: /Review \d+ running/ });
   await check("asking for a review shows it running", () => running.count());
