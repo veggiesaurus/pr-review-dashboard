@@ -1,6 +1,6 @@
 {
   "files": [],
-  "references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.server.json" }],
+  "references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.server.json" }, { "path": "./tsconfig.e2e.json" }],
   "compilerOptions": {
     "paths": {
       "src/*": ["./src/*"],

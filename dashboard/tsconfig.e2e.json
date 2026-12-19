@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.e2e.tsbuildinfo",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "types": ["bun"]
+  },
+  "include": ["e2e", "playwright.config.ts"]
+}
