@@ -5,5 +5,5 @@
     "lib": ["es2023", "dom", "dom.iterable"],
     "types": ["bun"]
   },
-  "include": ["e2e", "playwright.config.ts"]
+  "include": ["e2e", "playwright.config.ts", "playwright.stories.config.ts", ".storybook/serve.ts", ".storybook/stories.check.ts"]
 }

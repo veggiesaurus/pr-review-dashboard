@@ -1,16 +1,13 @@
 // The e2e tests' fixtures: a dashboard server per test, started on the global setup's review data with the fake gh
 // (fake/gh.ts) first on its PATH, the page opened as its owner, and the Claude session's side of the API.
-import { type ChildProcess, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { test as base, expect, type Page } from "@playwright/test";
 
 import { type Scenario, scenario } from "./fake/github";
+import { type Data, headOf, type Server, startServer } from "./server";
 
-const here = resolve(import.meta.dirname, "..");
-const fakeGh = resolve(import.meta.dirname, "fake", "gh.ts");
 // A tiny grey square for every profile picture, since GitHub's hosts are not ours to call from a test.
 const AVATAR = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mN89+7dfwAI3AOyBmbv1gAAAABJRU5ErkJggg==", "base64");
 
@@ -27,7 +24,7 @@ export type Github = {
   callsWith(...parts: string[]): Call[];
 };
 
-export type Dashboard = { origin: string; link: string; token: string; dir: string };
+export type Dashboard = Server;
 
 export type Session = {
   get<T = unknown>(path: string): Promise<T>;
@@ -38,7 +35,7 @@ export type Session = {
 
 type Options = {
   // Which of the global setup's data folders to serve: rich is the work layer as acme/blog#128.
-  data: "rich" | "work" | "stack";
+  data: Data;
   // Changes to the default scenario before the server starts. Playwright takes a function here for a fixture, so a
   // change that needs the scenario itself goes through `gh.set` in the test.
   github: Partial<Scenario>;
@@ -66,9 +63,7 @@ export const test = base.extend<Fixtures>({
     mkdirSync(dir, { recursive: true });
     const statePath = join(dir, "scenario.json");
     const logPath = join(dir, "calls.jsonl");
-    const fx = fixtureDir();
-    const head = JSON.parse(readFileSync(join(fx, data, "hunks.json"), "utf8")).meta.headSha as string;
-    const start = scenario(head);
+    const start = scenario(headOf(data));
     apply(start, github);
     writeFileSync(statePath, JSON.stringify(start, null, 2));
     writeFileSync(logPath, "");
@@ -90,59 +85,17 @@ export const test = base.extend<Fixtures>({
   },
 
   dashboard: async ({ data, gh: _gh, serverArgs }, use, info) => {
-    const dir = mkdtempSync(join(tmpdir(), "prg-e2e-server-"));
-    const bin = join(dir, "bin");
-    mkdirSync(bin);
-    writeFileSync(join(bin, "gh"), `#!/bin/sh\nexec bun "${fakeGh}" "$@"\n`);
-    chmodSync(join(bin, "gh"), 0o755);
-    const fx = fixtureDir();
-    const state = join(dir, "state", "review.json");
-    mkdirSync(join(dir, "state"), { mode: 0o700 });
-    const ghDir = info.outputPath("gh");
-    const child = spawn(
-      "bun",
-      [
-        "run",
-        "server/index.ts",
-        "--state",
-        state,
-        "--data",
-        join(fx, data),
-        "--repo",
-        join(fx, "repo"),
-        "--static",
-        "build",
-        ...serverArgs,
-      ],
-      {
-        cwd: here,
-        env: {
-          ...process.env,
-          PATH: `${bin}:${process.env.PATH}`,
-          CLAUDE_CONFIG_DIR: join(dir, "claude"),
-          PRG_FAKE: join(ghDir, "scenario.json"),
-          PRG_FAKE_LOG: join(ghDir, "calls.jsonl"),
-          CLAUDE_CODE_MESSAGING_SOCKET: "",
-          CLAUDE_CODE_MESSAGING_TOKEN: "",
-          LINEAR_API_KEY: "",
-        },
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    let log = "";
-    child.stdout?.on("data", chunk => {
-      log += chunk;
+    const server = await startServer({
+      data,
+      scenario: info.outputPath("gh", "scenario.json"),
+      log: info.outputPath("gh", "calls.jsonl"),
+      args: serverArgs,
     });
-    child.stderr?.on("data", chunk => {
-      log += chunk;
-    });
-    const started = await waitForState(state, child, () => log);
-    await use({ ...started, dir });
-    await stop(child, started);
+    await use(server);
+    await server.stop();
     if (info.status !== info.expectedStatus) {
-      await info.attach("server.log", { body: log, contentType: "text/plain" });
+      await info.attach("server.log", { body: server.log(), contentType: "text/plain" });
     }
-    rmSync(dir, { recursive: true, force: true });
   },
 
   session: async ({ dashboard }, use) => {
@@ -230,47 +183,10 @@ export async function go(page: Page, hash: string) {
   await page.getByRole("banner").waitFor();
 }
 
-function fixtureDir() {
-  const fx = process.env.PRG_E2E_FX;
-  if (!fx) {
-    throw new Error("PRG_E2E_FX isn't set: run the tests with `bunx playwright test`, whose global setup builds the fixture");
-  }
-  return fx;
-}
-
 function apply(s: Scenario, change: Partial<Scenario> | ((s: Scenario) => void)) {
   if (typeof change === "function") {
     change(s);
   } else {
     Object.assign(s, change);
   }
-}
-
-async function waitForState(path: string, child: ChildProcess, log: () => string) {
-  for (let i = 0; i < 200; i++) {
-    if (child.exitCode !== null) {
-      throw new Error(`the server exited with ${child.exitCode}:\n${log()}`);
-    }
-    if (existsSync(path)) {
-      try {
-        return JSON.parse(readFileSync(path, "utf8")) as Omit<Dashboard, "dir">;
-      } catch {
-        // Written but not yet whole.
-      }
-    }
-    await new Promise(done => setTimeout(done, 50));
-  }
-  throw new Error(`the server didn't start:\n${log()}`);
-}
-
-// Waits for the exit, since a server still shutting down writes into the folder being removed.
-async function stop(child: ChildProcess, { origin, token }: { origin: string; token: string }) {
-  if (child.exitCode !== null) {
-    return;
-  }
-  const exited = new Promise(done => child.once("exit", done));
-  await fetch(`${origin}/api/shutdown`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
-  const timer = setTimeout(() => child.kill(), 3000);
-  await exited;
-  clearTimeout(timer);
 }

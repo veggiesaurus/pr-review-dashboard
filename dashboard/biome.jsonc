@@ -3,7 +3,7 @@
   "vcs": { "enabled": false, "clientKind": "git", "useIgnoreFile": false },
   "files": {
     "ignoreUnknown": false,
-    "includes": ["**", "!**/node_modules", "!build", "!public"]
+    "includes": ["**", "!**/node_modules", "!build", "!public", "!.storybook/public", "!.storybook/data", "!storybook-static"]
   },
   "css": { "parser": { "tailwindDirectives": true } },
   "formatter": {
@@ -16,6 +16,9 @@
   "assist": { "actions": { "source": { "organizeImports": "on" } } },
   "linter": {
     "enabled": true,
+    // Biome turns its Playwright rules on for the whole folder once @playwright/test is a dependency, and they take the
+    // page's own describe() calls for test suites. They are for the e2e tests only.
+    "domains": { "playwright": "none" },
     "rules": {
       "preset": "recommended",
       "a11y": { "useKeyWithClickEvents": "off" },
@@ -33,5 +36,6 @@
       }
     }
   },
-  "javascript": { "formatter": { "quoteStyle": "double", "arrowParentheses": "asNeeded" } }
+  "javascript": { "formatter": { "quoteStyle": "double", "arrowParentheses": "asNeeded" } },
+  "overrides": [{ "includes": ["e2e/**", ".storybook/stories.check.ts"], "linter": { "domains": { "playwright": "recommended" } } }]
 }
