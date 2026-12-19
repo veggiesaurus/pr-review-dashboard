@@ -449,7 +449,7 @@ function Reactions({ comment, layer, canReact }: { comment: GithubComment; layer
           title={`${REACTION_NAME[content]}${canReact ? (mine ? ", click to take yours away" : ", click to add yours") : ""}`}
           className={cn(
             "inline-flex h-6 items-center gap-1 rounded-full border px-2 text-xs tabular-nums pointer-coarse:h-9",
-            mine ? "border-primary/50 bg-primary/10 text-primary" : "bg-background",
+            mine ? "border-primary/50 bg-primary/10 text-primary-ink" : "bg-background",
             canReact ? "cursor-pointer hover:border-primary/50" : "cursor-default",
           )}
         >

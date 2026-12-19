@@ -70,7 +70,7 @@ export function RateFinding({ finding, className }: { finding: Message; classNam
             aria-label="Useful"
             title={titleOf(true, current)}
             onClick={() => rate.mutate({ id: finding.id, vote: up && !current?.auto ? null : "up" })}
-            className={cn(VOTE, up && "bg-success/12 text-success")}
+            className={cn(VOTE, up && "bg-success/12 text-success-ink")}
           >
             <ThumbsUp className="size-3.5" />
           </button>
@@ -81,7 +81,7 @@ export function RateFinding({ finding, className }: { finding: Message; classNam
             aria-label="Not useful"
             title={titleOf(false, current)}
             onClick={open}
-            className={cn(VOTE, down && "bg-danger/12 text-danger")}
+            className={cn(VOTE, down && "bg-danger/12 text-danger-ink")}
           >
             <ThumbsDown className="size-3.5" />
             {down && current?.tag && <span className="text-xs">{DOWN_TAG[current.tag].text}</span>}
@@ -116,7 +116,7 @@ export function RateFinding({ finding, className }: { finding: Message; classNam
               onClick={() => pickTag(tag)}
               className={cn(
                 "cursor-pointer rounded-full border px-2.5 py-1 text-xs hover:border-primary/50 hover:bg-primary/10 pointer-coarse:py-2",
-                current?.tag === tag && !current.auto && "border-primary/50 bg-primary/12 text-primary",
+                current?.tag === tag && !current.auto && "border-primary/50 bg-primary/12 text-primary-ink",
               )}
             >
               {DOWN_TAG[tag].text}

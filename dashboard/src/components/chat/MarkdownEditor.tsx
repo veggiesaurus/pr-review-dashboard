@@ -192,7 +192,7 @@ export function MarkdownEditor({
       Placeholder.configure({ placeholder }),
       CharacterCount.configure({ limit: 4000 }),
       PlainMention.configure({
-        HTMLAttributes: { class: "rounded-sm bg-primary/10 px-0.5 text-primary" },
+        HTMLAttributes: { class: "rounded-sm bg-primary/10 px-0.5 text-primary-ink" },
         suggestion: {
           char: "@",
           allow: outsideCode,
