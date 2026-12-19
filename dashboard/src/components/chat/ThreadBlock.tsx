@@ -19,7 +19,7 @@ import { awaited, verbFor } from "src/components/chat/verbs";
 import { CodeText } from "src/components/diff/CodeText";
 import { useHighlighter } from "src/components/diff/hooks";
 import { handleOf, PersonFace } from "src/components/links/Github";
-import { Markdown, MessageText } from "src/components/links/Markdown";
+import { MessageText } from "src/components/links/Markdown";
 import { TriedBadge } from "src/components/ready/Tried";
 import { Avatar, AvatarFallback, AvatarImage } from "src/components/ui/avatar";
 import { Badge } from "src/components/ui/badge";
@@ -508,9 +508,8 @@ function CommentView({ comment, layer, canReact }: { comment: GithubComment; lay
           </time>
           {comment.pending && <Badge tone="warning">Pending, only you can see it</Badge>}
         </div>
-        <div className="mt-0.5 text-sm [overflow-wrap:anywhere]">
-          <Markdown source={comment.body} layer={layer} />
-        </div>
+        {/* At the size of the thread's other messages: Markdown on its own is set for a PR's description. */}
+        <MessageText text={comment.body} layer={layer} className="mt-0.5" />
         <Reactions comment={comment} layer={layer} canReact={canReact && !comment.pending} />
       </div>
     </div>
