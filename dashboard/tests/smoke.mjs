@@ -772,6 +772,19 @@ try {
   const primary = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--primary"));
   const own = await primary();
   await page.getByRole("button", { name: /^Theme: / }).click();
+  // Within the list's own scroll, which is all that shows of it.
+  const inList = radio =>
+    radio.evaluate(item => {
+      const at = item.getBoundingClientRect();
+      const list = item.closest("[role=radiogroup]").getBoundingClientRect();
+      return at.top >= list.top && at.bottom <= list.bottom;
+    });
+  const inUse = page.getByRole("radio", { name: "Modern Minimal" });
+  await check(
+    "the theme menu opens on the palette in use, ticked and in view",
+    async () => `${await inUse.getAttribute("aria-checked")} ${await inList(inUse)}`,
+    seen => seen === "true true",
+  );
   await page.getByRole("radio", { name: "Twitter" }).click();
   await check(
     "the theme menu lists the palettes under the modes, and picking one recolours the page",
