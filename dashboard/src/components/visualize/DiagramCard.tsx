@@ -310,7 +310,8 @@ function Drawing({
   theme,
   foldsOf,
   toggle,
-}: Shared & { index: number; fit: "card" | "width"; side?: boolean }) {
+  hint = true,
+}: Shared & { index: number; fit: "card" | "width"; side?: boolean; hint?: boolean }) {
   const diagram = diagrams[index];
   const model = diagram?.model ?? null;
   const picked = usePartStore(state => state.picked);
@@ -421,7 +422,7 @@ function Drawing({
             are underlined with dashes.
           </p>
         )}
-        {model && !part && !stepped && (
+        {model && !part && !stepped && hint && (
           <p className="pt-2 text-center text-muted-foreground text-xs">
             <span className="pointer-coarse:hidden">
               {side
@@ -533,7 +534,8 @@ function Viewer({
 }
 
 // One diagram as a card of its own, folding in place; its full-screen viewer steps through the layer's other diagrams.
-export function DiagramCard({ layer, index }: { layer: number; index: number }) {
+// hint is the line on how to explore the drawing, which a page says under its first diagram only.
+export function DiagramCard({ layer, index, hint = true }: { layer: number; index: number; hint?: boolean }) {
   const shown = useLayer(layer);
   const { data: review } = useReview();
   const theme = useDiagramTheme();
@@ -591,7 +593,7 @@ export function DiagramCard({ layer, index }: { layer: number; index: number }) 
       <SectionLinks layer={shown} diagram={diagram} />
       <Edits diagram={diagram} />
       <div className="pt-2">
-        <Drawing {...shared} index={index} fit="card" />
+        <Drawing {...shared} index={index} fit="card" hint={hint} />
       </div>
       <Viewer {...shared} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} />
     </article>
