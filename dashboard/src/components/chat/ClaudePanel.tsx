@@ -151,7 +151,8 @@ function ThreadItem({ thread, active }: { thread: ClaudeThread; active: boolean 
             </span>
             <span className="truncate text-muted-foreground text-xs">
               {root.kind === "note" ? "Note: " : root.kind === "post" ? "Post: " : ""}
-              {oneLine(root.text)}
+              {/* A finding is its summary, then a blank line and the failure scenario, which would run on from it here. */}
+              {root.review ? firstLine(root.text) : oneLine(root.text)}
               {replies.length ? ` (${replies.length})` : ""}
             </span>
           </button>
