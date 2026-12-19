@@ -5,6 +5,7 @@ import type { Anchor, Message, NoteState } from "shared/messages";
 import type { Layer } from "shared/payload";
 import { REACTION_EMOJI, REACTIONS, type ReactionContent } from "shared/reactions";
 import { DISMISS_REASONS, DISMISS_TEXT, fixable, standing } from "shared/reviews";
+import { turnOf } from "shared/turn";
 
 import { draftText, replyKey, saveDraftText } from "src/components/chat/chat.store";
 import { MarkdownEditor } from "src/components/chat/MarkdownEditor";
@@ -320,7 +321,8 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
         <TurnBadge thread={thread} />
         {finding && <FindingBadges message={root} />}
         {onCode && <MissBadge source={root.id} />}
-        <Delivery message={root} />
+        {/* Who has it is the turn's to say once Claude has asked something back. */}
+        {turnOf(root, replies) !== "you" && <Delivery message={root} />}
         {replies.length > 0 && !open && (
           <span className="text-muted-foreground">
             {replies.length} {replies.length === 1 ? "reply" : "replies"}
