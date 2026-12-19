@@ -21,7 +21,7 @@ curl -s -X POST -H "Authorization: Bearer $T" "$O/api/shutdown"
 
 Never echo `$T`. After rebuilding the data folder, `curl -s -X POST -H "Authorization: Bearer $T" "$O/api/reload"` loads it again and the page refetches. The server also stops by itself after `--idle-minutes` (60) with nothing connected.
 
-Checks: `bun test`, `bun run typecheck`, `bunx biome check .`. `bun scripts/diagrams.mjs DIAGRAMS.json` draws a `diagrams.json` with the page's mermaid and exits 1 on any diagram it can't draw.
+Checks: `bun test`, `bun run typecheck`, `bunx biome check .`, and after a build `bun run e2e` (Playwright, with a fake `gh`) and `bun run storybook:build && bun run storybook:check`. `bun scripts/diagrams.mjs DIAGRAMS.json` draws a `diagrams.json` with the page's mermaid and exits 1 on any diagram it can't draw.
 
 ### Screenshots
 
