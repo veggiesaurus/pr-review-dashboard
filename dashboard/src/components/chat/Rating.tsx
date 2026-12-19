@@ -89,7 +89,23 @@ export function RateFinding({ finding, className }: { finding: Message; classNam
         </fieldset>
       </PopoverAnchor>
       <PopoverContent className="grid w-76 gap-2.5">
-        <p className="text-muted-foreground text-xs">Why isn't it useful? It helps the next REVIEW.md.</p>
+        <p className="text-muted-foreground text-xs">
+          Why isn't it useful? Add a line if you like, then pick a tag. It helps the next REVIEW.md.
+        </p>
+        {/* First, since picking a tag saves the vote, with the line, and closes the box. */}
+        <input
+          aria-label="A line on why, if you like"
+          value={why}
+          maxLength={200}
+          onChange={event => setWhy(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === "Enter" && current?.tag && !current.auto) {
+              pickTag(current.tag);
+            }
+          }}
+          placeholder="A line on why, if you like"
+          className="h-8 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
         <div className="flex flex-wrap gap-1.5">
           {DOWN_TAGS.map(tag => (
             <button
@@ -107,19 +123,6 @@ export function RateFinding({ finding, className }: { finding: Message; classNam
             </button>
           ))}
         </div>
-        <input
-          aria-label="A line on why, if you like"
-          value={why}
-          maxLength={200}
-          onChange={event => setWhy(event.target.value)}
-          onKeyDown={event => {
-            if (event.key === "Enter" && current?.tag && !current.auto) {
-              pickTag(current.tag);
-            }
-          }}
-          placeholder="A line on why, if you like, then pick a tag"
-          className="h-8 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        />
         {down && !current?.auto && (
           <Button
             size="sm"
