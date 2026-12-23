@@ -11,28 +11,47 @@ import {
   suggestSchema,
   triesRequestSchema,
 } from "../../shared/messages";
+import type { Reviewer, ReviewersInfo } from "../../shared/reviews";
 import type { AppDeps } from "../app";
 import { type Env, only, small } from "../guards";
 
 const number = (param: string) => (/^\d{1,9}$/.test(param) ? Number(param) : 0);
 
-export function reviewsRoutes({ store }: AppDeps) {
+export function reviewsRoutes({ store, reviewers }: AppDeps) {
   const app = new Hono<Env>();
 
-  // The user asks Claude to review one PR, or the whole stack; the request is a thread, and the session is told how to answer.
+  // Which reviewers this machine has, and the reviews running in the background now.
+  app.get("/reviewers", only("owner"), c => c.json<ReviewersInfo>(reviewers?.info ?? { gemini: false, running: [] }));
+
+  // The user asks for a review of one PR, or the whole stack; the request is a thread. The server runs it in the
+  // background, except a security review and any this machine has no `claude` for, which the session is told how to answer.
   app.post("/reviews", only("owner"), small, zValidator("json", reviewRequestSchema), c => {
     const asked = c.req.valid("json");
     if ("security" in asked) {
       const request = store.requestSecurityReview();
       return request ? c.json(request, 201) : c.json({ error: "there is no pull request to review" }, 400);
     }
-    if ("stack" in asked) {
-      const request = store.requestStackReview(asked.effort);
-      return request ? c.json(request, 201) : c.json({ error: "this review isn't a stack" }, 400);
+    const by: Reviewer = asked.by ?? "claude";
+    const background = reviewers?.has(by) ?? false;
+    if (by === "gemini" && !background) {
+      return c.json({ error: "Gemini reviews need Google's Antigravity CLI, and there is no agy on this machine's PATH" }, 409);
     }
-    const request = store.requestReview(asked.layer, asked.effort);
-    return request ? c.json(request, 201) : c.json({ error: "that pull request isn't in this review" }, 400);
+    const request =
+      "stack" in asked
+        ? store.requestStackReview(asked.effort, { by, background })
+        : store.requestReview(asked.layer, asked.effort, { by, background });
+    if (!request) {
+      return c.json({ error: "stack" in asked ? "this review isn't a stack" : "that pull request isn't in this review" }, 400);
+    }
+    if (background) {
+      void reviewers?.start(request);
+    }
+    return c.json(request, 201);
   });
+
+  app.post("/reviews/:n/cancel", only("owner"), c =>
+    reviewers?.cancel(number(c.req.param("n"))) ? c.json({ ok: true }) : c.json({ error: "that review isn't running" }, 404),
+  );
 
   // The session hands over what the review found; each finding becomes a thread Claude starts.
   app.post("/reviews/:n/findings", only("session"), small, zValidator("json", findingsSchema), c => {

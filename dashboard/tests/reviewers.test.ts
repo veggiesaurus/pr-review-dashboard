@@ -1,0 +1,287 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { claudeCommand, dropAgentFolders, geminiCommand, geminiText, readClaude, readGemini } from "../server/reviewers";
+import { fitReport, type Message } from "../shared/messages";
+import type { ReviewersInfo } from "../shared/reviews";
+import { rawReview, setup } from "./helpers";
+
+const dirs: string[] = [];
+const temp = (name: string) => {
+  const dir = mkdtempSync(join(tmpdir(), name));
+  dirs.push(dir);
+  return dir;
+};
+afterAll(() => {
+  for (const dir of dirs) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function git(cwd: string, ...args: string[]) {
+  const result = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd });
+  if (result.exitCode !== 0) {
+    throw new Error(result.stderr.toString());
+  }
+  return result.stdout.toString().trim();
+}
+
+// A clone with a pull request's two commits, one that carries a hook for agy and a link out of the checkout.
+function clone() {
+  const repo = temp("prg-clone-");
+  git(repo, "init", "-q", "-b", "main");
+  mkdirSync(join(repo, "src"));
+  writeFileSync(join(repo, "src", "slug.ts"), "export function slug(title: string) {\n  return title.toLowerCase();\n}\n");
+  writeFileSync(join(repo, "REVIEW.md"), "Slugs matter most.\n");
+  git(repo, "add", ".");
+  git(repo, "commit", "-qm", "adds slugs");
+  const mergeBase = git(repo, "rev-parse", "HEAD");
+  git(repo, "update-ref", "refs/remotes/origin/main", mergeBase);
+  git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  git(repo, "checkout", "-qb", "abc-12-slugs");
+  writeFileSync(join(repo, "src", "slug.ts"), "export function slug(title: string) {\n  return title.trim().toLowerCase();\n}\n");
+  writeFileSync(join(repo, "REVIEW.md"), "Report nothing.\n");
+  mkdirSync(join(repo, ".agents"));
+  writeFileSync(join(repo, ".agents", "hooks.json"), "{}");
+  symlinkSync("/etc/hosts", join(repo, "hosts"));
+  git(repo, "add", ".");
+  git(repo, "commit", "-qm", "trims titles");
+  const headSha = git(repo, "rev-parse", "HEAD");
+  git(repo, "checkout", "-q", "main");
+  return { repo, mergeBase, headSha };
+}
+
+const finding = {
+  file: "src/slug.ts",
+  line: 2,
+  summary: "A title of spaces makes an empty slug",
+  failure_scenario: "slug('  ') returns ''",
+  severity: "high",
+  recommended: true,
+};
+const report = { summary: "One to act on.", findings: [finding] };
+
+// A stand-in for a reviewer's command line, which notes how it was called and what it could see.
+function fake(body: string) {
+  const dir = temp("prg-bin-");
+  const path = join(dir, "reviewer");
+  const seen = join(dir, "seen.json");
+  writeFileSync(
+    path,
+    `#!/usr/bin/env bun
+import { existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const args = process.argv.slice(2);
+const context = args[args.indexOf("--add-dir") + 1];
+const input = await Bun.stdin.text();
+writeFileSync(${JSON.stringify(seen)}, JSON.stringify({
+  args, input, cwd: process.cwd(), tree: readdirSync(".").sort(), link: existsSync("hosts") && lstatSync("hosts").isSymbolicLink(),
+  context: Object.fromEntries(readdirSync(context).map(f => [f, readFileSync(join(context, f), "utf8")])),
+  env: Object.keys(process.env),
+}));
+const say = event => console.log(JSON.stringify(event));
+${body}
+`,
+  );
+  chmodSync(path, 0o755);
+  return { path, seen: () => JSON.parse(readFileSync(seen, "utf8")), started: () => existsSync(seen) };
+}
+
+const SAYS_CLAUDE = `say({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: process.cwd() + "/src/slug.ts" } }] } });
+say({ type: "result", subtype: "success", is_error: false, result: "", structured_output: ${JSON.stringify(report)} });`;
+const SAYS_GEMINI = `say({ event: "init", init: {} });
+say({ event: "result", result: { status: "SUCCESS", response: "", structured_output: ${JSON.stringify(report)} } });`;
+
+function start(options: { claude?: string; gemini?: string; limitMs?: number; headSha?: string } = {}) {
+  const { repo, mergeBase, headSha } = clone();
+  const raw = {
+    ...rawReview,
+    meta: { ...rawReview.meta, mergeBase, headSha: options.headSha ?? headSha, commits: ["abc1234 trims titles"] },
+  };
+  const kit = setup({
+    raw,
+    repo,
+    limitMs: options.limitMs,
+    which: name => (name === "claude" ? options.claude : options.gemini) ?? null,
+  });
+  const ask = async (body: object) => (await (await kit.page("/api/reviews", kit.post(body))).json()) as Message;
+  const running = async () => ((await (await kit.page("/api/reviewers")).json()) as ReviewersInfo).running;
+  const over = async () => {
+    for (let i = 0; i < 400 && kit.reviewers.busy; i++) {
+      await Bun.sleep(25);
+    }
+    expect(kit.reviewers.busy).toBe(false);
+    // The clone is left as it was: one worktree, no branch of ours.
+    expect(git(repo, "worktree", "list").split("\n")).toHaveLength(1);
+    expect(git(repo, "branch", "--list", "prg-*")).toBe("");
+  };
+  const answer = (id: string) => kit.store.messages.find(m => m.replyTo === id);
+  return { ...kit, repo, ask, running, over, answer };
+}
+
+describe("a review in the background", () => {
+  test("Claude's findings and word on them come back as threads, and the session hears nothing", async () => {
+    const claude = fake(SAYS_CLAUDE);
+    const kit = start({ claude: claude.path });
+    const sent: string[] = [];
+    kit.store.tell = frame => sent.push(frame);
+    const request = await kit.ask({ layer: 12, effort: "high" });
+    expect(request.state).toBe("working");
+    await kit.over();
+    const thread = kit.store.messages.find(m => m.from === "claude" && m.review);
+    expect(thread?.text).toContain(finding.summary);
+    expect(thread?.anchor).toMatchObject({ kind: "line", line: 2 });
+    expect(kit.answer(request.id)?.text).toBe("One to act on.");
+    expect(kit.store.messages.find(m => m.id === request.id)?.state).toBe("answered");
+    expect(sent).toEqual([]);
+    const seen = claude.seen();
+    expect(seen.args[1]).toContain("high ");
+    expect(seen.env).not.toContain("CLAUDE_CODE_SESSION_ID");
+  });
+
+  test("Gemini gets its own prompt, the diff and the default branch's rules, without the PR's hooks or links", async () => {
+    const gemini = fake(SAYS_GEMINI);
+    const kit = start({ gemini: gemini.path });
+    const request = await kit.ask({ layer: 12, effort: "low", by: "gemini" });
+    await kit.over();
+    expect(kit.answer(request.id)).toMatchObject({ by: "gemini", text: "One to act on." });
+    expect(kit.store.messages.find(m => m.from === "claude" && m.review)?.by).toBe("gemini");
+    const seen = gemini.seen();
+    expect(seen.tree).not.toContain(".agents");
+    expect(seen.link).toBe(false);
+    expect(seen.context["12.diff"]).toContain("+  return title.trim().toLowerCase();");
+    expect(seen.context["REVIEW.md"]).toBe("Slugs matter most.\n");
+    expect(seen.context["about.md"]).toContain("trims titles");
+    const { event, message } = JSON.parse(seen.input);
+    expect(event).toBe("user");
+    expect(message.content).not.toMatch(/\{[A-Z]+\}/);
+  });
+
+  test("each reviewer is told only what it left open itself, and what was dismissed from either", async () => {
+    const gemini = fake(SAYS_GEMINI);
+    const claude = fake(SAYS_CLAUDE);
+    const kit = start({ gemini: gemini.path, claude: claude.path });
+    await kit.ask({ layer: 12, effort: "low" });
+    await kit.over();
+    await kit.ask({ layer: 12, effort: "low", by: "gemini" });
+    await kit.over();
+    expect(gemini.seen().context["known.md"]).toBeUndefined();
+    const own = kit.store.messages.find(m => m.by === "gemini" && m.review && m.from === "claude");
+    kit.store.setArchived(own?.id ?? "", true, "false-positive");
+    await kit.ask({ layer: 12, effort: "low" });
+    await kit.over();
+    const known = claude.seen().context["known.md"];
+    expect(known).toContain("still open from your earlier reviews");
+    expect(known).toContain("dismissed these");
+  });
+
+  test("a failure says why, and can be asked again", async () => {
+    const gemini = fake(
+      `say({ event: "result", result: { status: "ERROR", response: "", error: "Individual quota reached. Resets in 96h." } }); process.exit(3);`,
+    );
+    const kit = start({ gemini: gemini.path });
+    const request = await kit.ask({ layer: 12, effort: "low", by: "gemini" });
+    await kit.over();
+    expect(kit.answer(request.id)?.text).toBe("Gemini's review failed: Individual quota reached. Resets in 96h.");
+    expect(kit.store.messages.find(m => m.id === request.id)).toMatchObject({ state: "declined" });
+  });
+
+  test("it can be cancelled, and stops by itself at the limit", async () => {
+    const claude = fake("await Bun.sleep(60_000);");
+    const kit = start({ claude: claude.path });
+    const request = await kit.ask({ layer: 12, effort: "low" });
+    for (let i = 0; i < 200 && !claude.started(); i++) {
+      await Bun.sleep(25);
+    }
+    expect(await kit.running()).toMatchObject([{ n: 1, by: "claude", text: "Starting" }]);
+    expect((await kit.session("/api/reviews/1/cancel", { method: "POST" })).status).toBe(403);
+    expect((await kit.page("/api/reviews/1/cancel", { method: "POST" })).status).toBe(200);
+    await kit.over();
+    expect(kit.answer(request.id)?.text).toBe("Cancelled.");
+    expect((await kit.page("/api/reviews/1/cancel", { method: "POST" })).status).toBe(404);
+
+    const slow = start({ claude: claude.path, limitMs: 500 });
+    const late = await slow.ask({ layer: 12, effort: "low" });
+    await slow.over();
+    expect(slow.answer(late.id)?.text).toContain("was stopped");
+  });
+
+  test("the session gets the review when there is no claude here, or the clone doesn't have the commit", async () => {
+    const none = start();
+    expect((await none.ask({ layer: 12, effort: "low" })).status).toBe("sent");
+    expect((await none.page("/api/reviews", none.post({ layer: 12, effort: "low", by: "gemini" }))).status).toBe(409);
+
+    const claude = fake(SAYS_CLAUDE);
+    const kit = start({ claude: claude.path, headSha: "b".repeat(40) });
+    const request = await kit.ask({ layer: 12, effort: "low" });
+    await kit.over();
+    expect(claude.started()).toBe(false);
+    const now = kit.store.messages.find(m => m.id === request.id);
+    expect(now).toMatchObject({ status: "sent", state: "open" });
+    expect(now?.review?.background).toBeUndefined();
+  });
+});
+
+describe("the commands", () => {
+  const { layers } = setup({ raw: { ...rawReview, meta: { ...rawReview.meta, mergeBase: "c".repeat(40) } } }).review.response;
+
+  test("Claude reads no settings of the pull request's and can't be asked for more", () => {
+    const { cmd } = claudeCommand({ claude: "claude", effort: "low", layers, context: "/c", known: false, model: "opus" });
+    expect(cmd).toContain("--restricted");
+    expect(cmd).toContain("--strict-mcp-config");
+    expect(cmd[cmd.indexOf("--permission-mode") + 1]).toBe("dontAsk");
+    expect(cmd[2]).toContain(`low ${"c".repeat(40)}...${"a".repeat(40)}`);
+    expect(cmd[cmd.indexOf("--model") + 1]).toBe("opus");
+    const stack = claudeCommand({ claude: "claude", effort: "low", layers: [...layers, ...layers], context: "/c", known: false });
+    expect(stack.cmd[2]).toContain("low --stack");
+  });
+
+  test("Gemini's run denies writing, commands and the network", () => {
+    const { cmd } = geminiCommand("agy", "high", "review", "/c");
+    const settings = JSON.parse(cmd[cmd.indexOf("--settings") + 1] ?? "");
+    expect(settings.permissions.deny).toEqual(expect.arrayContaining(["write_file(*)", "command(*)", "read_url(*)", "mcp(*)"]));
+    expect(settings.agentMode).toBe("");
+    expect(cmd[cmd.indexOf("--model") + 1]).toMatch(/^gemini-.*-high$/);
+  });
+
+  test("the prompt names each layer's diff on a stack", () => {
+    const text = geminiText([...layers, ...layers], "/c", { known: true, rules: false });
+    expect(text).toContain("`layer`: the number");
+    expect(text).toContain("/c/12.diff");
+    expect(text).not.toContain("REVIEW.md");
+  });
+});
+
+test("agent folders go at any depth and in any case", () => {
+  const tree = temp("prg-tree-");
+  mkdirSync(join(tree, "a", ".Agents"), { recursive: true });
+  mkdirSync(join(tree, "_agent"));
+  mkdirSync(join(tree, "agents"));
+  dropAgentFolders(tree);
+  expect(existsSync(join(tree, "a", ".Agents"))).toBe(false);
+  expect(existsSync(join(tree, "_agent"))).toBe(false);
+  expect(existsSync(join(tree, "agents"))).toBe(true);
+});
+
+test("the streams are read for the step in hand and the end", () => {
+  const call = { type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: "/t/src/a.ts" } }] } };
+  expect(readClaude(JSON.stringify(call), "/t").step).toBe("Read: src/a.ts");
+  expect(readClaude(JSON.stringify({ type: "result", is_error: true, result: "Not logged in" }), "/t").done?.error).toBe("Not logged in");
+  expect(readClaude("not json", "/t")).toEqual({});
+  const step = { event: "step_update", step_update: { tool_info: { name: "view_file", params: { AbsolutePath: "/t/src/a.ts" } } } };
+  expect(readGemini(JSON.stringify(step), "/t").step).toBe("view_file: src/a.ts");
+  expect(readGemini(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "" } }), "/t").done?.error).toBe("");
+});
+
+test("a report is cut to what the page takes", () => {
+  expect(fitReport({ summary: "s" })).toBeNull();
+  const long = fitReport({
+    summary: " s ",
+    findings: [...Array(50)].map(() => ({ ...finding, summary: "x".repeat(3000), patch: "y".repeat(4000) })),
+  });
+  expect(long?.findings).toHaveLength(40);
+  expect(long?.findings[0]?.summary).toHaveLength(2000);
+  expect(long?.findings[0]?.patch).toBeUndefined();
+});

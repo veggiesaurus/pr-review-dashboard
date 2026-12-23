@@ -9,6 +9,7 @@ import type { Runner } from "./comments";
 import { type Env, only } from "./guards";
 import type { Permissions } from "./permissions";
 import type { Review } from "./review";
+import type { Reviewers } from "./reviewers";
 import { attachmentsRoutes } from "./routes/attachments";
 import { commentsRoutes } from "./routes/comments";
 import { fontsRoutes } from "./routes/fonts";
@@ -36,6 +37,8 @@ export type AppDeps = {
   // The user's GitHub account, read with gh at start; null when gh couldn't say.
   owner: Person | null;
   permissions: Permissions;
+  // Runs reviews in the background; without it every review goes to the session.
+  reviewers?: Reviewers;
   port: () => number;
   // Started with --host: an address of this machine the page may also be reached on, such as its Wi-Fi address for a phone.
   host?: string;

@@ -12,6 +12,7 @@ import { parseJson, run } from "./exec";
 import { loadReview } from "./load";
 import { Permissions } from "./permissions";
 import { Review } from "./review";
+import { Reviewers } from "./reviewers";
 import { Store } from "./store";
 import { wakeSession } from "./wake";
 
@@ -113,10 +114,13 @@ const lanCode = host ? secret() : undefined;
 let lastActivity = Date.now();
 
 const permissions = new Permissions({ onChange: () => store.notify("session") });
+const claudeDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+const reviewers = new Reviewers({ store, repo: resolve(values.repo), claudeDir, onChange: () => store.notify("session") });
 
 function shutdown(reason: string) {
   console.log(`pr-review-dashboard stopping: ${reason}`);
   rmSync(statePath, { force: true });
+  reviewers.shutdown();
   process.exit(0);
 }
 
@@ -129,12 +133,13 @@ const app = createApp({
   cookieSecret: secret(),
   owner,
   permissions,
+  reviewers,
   attachments,
   sources: resolve(dirname(statePath), "sources"),
   port: () => server.port ?? 0,
   host,
   repo: resolve(values.repo),
-  claudeDir: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
+  claudeDir,
   staticDir,
   linearKey: process.env.LINEAR_API_KEY,
   githubComments: values["github-comments"],
@@ -204,7 +209,7 @@ writeState();
 console.log(`pr-review-dashboard listening on ${origin}${host ? ` and http://${host}:${server.port}` : ""}, state in ${statePath}`);
 
 setInterval(() => {
-  if (!store.connected && Date.now() - lastActivity > idleMs) {
+  if (!store.connected && !reviewers.busy && Date.now() - lastActivity > idleMs) {
     shutdown(`idle for ${values["idle-minutes"]} minutes`);
   }
 }, 30_000);

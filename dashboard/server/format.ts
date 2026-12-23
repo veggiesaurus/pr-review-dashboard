@@ -83,7 +83,7 @@ const patchOf = (finding: Message, name: string) =>
 
 // An earlier finding in a line, indented so nothing in it can start a line of the frame.
 // A rating the user gave by hand says so, with their reason; a dismissal says why.
-function brief(finding: Message) {
+export function brief(finding: Message) {
   const rated = ratingOf(finding);
   const why =
     rated && !rated.auto

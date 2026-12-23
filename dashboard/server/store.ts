@@ -13,6 +13,7 @@ import {
   type Push,
   type RatingRequest,
   type Reply,
+  type ReviewReport,
   type SessionInfo,
   type SkillAction,
   settled,
@@ -28,8 +29,10 @@ import {
   RATINGS,
   type Rated,
   type Rating,
+  REVIEWER_NAME,
   type RepoFeedback,
   type ReviewEffort,
+  type Reviewer,
   ratingOf,
 } from "../shared/reviews";
 import { prKey, TICK_PREFIX } from "../shared/ticks";
@@ -90,6 +93,12 @@ export type StoreOptions = {
   wake?: (waiting: number, scope: string) => void;
   wakeMs?: number;
 };
+
+// Who does a review the user asks for, and whether the server runs it rather than the session.
+export type ReviewRunner = { by?: Reviewer; background?: boolean };
+
+const reviewerOf = (message: Message): Reviewer => message.by ?? "claude";
+const inBackground = (message: Message) => !message.replyTo && message.from === "user" && message.review?.background === true;
 
 export class Store {
   messages: Message[] = [];
@@ -307,9 +316,10 @@ export class Store {
     return message;
   }
 
-  // The user asks Claude to review one PR. The request is a chat thread, so the wait and Claude's recommendation
-  // show as any other thread does; the findings come back as threads of their own.
-  requestReview(layerId: number, effort: ReviewEffort): Message | null {
+  // The user asks for a review of one PR. The request is a chat thread, so the wait and the reviewer's recommendation
+  // show as any other thread does; the findings come back as threads of their own. In the background the server runs
+  // it itself (reviewers.ts) and the session never hears of it.
+  requestReview(layerId: number, effort: ReviewEffort, run: ReviewRunner = {}): Message | null {
     const anchor = resolveAnchor(this.review, { kind: "general", layer: layerId });
     if (!anchor) {
       return null;
@@ -321,20 +331,23 @@ export class Store {
       kind: "chat",
       text: `Review this pull request, at ${effort} effort.`,
       anchor,
-      status: "sent",
-      state: "open",
+      ...(run.by === "gemini" && { by: run.by }),
+      status: run.background ? "delivered" : "sent",
+      state: run.background ? "working" : "open",
       resolved: false,
-      review: { n: (last?.n ?? 0) + 1, effort, sigs },
+      review: { n: (last?.n ?? 0) + 1, effort, sigs, ...(run.background && { background: true }) },
       at: new Date().toISOString(),
     });
-    this.deliver([this.reviewFrameFor(message)], [message.id]);
+    if (!run.background) {
+      this.deliver([this.reviewFrameFor(message)], [message.id]);
+    }
     this.notify("messages");
     return message;
   }
 
-  // The user asks Claude to review the whole stack in one run, with the skill's --stack. The request is about no
+  // The user asks for a review of the whole stack in one run. The request is about no
   // layer in particular; each finding goes on the layer whose line it is about.
-  requestStackReview(effort: ReviewEffort): Message | null {
+  requestStackReview(effort: ReviewEffort, run: ReviewRunner = {}): Message | null {
     const { stack, layers } = this.review.response;
     const anchor = resolveAnchor(this.review, { kind: "general" });
     if (!stack || layers.length < 2 || !anchor) {
@@ -347,13 +360,22 @@ export class Store {
       kind: "chat",
       text: `Review the whole stack, at ${effort} effort.`,
       anchor,
-      status: "sent",
-      state: "open",
+      ...(run.by === "gemini" && { by: run.by }),
+      status: run.background ? "delivered" : "sent",
+      state: run.background ? "working" : "open",
       resolved: false,
-      review: { n: (last?.n ?? 0) + 1, effort, sigs, stack: layers.map(layer => layer.id) },
+      review: {
+        n: (last?.n ?? 0) + 1,
+        effort,
+        sigs,
+        stack: layers.map(layer => layer.id),
+        ...(run.background && { background: true }),
+      },
       at: new Date().toISOString(),
     });
-    this.deliver([this.reviewFrameFor(message)], [message.id]);
+    if (!run.background) {
+      this.deliver([this.reviewFrameFor(message)], [message.id]);
+    }
     this.notify("messages");
     return message;
   }
@@ -418,6 +440,65 @@ export class Store {
     this.deliver([frame(message, scopeOf(this.review), layer.meta, this.options.repo)], [message.id]);
     this.notify("messages");
     return message;
+  }
+
+  // The layers a review request covers, bottom first, and what earlier reviews leave for it. A second reviewer is only
+  // told what it left open itself: what both find on their own is worth more for it.
+  briefFor(request: Message) {
+    const { layers } = this.review.response;
+    const covered = new Set(request.review?.stack ?? [this.layerOf(request.anchor)?.id ?? -1]);
+    const mine = layers.filter(layer => covered.has(layer.id));
+    return {
+      layers: mine,
+      dismissed: mine[0] ? this.dismissedIn(mine[0].meta.repo) : [],
+      open: this.openFindings().filter(
+        m =>
+          m.review?.n !== request.review?.n &&
+          reviewerOf(m) === reviewerOf(request) &&
+          covered.has(this.layerOf(m.anchor)?.id ?? -1) &&
+          !this.leftOut(m),
+      ),
+    };
+  }
+
+  // What a review the server ran came back with: its findings, then its word on them as the answer to the request.
+  finishReview(request: Message, { summary, findings }: ReviewReport) {
+    this.addFindings(request.review?.n ?? 0, findings);
+    this.answerReview(request, "answered", summary || (findings.length ? "The findings are below." : "Nothing to report."));
+  }
+
+  // The server can't run this one after all, so the session is asked, as it is for a review it was always going to do.
+  handOver(request: Message) {
+    delete request.review?.background;
+    request.status = "sent";
+    this.setState(request, "open");
+    this.deliver([this.reviewFrameFor(request)], [request.id]);
+    this.notify("messages");
+  }
+
+  // A review the server ran that came to nothing, with why.
+  failReview(request: Message, why: string) {
+    this.answerReview(request, "declined", why);
+  }
+
+  private answerReview(request: Message, state: "answered" | "declined", text: string) {
+    this.setState(request, state);
+    this.insert(
+      {
+        from: "claude",
+        ...(request.by && { by: request.by }),
+        kind: "chat",
+        text,
+        anchor: request.anchor,
+        replyTo: request.id,
+        status: "delivered",
+        state: "open",
+        resolved: false,
+        at: new Date().toISOString(),
+      },
+      request,
+    );
+    this.notify("messages");
   }
 
   private layerOf(anchor: Message["anchor"]) {
@@ -668,6 +749,9 @@ export class Store {
           m.review &&
           m.review.n < n &&
           Boolean(m.review.security) === security &&
+          reviewerOf(m) === reviewerOf(request) &&
+          // One the server ran that failed read nothing.
+          !(m.review.background && m.state === "declined") &&
           (m.review.stack?.includes(layer) || this.layerOf(m.anchor)?.id === layer)
             ? (m.review.sigs ?? [])
             : [],
@@ -692,6 +776,7 @@ export class Store {
       const sig = sigOf(anchor);
       return this.insert({
         from: "claude",
+        ...(request.by && { by: request.by }),
         kind: "chat",
         text: `${where}${finding.summary}${finding.failure_scenario ? `\n\n${finding.failure_scenario}` : ""}`,
         anchor,
@@ -861,7 +946,7 @@ export class Store {
 
   // A thread a session said it was working on and never settled is asked again: that session may be gone.
   private reoffer() {
-    const left = this.messages.filter(m => !m.replyTo && m.state === "working");
+    const left = this.messages.filter(m => !m.replyTo && m.state === "working" && !inBackground(m));
     for (const thread of left) {
       this.setState(thread, "open");
       this.log(thread, "note", "Offered again: the session working on it stopped listening");
@@ -1215,5 +1300,9 @@ export class Store {
       }
     }
     this.reoffer();
+    // A review the server was running went with the server that ran it.
+    for (const request of this.messages.filter(m => inBackground(m) && m.state === "working")) {
+      this.failReview(request, `The dashboard stopped before ${REVIEWER_NAME[reviewerOf(request)]} finished. Ask again to run it.`);
+    }
   }
 }

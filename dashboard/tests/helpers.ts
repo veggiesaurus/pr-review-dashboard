@@ -7,6 +7,7 @@ import type { Runner } from "../server/comments";
 import { type Loaded, toLoaded } from "../server/load";
 import { Permissions } from "../server/permissions";
 import { Review } from "../server/review";
+import { Reviewers } from "../server/reviewers";
 import { Store } from "../server/store";
 import type { Person } from "../shared/messages";
 
@@ -63,20 +64,33 @@ export function setup(
     host?: string;
     repo?: string;
     claudeDir?: string;
+    // The reviewers' command lines this machine has, by name; none unless given, so reviews go to the session.
+    which?: (name: string) => string | null;
+    limitMs?: number;
   } = {},
 ) {
   const review = new Review(loaded(options.raw), options.load ?? (async () => loaded(options.raw)));
   const attachments = mkdtempSync(join(tmpdir(), "prg-attachments-"));
   const store = new Store(review, { attachments });
   const permissions = new Permissions({ onChange: () => store.notify("session") });
+  const repo = options.repo ?? staticDir;
+  const reviewers = new Reviewers({
+    store,
+    repo,
+    which: options.which ?? (() => null),
+    limitMs: options.limitMs,
+    claudeDir: options.claudeDir,
+    onChange: () => store.notify("session"),
+  });
   const app = createApp({
     store,
+    reviewers,
     review,
     token: TOKEN,
     linkCode: LINK,
     cookieSecret: COOKIE,
     port: () => PORT,
-    repo: options.repo ?? staticDir,
+    repo,
     claudeDir: options.claudeDir,
     staticDir,
     attachments,
@@ -102,7 +116,7 @@ export function setup(
     body: JSON.stringify(body),
     headers: { "content-type": "application/json" },
   });
-  return { app, store, review, session, page, post, attachments, permissions };
+  return { app, store, review, session, page, post, attachments, permissions, reviewers };
 }
 
 export const addedLine = { kind: "line", layer: 12, file: "f1", hunk: "f1h1", side: "R", line: 2 };
