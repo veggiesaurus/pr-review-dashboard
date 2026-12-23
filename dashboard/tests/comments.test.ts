@@ -8,7 +8,8 @@ type Call = { cmd: string[]; input?: string };
 const HEAD = "a".repeat(40);
 const POSTED = { id: 7, html_url: "https://github.com/acme/shop/pull/12#pullrequestreview-7", state: "PENDING" };
 
-type Draft = { id: string; body: string; count: number };
+// gone is a review just discarded, whose comments GitHub still lists.
+type Draft = { id: string; body: string; count: number; gone?: boolean };
 
 function threadsJson(head = HEAD, draft?: Draft, own = false) {
   const comment = (id: string, login: string, databaseId = 100) => ({
@@ -53,7 +54,7 @@ function threadsJson(head = HEAD, draft?: Draft, own = false) {
           id: "PR_12",
           headRefOid: head,
           viewerDidAuthor: own,
-          reviews: { nodes: draft ? [{ id: draft.id, body: draft.body, comments: { totalCount: draft.count } }] : [] },
+          reviews: { nodes: draft && !draft.gone ? [{ id: draft.id, body: draft.body, comments: { totalCount: draft.count } }] : [] },
           participants: { nodes: [{ login: "Octo", name: "Octo Cat", avatarUrl: "https://avatars.githubusercontent.com/u/1?v=4" }] },
           reviewThreads: {
             totalCount: 4,
@@ -336,6 +337,14 @@ describe("a review on GitHub, written from the page", () => {
       expect(await errorOf(response)).toContain("You have a review started");
     }
     expect([...fake.posts(), ...fake.sent()]).toEqual([]);
+  });
+
+  test("a comment GitHub still lists once its review is gone isn't shown as a draft", async () => {
+    const { page } = app({ draft: { ...DRAFT, gone: true } });
+    const read = (await (await page("/api/layers/12/comments")).json()) as CommentsResponse;
+    expect(read.review).toBeNull();
+    expect(read.threads.map(thread => thread.id)).toEqual(["t1", "t2", "t3", "t4"]);
+    expect(read.threads.flatMap(thread => thread.comments).some(comment => comment.pending)).toBe(false);
   });
 
   test("submitting sends the verdict and the summary; an author can't approve their own PR", async () => {

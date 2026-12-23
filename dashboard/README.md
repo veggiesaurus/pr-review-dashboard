@@ -111,7 +111,7 @@ bun run storybook:build && bun run storybook:check
 
 ## Not done, or not tried
 
-- Posting to GitHub has only run against a stand-in for `gh`, never against GitHub, so GitHub's own answers to it (a line it refuses, an edit to a comment waiting in a review) are untested.
+- A review's drafts have run against GitHub itself: starting one, a line and a range, a reply, an edit, a delete and a discard. Posting a comment of its own, submitting a review, and a line GitHub refuses, have only run against a stand-in for `gh`.
 - A Gemini review has only run with another of `agy`'s models standing in for Gemini, so how good Gemini's findings are with the prompt, and whether it keeps to the two folders, is untested.
 - Only Chromium has been tried. Not WebKit or Firefox, not a touch device, and not the desktop app's browser pane.
 - The diagram worker's prompts were tuned on about 50 real PRs, but diagrams have only just moved into the guide beside their sections, so how that reads on a long PR with several diagrams is untested.

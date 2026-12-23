@@ -204,12 +204,18 @@ export async function readThreads(run: Runner, cwd: string, layer: Layer): Promi
     }
     people.set(user.login.toLowerCase(), { login: user.login, name: user.name?.trim() || null, avatar: Boolean(picture) });
   }
-  const threads = pr.reviewThreads.nodes.map(node => {
-    const first = node.comments.nodes[0]?.databaseId;
+  // GitHub can still list a comment of a review for a moment after the review is gone, and it isn't a draft any more.
+  const gone = (comment: { state?: string | null }) => comment.state === "PENDING" && !draft;
+  const threads = pr.reviewThreads.nodes.flatMap(node => {
+    const listed = node.comments.nodes.filter(comment => !gone(comment));
+    if (listed.length === 0 && node.comments.nodes.length > 0) {
+      return [];
+    }
+    const first = listed[0]?.databaseId;
     if (first) {
       replyTo.set(node.id, first);
     }
-    const comments = node.comments.nodes.map(comment => {
+    const comments = listed.map(comment => {
       const login = comment.author?.login ?? null;
       const picture = comment.author?.avatarUrl;
       if (login && picture?.startsWith("https://")) {
@@ -247,11 +253,11 @@ export async function readThreads(run: Runner, cwd: string, layer: Layer): Promi
       },
       comments,
     } as const;
-    return { ...thread, place: placeThread(layer, thread) };
+    return [{ ...thread, place: placeThread(layer, thread) }];
   });
   return {
     threads,
-    more: pr.reviewThreads.totalCount > threads.length,
+    more: pr.reviewThreads.totalCount > pr.reviewThreads.nodes.length,
     head: pr.headRefOid,
     pr: pr.id,
     draft: draft ? { id: draft.id, count: draft.comments.totalCount, body: draft.body } : null,
