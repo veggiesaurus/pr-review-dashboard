@@ -152,6 +152,8 @@ export type Message = {
     // On one of those: the server that took it, by its process, and the message that answered it.
     pid?: number;
     answer?: string;
+    // It couldn't run, or was cancelled. The request's state can't say so for long: a follow-up opens it again.
+    failed?: boolean;
     // On a finding: what Claude says of it, and the change it proposes.
     severity?: Severity;
     recommended?: boolean;

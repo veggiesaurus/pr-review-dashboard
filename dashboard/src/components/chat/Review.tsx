@@ -165,11 +165,11 @@ export function ReviewBlock({ layer, security = false, by = "claude" }: { layer:
   // A review of the whole stack shows here with this PR's findings, and fixes them a layer at a time.
   const ofStack = request.root.review?.stack !== undefined;
   // On one the server runs, the session may have said something too.
-  const { background, answer: answered } = request.root.review ?? {};
+  const { background, answer: answered, failed: stopped } = request.root.review ?? {};
   const answer = background ? request.replies.find(m => m.id === answered) : request.replies.findLast(m => m.from === "claude");
   const name = REVIEWER_NAME[by];
   // One that couldn't run, or was cancelled: its answer is why.
-  const failed = answer !== undefined && request.root.state === "declined";
+  const failed = answer !== undefined && (background ? stopped === true : request.root.state === "declined");
   const counts = STANDINGS.map(name => ({ name, count: findings.filter(t => standing(t.root) === name).length })).filter(c => c.count);
   // The same findings the server sends: recommended, with nothing asked of them still waiting on an answer.
   const toFix = findings.filter(t => t.root.review?.recommended && fixable(t.root, t.replies)).length;

@@ -30,6 +30,7 @@ import {
   RATINGS,
   type Rated,
   type Rating,
+  REVIEW_LIMIT_MS,
   type RepoFeedback,
   type ReviewEffort,
   type Reviewer,
@@ -101,7 +102,7 @@ export type ReviewRunner = { by?: Reviewer; background?: boolean };
 const BACKGROUND = { background: true, pid: process.pid };
 
 // One the server ran that failed, or was cancelled, read nothing.
-const cameToNothing = ({ review, state }: Message) => review?.background === true && state === "declined";
+const cameToNothing = ({ review }: Message) => review?.failed === true;
 
 function alive(pid: number) {
   try {
@@ -515,6 +516,7 @@ export class Store {
 
   // A review the server ran that came to nothing, with why.
   failReview(request: Message, why: string) {
+    request.review = { n: 0, ...request.review, failed: true };
     this.answerReview(request, "declined", why);
   }
 
@@ -1360,8 +1362,11 @@ export class Store {
     }
     this.reoffer();
     // A review the server was running went with the server that ran it, unless that is another dashboard, still up, that
-    // shares the database.
-    for (const request of this.messages.filter(m => this.unfinished(m) && !alive(m.review?.pid ?? 0))) {
+    // shares the database. A process id is used again in time, by this server too, so a live one only counts for as long
+    // as a review can run.
+    const running = ({ at, review }: Message) =>
+      review?.pid !== undefined && review.pid !== process.pid && alive(review.pid) && Date.now() - Date.parse(at) < REVIEW_LIMIT_MS;
+    for (const request of this.messages.filter(m => this.unfinished(m) && !running(m))) {
       this.failReview(request, `The dashboard stopped before ${reviewerName(request)} finished. Ask again to run it.`);
     }
   }

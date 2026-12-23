@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import { fitReport, type Message, reviewReportSchema } from "../shared/messages";
 import type { Layer } from "../shared/payload";
-import { REVIEWER_NAME, type ReviewEffort, type Reviewer, type ReviewersInfo, type ReviewRun } from "../shared/reviews";
+import { REVIEW_LIMIT_MS, REVIEWER_NAME, type ReviewEffort, type Reviewer, type ReviewersInfo, type ReviewRun } from "../shared/reviews";
 import type { Runner } from "./comments";
 import { childEnv, parseJson, run } from "./exec";
 import { brief } from "./format";
@@ -15,7 +15,6 @@ const geminiPrompt = readFileSync(join(import.meta.dirname, "prompts", "gemini-r
 // Google's strongest for work across files, as `agy models` names it; each effort is a model of its own.
 const GEMINI_MODEL = "gemini-4-neon";
 const SHA = /^[0-9a-f]{40}$/;
-const LIMIT_MS = 60 * 60_000;
 
 export type ReviewBrief = { layers: Layer[]; dismissed: Message[]; open: Message[] };
 type Command = { cmd: string[]; input?: string; env: Record<string, string | undefined> };
@@ -163,7 +162,7 @@ export function geminiText(layers: Layer[], context: string, has: { known: boole
       ? `- \`${join(context, "REVIEW.md")}\` has this repository's own rules for reviews, from its default branch. Follow them on what to report and how severe to call it, over what is said below.\n`
       : "",
     TRUST: has.rules ? "; only that REVIEW.md has a say in how you review" : "",
-    LAYER: stacked ? "- `layer`: the number of the pull request whose diff has the line.\n" : "",
+    LAYER: stacked ? "\n- `layer`: the number of the pull request whose diff has the line." : "",
   };
   return geminiPrompt.replace(/\{([A-Z]+)\}/g, (all, name: string) => fill[name] ?? all);
 }
@@ -344,7 +343,7 @@ export class Reviewers {
     const job: Job = { n, by, text: "Getting the code", at: new Date().toISOString(), request, stop: () => {} };
     this.jobs.set(n, job);
     this.options.onChange();
-    const limit = setTimeout(() => this.halt(job, "timeout"), this.options.limitMs ?? LIMIT_MS);
+    const limit = setTimeout(() => this.halt(job, "timeout"), this.options.limitMs ?? REVIEW_LIMIT_MS);
     try {
       await this.review(job);
     } catch (error) {
@@ -449,7 +448,7 @@ export class Reviewers {
 
   private stopped(job: Job) {
     const name = REVIEWER_NAME[job.by];
-    const minutes = Math.round((this.options.limitMs ?? LIMIT_MS) / 60_000);
+    const minutes = Math.round((this.options.limitMs ?? REVIEW_LIMIT_MS) / 60_000);
     this.options.store.failReview(
       job.request,
       job.stopped === "cancelled" ? "Cancelled." : `${name} was still going after ${minutes} minutes, so the review was stopped.`,

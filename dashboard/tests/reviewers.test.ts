@@ -289,11 +289,19 @@ describe("what the store keeps of a background review", () => {
     const { store } = setup();
     const again = () => new Store(store["review"], { db: store["db"] }).messages;
     const request = store.requestReview(12, "low", { by: "gemini", background: true }) as Message;
-    expect(again().find(m => m.id === request.id)?.state).toBe("working");
-    request.review = { n: 1, ...request.review, pid: gone() };
-    store["save"]();
+    const state = (pid: number, at = new Date().toISOString()) => {
+      request.review = { n: 1, ...request.review, pid };
+      request.at = at;
+      store["save"]();
+      return again().find(m => m.id === request.id)?.state;
+    };
+    // The test runner's parent stands in for the other dashboard.
+    expect(state(process.ppid)).toBe("working");
+    // The id has since gone to some other program, or to this very server.
+    expect(state(process.ppid, new Date(Date.now() - 2 * 60 * 60_000).toISOString())).toBe("declined");
+    expect(state(process.pid)).toBe("declined");
+    expect(state(gone())).toBe("declined");
     const cut = again();
-    expect(cut.find(m => m.id === request.id)?.state).toBe("declined");
     expect(cut.find(m => m.replyTo === request.id)?.text).toBe("The dashboard stopped before Gemini finished. Ask again to run it.");
   });
 
@@ -345,6 +353,10 @@ describe("what the store keeps of a background review", () => {
     const request = store.requestReview(12, "low", { background: true }) as Message;
     store.failReview(request, "Cancelled.");
     const thread = store.addUserMessage({ kind: "chat", text: "Wrong", anchor: addedLine as never }, null);
+    expect(store.missThread(thread?.id ?? "")).toBe("no review");
+    // Nor once a follow-up has opened its thread again.
+    store.addUserMessage({ kind: "chat", text: "Why did it fail?", replyTo: request.id }, null);
+    expect(request.state).toBe("open");
     expect(store.missThread(thread?.id ?? "")).toBe("no review");
   });
 });

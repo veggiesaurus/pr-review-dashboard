@@ -110,3 +110,6 @@ export type Miss = {
 // What the owner has said of reviews of one repo, over every PR of it this machine has seen.
 export type RepoFeedback = { repo: string; ratings: Record<Rating, number>; misses: number };
 export type FeedbackResponse = { repos: RepoFeedback[]; misses: Miss[] };
+
+// A background review still running after this is stopped.
+export const REVIEW_LIMIT_MS = 60 * 60_000;
