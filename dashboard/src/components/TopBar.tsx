@@ -32,6 +32,20 @@ function Progress({ layer }: { layer: Layer }) {
   );
 }
 
+// The outline and the Claude panel stick under the bar, so they start lower while it carries a notice.
+function makeRoom(notice: HTMLElement | null) {
+  if (!notice) {
+    return;
+  }
+  const { style } = document.documentElement;
+  const watch = new ResizeObserver(() => style.setProperty("--bar", `calc(3rem + ${notice.offsetHeight}px)`));
+  watch.observe(notice);
+  return () => {
+    watch.disconnect();
+    style.removeProperty("--bar");
+  };
+}
+
 export function PageActions() {
   return (
     <span className="flex shrink-0 items-center gap-0.5">
@@ -112,7 +126,7 @@ export function TopBar({ layer }: { layer: number }) {
         <ClaudeButton />
         <PageActions />
       </div>
-      <LostServer className="border-t px-4 py-1.5 min-[80rem]:px-6" />
+      <LostServer ref={makeRoom} className="border-t px-4 py-1.5 min-[80rem]:px-6" />
     </header>
   );
 }

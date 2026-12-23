@@ -51,6 +51,11 @@
 }
 
 @layer base {
+  /* how far down the page the top bar reaches, for what sticks under it; the top bar adds a notice's height */
+  :root {
+    --bar: 3rem;
+  }
+
   * {
     border-color: var(--border);
   }

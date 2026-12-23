@@ -525,7 +525,7 @@ export function ClaudePanel({ page = false }: { page?: boolean }) {
         "flex min-h-0 flex-col bg-card",
         page
           ? "-mx-4 -mt-3 min-h-[calc(100dvh-6.125rem)] px-4 pt-3"
-          : "motion-drawer fixed top-12 right-0 bottom-0 z-40 w-[min(100vw,var(--panel,28rem))] border-l shadow-lg xl:sticky xl:z-auto xl:h-[calc(100dvh-3rem)] xl:w-auto xl:shadow-none",
+          : "motion-drawer fixed top-(--bar) right-0 bottom-0 z-40 w-[min(100vw,var(--panel,28rem))] border-l shadow-lg xl:sticky xl:z-auto xl:h-[calc(100dvh-var(--bar))] xl:w-auto xl:shadow-none",
       )}
     >
       {!page && <PanelEdge />}
