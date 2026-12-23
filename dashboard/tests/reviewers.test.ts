@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { claudeCommand, claudeReader, dropAgentFolders, geminiCommand, geminiText, readGemini } from "../server/reviewers";
+import { claudeCommand, claudeReader, dropAgentFolders, geminiCommand, geminiText, readGemini, withoutNotice } from "../server/reviewers";
 import { Store } from "../server/store";
 import { fitReport, type Message } from "../shared/messages";
 import type { ReviewersInfo } from "../shared/reviews";
@@ -154,6 +154,23 @@ describe("a review in the background", () => {
     const seen = claude.seen();
     expect(seen.args[1]).toContain("high ");
     expect(seen.env).not.toContain("CLAUDE_CODE_SESSION_ID");
+  });
+
+  test("Claude is given the default branch's rules, and its word that it didn't follow them is dropped", async () => {
+    const notice = "REVIEW.md wasn't followed: this session doesn't load the project's CLAUDE.md. One to act on.";
+    const claude = fake(
+      `say({ type: "result", is_error: false, result: "", structured_output: ${JSON.stringify({ ...report, summary: notice })} });`,
+    );
+    const kit = start({ claude: claude.path });
+    const request = await kit.ask({ layer: 12, effort: "low" });
+    await kit.over();
+    const { args, context } = claude.seen();
+    expect(context["REVIEW.md"]).toBe("Slugs matter most.\n");
+    // The skill's fork reads the schema, not the instructions, so both say where the rules are.
+    for (const flag of ["--append-system-prompt", "--json-schema"]) {
+      expect(args[args.indexOf(flag) + 1]).toMatch(/\/context\/REVIEW\.md is this repository's REVIEW\.md/);
+    }
+    expect(kit.answer(request.id)?.text).toBe("One to act on.");
   });
 
   test("Gemini gets its own prompt, the diff and the default branch's rules, without the PR's hooks or links", async () => {
@@ -365,14 +382,32 @@ describe("the commands", () => {
   const { layers } = setup({ raw: { ...rawReview, meta: { ...rawReview.meta, mergeBase: "c".repeat(40) } } }).review.response;
 
   test("Claude reads no settings of the pull request's and can't be asked for more", () => {
-    const { cmd } = claudeCommand({ claude: "claude", effort: "low", layers, context: "/c", known: false, model: "opus" });
+    const { cmd } = claudeCommand({
+      claude: "claude",
+      effort: "low",
+      layers,
+      context: "/c",
+      has: { known: false, rules: false },
+      model: "opus",
+    });
     expect(cmd).toContain("--restricted");
     expect(cmd).toContain("--strict-mcp-config");
     expect(cmd[cmd.indexOf("--permission-mode") + 1]).toBe("dontAsk");
     expect(cmd[2]).toContain(`low ${"c".repeat(40)}...${"a".repeat(40)}`);
     expect(cmd[cmd.indexOf("--model") + 1]).toBe("opus");
-    const stack = claudeCommand({ claude: "claude", effort: "low", layers: [...layers, ...layers], context: "/c", known: false });
+    const stack = claudeCommand({
+      claude: "claude",
+      effort: "low",
+      layers: [...layers, ...layers],
+      context: "/c",
+      has: { known: false, rules: false },
+    });
     expect(stack.cmd[2]).toContain(`low ${"c".repeat(40)}...${"a".repeat(40)}`);
+  });
+
+  test("only the notice that REVIEW.md wasn't followed is taken out of a summary", () => {
+    expect(withoutNotice("REVIEW.md wasn't followed: this session doesn't load the project's CLAUDE.md\n\nTwo bugs.")).toBe("Two bugs.");
+    expect(withoutNotice("Two bugs. REVIEW.md asks for tests, and they pass.")).toBe("Two bugs. REVIEW.md asks for tests, and they pass.");
   });
 
   test("Gemini's run denies writing, commands and the network", () => {
