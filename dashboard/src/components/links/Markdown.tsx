@@ -334,8 +334,14 @@ function Highlighted({ text, language }: { text: string; language: string }) {
 }
 
 // A message typed in a chat box: markdown at the size of the thread, with a line break kept where it was typed.
+// A paragraph keeps the line breaks it was typed with. One markdown marks as hard is drawn as a <br> with the newline
+// after it still there, so the <br> goes, or it would leave an empty line.
 export function MessageText({ text, layer, className }: { text: string; layer: number; className?: string }) {
   return (
-    <Markdown source={text} layer={layer} className={cn("text-sm leading-normal [&>*+*]:mt-2 [&_p]:whitespace-pre-wrap", className)} />
+    <Markdown
+      source={text}
+      layer={layer}
+      className={cn("text-sm leading-normal [&>*+*]:mt-2 [&_p]:whitespace-pre-wrap [&_p_br]:hidden", className)}
+    />
   );
 }
