@@ -513,6 +513,14 @@ test("the streams are read for the step in hand and the end", () => {
 
 test("a report is cut to what the page takes", () => {
   expect(fitReport({ summary: "s" })).toBeNull();
+  const tagged = fitReport({
+    summary: "s",
+    findings: [
+      { file: "a.ts", line: 1, summary: "[review-md] No test" },
+      { file: "a.ts", line: 2, summary: "[0] is read when the list is empty" },
+    ],
+  });
+  expect(tagged?.findings.map(f => f.summary)).toEqual(["No test", "[0] is read when the list is empty"]);
   // One that is short of something is kept, and one that says nothing is left out.
   const mixed = fitReport({ summary: "s", findings: [{ file: "a.ts", line: null, summary: "Bug", patch: null }, { file: "b.ts" }, 3] });
   expect(mixed?.findings).toHaveLength(1);
