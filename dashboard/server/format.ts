@@ -1,7 +1,7 @@
 import { join } from "node:path";
 
 import type { Message } from "../shared/messages";
-import { DISMISS_TEXT, DOWN_TAG, type Miss, RATING_TEXT, type Rated, ratingOf } from "../shared/reviews";
+import { DISMISS_TEXT, DOWN_TAG, type Miss, RATING_TEXT, type Rated, ratingOf, reviewerName } from "../shared/reviews";
 import { typedText } from "../shared/typed";
 
 const FRAME_LIMIT = 6000;
@@ -43,12 +43,27 @@ const FIX_FIELDS =
 // One frame is one notification in the session, so each carries the ids Claude needs to answer.
 // finding is the review finding a follow-up answers, quoted so the session needn't remember what it wrote.
 // branchRule, on a stack, says which branch a finding's fix belongs on.
-export function chatFrame(message: Message, scope: string, reopened = false, finding?: Message, dir?: string, branchRule?: string) {
+// ran is a review the server ran in the background, which the follow-up is on.
+export function chatFrame(
+  message: Message,
+  scope: string,
+  reopened = false,
+  finding?: Message,
+  dir?: string,
+  branchRule?: string,
+  ran?: { by: string; text: string },
+) {
   const follow = message.replyTo ? `, following up on ${message.replyTo}${reopened ? " (reopened)" : ""}` : "";
   const lines = [
     `[review page] chat ${message.id} on ${flat(scope)}${follow}`,
     about(message),
-    ...(finding ? [indent(`the finding: ${clip(finding.text, 1200)}`, "    "), ...patchOf(finding, "its proposed patch")] : []),
+    ...(finding
+      ? [
+          indent(`the finding${finding.by ? ` (${reviewerName(finding)}'s)` : ""}: ${clip(finding.text, 1200)}`, "    "),
+          ...patchOf(finding, "its proposed patch"),
+        ]
+      : []),
+    ...(ran ? [indent(`${ran.by}'s review ran in the background and answered: ${clip(ran.text, 1200)}`, "    ")] : []),
     ...(finding && branchRule ? [branchRule] : []),
     ...shots(message, dir),
     indent(typedText(message.text)),

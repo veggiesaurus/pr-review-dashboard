@@ -5,7 +5,7 @@ The session starts the server, gives the user the link, listens for what the pag
 ## Starting it
 
 ```
-bun run server/index.ts --state STATE.json --data DIR --repo CLONE [--no-github-comments]
+bun run server/index.ts --state STATE.json --data DIR --repo CLONE [--no-github-comments] [--no-background-reviews]
 ```
 
 `--data` is the folder `collect.py` or `stack.py` wrote. Run it in the background. When it is up it writes `STATE.json` (mode 0600):
@@ -169,7 +169,9 @@ If most of its parts would change, say so on the thread and offer a rebuild inst
 
 ## A review asked for from the page
 
-The user can ask for a review of one PR, or on a stack of all of them at once (below), at medium effort from the button or at any effort from low to xhigh in the menu joined to it. The request is a chat thread, and its frame says what to run:
+The server runs the code reviews the user asks for from the page by itself, with `claude -p`, or with `agy` for Gemini's, and you hear nothing of them until the user acts on one: a finding to fix, a re-check or a follow-up, each with the finding or the review's answer quoted, since you never saw it. A finding by Gemini says so; weigh it as you would another reviewer's, and say so when it's wrong. Don't run a review of your own beside one in the background.
+
+You are asked for a code review only when the server can't run it: there is no `claude` on its `PATH`, the clone can't get the PR's commit, or it was started with `--no-background-reviews`. A security review always comes to you. The user can ask for a review of one PR, or on a stack of all of them at once (below), at medium effort from the button or at any effort from low to xhigh in the menu joined to it. The request is a chat thread, and its frame says what to run:
 
 ```
 [review page] review 3 requested on o/r #11, #12, a stack, as chat m31

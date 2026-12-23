@@ -10,6 +10,9 @@ export const REVIEWERS = ["claude", "gemini"] as const;
 export type Reviewer = (typeof REVIEWERS)[number];
 export const REVIEWER_NAME: Record<Reviewer, string> = { claude: "Claude", gemini: "Gemini" };
 
+// Who wrote a message on the reviewer's side of a thread.
+export const reviewerName = ({ by = "claude" }: { by?: Reviewer }) => REVIEWER_NAME[by];
+
 // A review the server runs by itself in the background, and the last thing it was seen doing.
 export type ReviewRun = { n: number; by: Reviewer; text: string; at: string };
 // Which reviewers this machine has besides the session, and what is running now.

@@ -29,11 +29,11 @@ import {
   RATINGS,
   type Rated,
   type Rating,
-  REVIEWER_NAME,
   type RepoFeedback,
   type ReviewEffort,
   type Reviewer,
   ratingOf,
+  reviewerName,
 } from "../shared/reviews";
 import { prKey, TICK_PREFIX } from "../shared/ticks";
 import { awaitsTry, TRY_TEXT } from "../shared/tries";
@@ -98,7 +98,6 @@ export type StoreOptions = {
 export type ReviewRunner = { by?: Reviewer; background?: boolean };
 
 const reviewerOf = (message: Message): Reviewer => message.by ?? "claude";
-const inBackground = (message: Message) => !message.replyTo && message.from === "user" && message.review?.background === true;
 
 export class Store {
   messages: Message[] = [];
@@ -308,6 +307,7 @@ export class Store {
           this.findingOf(message),
           this.options.attachments,
           this.branchRuleFor([this.findingOf(message)]),
+          this.ranFor(message),
         ),
       ],
       [message.id],
@@ -940,13 +940,21 @@ export class Store {
     return [
       ask.review && !ask.replyTo
         ? this.reviewFrameFor(ask)
-        : chatFrame(ask, scope, false, this.findingOf(ask), this.options.attachments, this.branchRuleFor([this.findingOf(ask)])),
+        : chatFrame(
+            ask,
+            scope,
+            false,
+            this.findingOf(ask),
+            this.options.attachments,
+            this.branchRuleFor([this.findingOf(ask)]),
+            this.ranFor(ask),
+          ),
     ];
   }
 
   // A thread a session said it was working on and never settled is asked again: that session may be gone.
   private reoffer() {
-    const left = this.messages.filter(m => !m.replyTo && m.state === "working" && !inBackground(m));
+    const left = this.messages.filter(m => !m.replyTo && m.state === "working" && !this.unfinished(m));
     for (const thread of left) {
       this.setState(thread, "open");
       this.log(thread, "note", "Offered again: the session working on it stopped listening");
@@ -958,6 +966,23 @@ export class Store {
     if (left.length > 0) {
       this.notify("messages");
     }
+  }
+
+  // A review the server took on and hasn't answered. Its thread can go on with the session after that.
+  private unfinished(message: Message) {
+    return (
+      message.from === "user" &&
+      message.review?.background === true &&
+      !message.resolved &&
+      !this.messages.some(m => m.replyTo === message.id && m.from === "claude")
+    );
+  }
+
+  // A follow-up on a review the server ran is on something the session never saw, so its frame quotes the answer.
+  private ranFor(message: Message) {
+    const request = message.replyTo ? this.find(message.replyTo) : undefined;
+    const answer = request?.review?.background && this.messages.find(m => m.replyTo === request.id && m.from === "claude");
+    return answer ? { by: reviewerName(answer), text: answer.text } : undefined;
   }
 
   // The review finding a follow-up is on, quoted in its frame.
@@ -1301,8 +1326,8 @@ export class Store {
     }
     this.reoffer();
     // A review the server was running went with the server that ran it.
-    for (const request of this.messages.filter(m => inBackground(m) && m.state === "working")) {
-      this.failReview(request, `The dashboard stopped before ${REVIEWER_NAME[reviewerOf(request)]} finished. Ask again to run it.`);
+    for (const request of this.messages.filter(m => this.unfinished(m))) {
+      this.failReview(request, `The dashboard stopped before ${reviewerName(request)} finished. Ask again to run it.`);
     }
   }
 }

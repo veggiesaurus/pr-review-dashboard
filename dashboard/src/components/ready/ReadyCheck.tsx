@@ -350,11 +350,13 @@ export function ReadyCheck({ layer }: { layer: number }) {
           <ActionButton layer={layer} skill="run" />
           <ActionButton layer={layer} skill="simplify" />
           <SecurityButton layer={layer} />
+          <ReviewButton layer={layer} by="gemini" />
           <ReviewButton layer={layer} />
         </span>
       </div>
       <div className={BLOCKS}>
         <ReviewBlock layer={layer} />
+        <ReviewBlock layer={layer} by="gemini" />
         <ReviewBlock layer={layer} security />
         <ActionBlock layer={layer} skill="simplify" />
         <ActionBlock layer={layer} skill="run" />

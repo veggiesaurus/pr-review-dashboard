@@ -200,5 +200,7 @@ export const verbFor = (id: string) =>
 // The message Claude owes an answer to, if any: the user spoke last, the session has it, and the thread isn't settled.
 export function awaited(root: Message, replies: Message[]): Message | null {
   const last = replies.findLast(reply => reply.kind !== "post") ?? root;
-  return last.from === "user" && last.status === "delivered" && !root.resolved ? last : null;
+  // The server runs a background review itself, and says how it goes.
+  const running = last === root && root.review?.background;
+  return last.from === "user" && last.status === "delivered" && !root.resolved && !running ? last : null;
 }

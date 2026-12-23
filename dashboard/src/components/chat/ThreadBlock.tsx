@@ -4,7 +4,7 @@ import type { GithubComment, GithubThread } from "shared/comments";
 import type { Anchor, Message, NoteState } from "shared/messages";
 import type { Layer } from "shared/payload";
 import { REACTION_EMOJI, REACTIONS, type ReactionContent } from "shared/reactions";
-import { DISMISS_REASONS, DISMISS_TEXT, fixable, standing } from "shared/reviews";
+import { DISMISS_REASONS, DISMISS_TEXT, fixable, reviewerName, standing } from "shared/reviews";
 import { turnOf } from "shared/turn";
 
 import { draftText, replyKey, saveDraftText } from "src/components/chat/chat.store";
@@ -32,6 +32,7 @@ import { useMe } from "src/queries/me.query";
 import { errorText, useAddMessage, useArchiveThread, useMarkSeen } from "src/queries/messages.mutation";
 import { useSession } from "src/queries/messages.query";
 import { useLayer } from "src/queries/review.query";
+import { useCancelReview, useReviewRun } from "src/queries/reviewers.query";
 import { useViewStore } from "src/store/view.store";
 import { anchorKey } from "src/utils/anchors";
 import { cn } from "src/utils/cn";
@@ -98,7 +99,7 @@ function Patch({ text, path }: { text: string; path: string | null }) {
 }
 
 function Delivery({ message }: { message: Message }) {
-  if (message.from === "claude") {
+  if (message.from === "claude" || message.review?.background) {
     return null;
   }
   if (message.kind === "post") {
@@ -136,6 +137,33 @@ function Working({ thread, waiting }: { thread: string; waiting: Message | null 
   );
 }
 
+// Under a review the server is running, or on the ready check: the last thing its reviewer was seen doing, and a way
+// to stop it.
+export function RunningReview({ n, className }: { n: number | undefined; className?: string }) {
+  const run = useReviewRun(n);
+  const cancel = useCancelReview();
+  return run ? (
+    <div className={cn("motion-fade flex items-center gap-2 text-muted-foreground text-xs", className)}>
+      <Thinking />
+      <span className="min-w-0 truncate" title={run.text}>
+        {run.text}
+      </span>
+      <span className="shrink-0" title={fullDate(run.at)}>
+        Started {ago(run.at)}
+      </span>
+      <Button
+        size="sm"
+        variant="outline"
+        className="ml-auto text-foreground"
+        disabled={cancel.isPending}
+        onClick={() => cancel.mutate(run.n)}
+      >
+        Cancel
+      </Button>
+    </div>
+  ) : null;
+}
+
 // The PR a message's links resolve in: its own, else the one on screen.
 export const layerOf = (message: Message, shown: number | null) =>
   "layer" in message.anchor && message.anchor.layer !== undefined ? message.anchor.layer : (shown ?? 0);
@@ -153,7 +181,7 @@ export function Bubble({ message }: { message: Message }) {
       <div className="flex flex-wrap items-center gap-x-2 text-xs">
         <span className={cn("inline-flex items-center gap-1.5 font-medium", mine ? "text-foreground/75" : "text-primary")}>
           {mine && !own && author && <PersonFace person={author} />}
-          {!mine ? "Claude" : own ? "You" : handleOf(author)}
+          {!mine ? reviewerName(message) : own ? "You" : handleOf(author)}
         </span>
         <time dateTime={message.at} title={fullDate(message.at)} className="text-muted-foreground">
           {ago(message.at)}
@@ -305,12 +333,14 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
         >
           <Toggle className="size-3.5" />
           {finding
-            ? `Finding from review ${root.review?.n}`
+            ? `${root.by ? `${reviewerName(root)}'s finding` : "Finding"} from review ${root.review?.n}`
             : root.kind === "note"
               ? "Note to Claude"
               : root.kind === "post"
                 ? "Post"
-                : "Chat with Claude"}
+                : root.review?.background
+                  ? `${reviewerName(root)}'s review`
+                  : "Chat with Claude"}
           {root.anchor.kind === "line" && root.anchor.endLine && root.anchor.endLine !== root.anchor.line
             ? `, lines ${root.anchor.line} to ${root.anchor.endLine}`
             : ""}
@@ -356,6 +386,7 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
           {asking && <Ask message={asking} pending={add.isPending} onAnswer={text => add.mutate({ text, replyTo: root.id })} />}
           {asking && add.isError && <span className="text-danger text-sm">{errorText(add.error, "That didn't go through.")}</span>}
           {!(live && "steps" in (entries.at(-1) ?? {})) && <Working thread={root.id} waiting={awaited(root, replies)} />}
+          {root.review?.background && !finding && <RunningReview n={root.review.n} />}
           {(fixing || !replying || finding) && (
             <div className="flex flex-wrap items-center gap-2">
               {fixing && (
@@ -410,7 +441,7 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
           }}
           className="cursor-pointer truncate text-left text-muted-foreground text-sm hover:text-foreground"
         >
-          {answer ? `Claude: ${oneLine(answer.text)}` : oneLine(root.text)}
+          {answer ? `${reviewerName(answer)}: ${oneLine(answer.text)}` : oneLine(root.text)}
         </button>
       )}
     </div>

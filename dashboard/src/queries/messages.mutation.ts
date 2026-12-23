@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { HTTPError } from "ky";
 import type { Message, NewMessage, SkillAction } from "shared/messages";
-import type { DismissReason, ReviewEffort } from "shared/reviews";
+import type { DismissReason, ReviewEffort, Reviewer } from "shared/reviews";
 
 import { api } from "src/queries/api";
 
@@ -29,7 +29,7 @@ export const useMarkSeen = () => useMessagesMutation((id: string) => api.post(`m
 
 // One PR by its layer, the whole stack, or a security review, which covers the whole stack.
 export const useRequestReview = () =>
-  useMessagesMutation((request: { layer: number; effort: ReviewEffort } | { stack: true; effort: ReviewEffort } | { security: true }) =>
+  useMessagesMutation((request: (({ layer: number } | { stack: true }) & { effort: ReviewEffort; by: Reviewer }) | { security: true }) =>
     api.post("reviews", { json: request }).json<Message>(),
   );
 

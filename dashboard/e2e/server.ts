@@ -1,5 +1,5 @@
 // Starts the dashboard's server on one of the global setup's data folders, with the fake gh (fake/gh.ts) first on its
-// PATH answering from the scenario file. Used by the e2e fixtures and by the Storybook capture.
+// PATH answering from the scenario file, and fake reviewers (fake/reviewer.ts). Used by the e2e fixtures and by the Storybook capture.
 import { type ChildProcess, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 
 const here = resolve(import.meta.dirname, "..");
 const fakeGh = resolve(import.meta.dirname, "fake", "gh.ts");
+const fakeReviewer = resolve(import.meta.dirname, "fake", "reviewer.ts");
 
 export type Data = "rich" | "work" | "stack";
 
@@ -47,6 +48,10 @@ export async function startServer({
   mkdirSync(bin);
   writeFileSync(join(bin, "gh"), `#!/bin/sh\nexec bun "${fakeGh}" "$@"\n`);
   chmodSync(join(bin, "gh"), 0o755);
+  // The reviewers' command lines too, so no test ever starts a real review.
+  for (const name of ["claude", "agy"]) {
+    writeFileSync(join(bin, name), `#!/bin/sh\nexec bun "${fakeReviewer}" ${name} "$@"\n`, { mode: 0o755 });
+  }
   const fx = fixtureDir();
   const state = join(dir, "state", "review.json");
   mkdirSync(join(dir, "state"), { mode: 0o700 });

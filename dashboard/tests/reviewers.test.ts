@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { claudeCommand, dropAgentFolders, geminiCommand, geminiText, readClaude, readGemini } from "../server/reviewers";
+import { Store } from "../server/store";
 import { fitReport, type Message } from "../shared/messages";
 import type { ReviewersInfo } from "../shared/reviews";
 import { rawReview, setup } from "./helpers";
@@ -80,6 +81,7 @@ writeFileSync(${JSON.stringify(seen)}, JSON.stringify({
   args, input, cwd: process.cwd(), tree: readdirSync(".").sort(), link: existsSync("hosts") && lstatSync("hosts").isSymbolicLink(),
   context: Object.fromEntries(readdirSync(context).map(f => [f, readFileSync(join(context, f), "utf8")])),
   env: Object.keys(process.env),
+  branch: Bun.spawnSync(["git", "branch", "--show-current"]).stdout.toString().trim(),
 }));
 const say = event => console.log(JSON.stringify(event));
 ${body}
@@ -94,14 +96,29 @@ say({ type: "result", subtype: "success", is_error: false, result: "", structure
 const SAYS_GEMINI = `say({ event: "init", init: {} });
 say({ event: "result", result: { status: "SUCCESS", response: "", structured_output: ${JSON.stringify(report)} } });`;
 
-function start(options: { claude?: string; gemini?: string; limitMs?: number; headSha?: string } = {}) {
+function start(options: { claude?: string; gemini?: string; limitMs?: number; headSha?: string; stacked?: boolean } = {}) {
   const { repo, mergeBase, headSha } = clone();
   const raw = {
     ...rawReview,
     meta: { ...rawReview.meta, mergeBase, headSha: options.headSha ?? headSha, commits: ["abc1234 trims titles"] },
   };
+  // The same change as two layers: enough for what a stack asks of the checkout and the prompts.
+  const lower = { ...raw, meta: { ...raw.meta, number: 11, head: "abc-11" } };
   const kit = setup({
-    raw,
+    raw: options.stacked
+      ? {
+          stack: {
+            repo: "acme/shop",
+            layers: [lower, raw].map(({ meta }) => ({
+              number: meta.number,
+              dir: `${meta.number}`,
+              head: meta.head,
+              headSha: meta.headSha,
+            })),
+          },
+          layers: [lower, raw],
+        }
+      : raw,
     repo,
     limitMs: options.limitMs,
     which: name => (name === "claude" ? options.claude : options.gemini) ?? null,
@@ -177,6 +194,20 @@ describe("a review in the background", () => {
     expect(known).toContain("dismissed these");
   });
 
+  test("a stack is one run: Claude's on a branch of its own that goes afterwards, Gemini's with a diff for each layer", async () => {
+    const claude = fake(`${SAYS_CLAUDE.replace('"line":2', '"line":2,"layer":11')}`);
+    const gemini = fake(SAYS_GEMINI);
+    const kit = start({ claude: claude.path, gemini: gemini.path, stacked: true });
+    await kit.ask({ stack: true, effort: "low" });
+    await kit.over();
+    expect(claude.seen().args[1]).toContain("low --stack");
+    expect(claude.seen().branch).toBe("prg-stack-review-1");
+    expect(kit.store.messages.find(m => m.from === "claude" && m.review)?.anchor).toMatchObject({ layer: 11 });
+    await kit.ask({ stack: true, effort: "low", by: "gemini" });
+    await kit.over();
+    expect(Object.keys(gemini.seen().context).sort()).toEqual(["11.diff", "12.diff", "REVIEW.md", "about.md"]);
+  });
+
   test("a failure says why, and can be asked again", async () => {
     const gemini = fake(
       `say({ event: "result", result: { status: "ERROR", response: "", error: "Individual quota reached. Resets in 96h." } }); process.exit(3);`,
@@ -222,6 +253,24 @@ describe("a review in the background", () => {
     expect(now).toMatchObject({ status: "sent", state: "open" });
     expect(now?.review?.background).toBeUndefined();
   });
+});
+
+test("a restart ends a review it cut off, and leaves alone one the session has taken up since", () => {
+  const { store } = setup();
+  const again = () => new Store(store["review"], { db: store["db"] });
+  const request = store.requestReview(12, "low", { by: "gemini", background: true });
+  const cut = again().messages;
+  expect(cut.find(m => m.id === request?.id)?.state).toBe("declined");
+  expect(cut.find(m => m.replyTo === request?.id)?.text).toBe("The dashboard stopped before Gemini finished. Ask again to run it.");
+
+  const done = store.requestReview(12, "low", { background: true });
+  store.finishReview(done as Message, { summary: "Nothing to act on.", findings: [] });
+  const frames: string[] = [];
+  store.addSessionSink(frame => frames.push(frame));
+  store.addUserMessage({ kind: "chat", text: "Did it look at the tests?", replyTo: done?.id }, null);
+  expect(frames.at(-1)).toContain("Claude's review ran in the background and answered: Nothing to act on.");
+  store.addReply({ replyTo: done?.id, state: "working" });
+  expect(again().messages.findLast(m => m.replyTo === done?.id && m.from === "claude")?.text).toBe("Nothing to act on.");
 });
 
 describe("the commands", () => {

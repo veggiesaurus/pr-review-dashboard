@@ -26,6 +26,8 @@ const { values } = parseArgs({
     "idle-minutes": { type: "string", default: "60" },
     // The owner posts comments to the pull request from the page, as their gh login; --no-github-comments keeps it read-only.
     "github-comments": { type: "boolean", default: true },
+    // --no-background-reviews sends every review to the session, whatever is installed.
+    "background-reviews": { type: "boolean", default: true },
     host: { type: "string" },
   },
   allowNegative: true,
@@ -33,7 +35,7 @@ const { values } = parseArgs({
 
 if (!values.state || !values.data) {
   console.error(
-    "usage: bun run server/index.ts --state FILE --data DIR [--repo DIR] [--scripts DIR] [--static DIR] [--idle-minutes N] [--no-github-comments] [--host ADDRESS]",
+    "usage: bun run server/index.ts --state FILE --data DIR [--repo DIR] [--scripts DIR] [--static DIR] [--idle-minutes N] [--no-github-comments] [--no-background-reviews] [--host ADDRESS]",
   );
   process.exit(2);
 }
@@ -115,7 +117,13 @@ let lastActivity = Date.now();
 
 const permissions = new Permissions({ onChange: () => store.notify("session") });
 const claudeDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
-const reviewers = new Reviewers({ store, repo: resolve(values.repo), claudeDir, onChange: () => store.notify("session") });
+const reviewers = new Reviewers({
+  store,
+  repo: resolve(values.repo),
+  claudeDir,
+  which: values["background-reviews"] ? undefined : () => null,
+  onChange: () => store.notify("session"),
+});
 
 function shutdown(reason: string) {
   console.log(`pr-review-dashboard stopping: ${reason}`);

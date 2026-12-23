@@ -41,11 +41,15 @@ const NOTE = `.prg-diff ${NOTE_ID}`;
 
 async function serve(name, data) {
   const state = join(tmp, `${name}.json`);
-  const child = spawn("bun", ["run", "server/index.ts", "--state", state, "--data", data, "--repo", join(fx, "repo"), "--static", built], {
-    cwd: here,
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: join(tmp, "claude") },
-    stdio: ["ignore", "ignore", "inherit"],
-  });
+  const child = spawn(
+    "bun",
+    ["run", "server/index.ts", "--state", state, "--data", data, "--repo", join(fx, "repo"), "--static", built, "--no-background-reviews"],
+    {
+      cwd: here,
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: join(tmp, "claude") },
+      stdio: ["ignore", "ignore", "inherit"],
+    },
+  );
   const server = { child, state };
   servers.push(server);
   for (let i = 0; i < 150; i++) {
@@ -925,14 +929,16 @@ try {
     () => page.getByRole("button", { name: "Claude Review" }).getAttribute("class"),
     classes => !classes.includes("bg-primary "),
   );
-  await page.getByRole("button", { name: "Review effort" }).click();
+  await page.getByRole("button", { name: "Claude's review effort" }).click();
   const efforts = await page.getByRole("menuitem").allInnerTexts();
   await check(
     "the menu joined to the review button offers low to xhigh, medium marked as the default",
     async () => efforts.map(text => text.replace(/\s+/g, " ").trim()).join(),
     list => list === "low,medium default,high,xhigh",
   );
-  await check("under a label that says what it picks", () => page.getByRole("menu").getByText("Review effort", { exact: true }).count());
+  await check("under a label that says what it picks", () =>
+    page.getByRole("menu").getByText("Claude's review effort", { exact: true }).count(),
+  );
   await page.getByRole("menuitem", { name: "xhigh", exact: true }).click();
   const running = page.getByRole("button", { name: /Review \d+ running/ });
   await check("asking for a review shows it running", () => running.count());
