@@ -8,6 +8,7 @@ import { DISMISS_REASONS, DISMISS_TEXT, fixable, reviewerName, standing } from "
 import { turnOf } from "shared/turn";
 
 import { draftText, replyKey, saveDraftText } from "src/components/chat/chat.store";
+import { GithubButtons } from "src/components/chat/GithubReview";
 import { MarkdownEditor } from "src/components/chat/MarkdownEditor";
 import { oneLine, STATE_TEXT, STATE_TONE } from "src/components/chat/notes";
 import { MissBadge, MissButton, RateFinding } from "src/components/chat/Rating";
@@ -24,10 +25,10 @@ import { MessageText } from "src/components/links/Markdown";
 import { TriedBadge } from "src/components/ready/Tried";
 import { Avatar, AvatarFallback, AvatarImage } from "src/components/ui/avatar";
 import { Badge } from "src/components/ui/badge";
-import { ClaudeMark, GithubMark } from "src/components/ui/brands";
+import { ClaudeMark } from "src/components/ui/brands";
 import { Button } from "src/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "src/components/ui/dropdown-menu";
-import { useComments, useReactOnGithub, useReplyOnGithub, useResolveOnGithub } from "src/queries/comments.query";
+import { useComments, useEditDraft, useReactOnGithub, useReplyOnGithub, useResolveOnGithub } from "src/queries/comments.query";
 import { useMe } from "src/queries/me.query";
 import { errorText, useAddMessage, useArchiveThread, useMarkSeen } from "src/queries/messages.mutation";
 import { useSession } from "src/queries/messages.query";
@@ -524,7 +525,49 @@ function Reactions({ comment, layer, canReact }: { comment: GithubComment; layer
   );
 }
 
-function CommentView({ comment, layer, canReact }: { comment: GithubComment; layer: number; canReact: boolean }) {
+// A comment waiting in the owner's review, open for a change of wording.
+function DraftEditor({ comment, layer, onDone }: { comment: GithubComment; layer: number; onDone: () => void }) {
+  const [text, setText] = useState(comment.body);
+  const { data: comments } = useComments(layer, true);
+  const edit = useEditDraft(layer);
+  const blocked = !text.trim() || edit.isPending;
+  const save = () => {
+    if (!blocked) {
+      edit.mutate({ comment: comment.id, body: text }, { onSuccess: onDone });
+    }
+  };
+  return (
+    <div className="mt-1 grid grid-cols-[minmax(0,1fr)] gap-1.5">
+      <MarkdownEditor
+        autoFocus
+        value={text}
+        onChange={setText}
+        onSend={save}
+        onEscape={onDone}
+        sendKey="mod-enter"
+        label="Edit your comment"
+        placeholder="Your comment"
+        skills={false}
+        github={{ layer, people: comments?.people ?? [] }}
+        className="bg-background [&_.ProseMirror]:min-h-12"
+      />
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {edit.isError && <span className="mr-auto text-danger text-sm">{errorText(edit.error, "GitHub didn't take it.")}</span>}
+        <Button size="sm" variant="ghost" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button size="sm" onClick={save} disabled={blocked}>
+          {edit.isPending ? "Saving…" : "Save"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+// can is for the owner where the page may post: react to what is posted, and change what waits in their review.
+function CommentView({ comment, layer, can }: { comment: GithubComment; layer: number; can: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const remove = useEditDraft(layer);
   return (
     <div className="flex gap-2.5">
       <Avatar size="sm" className="mt-0.5">
@@ -539,11 +582,32 @@ function CommentView({ comment, layer, canReact }: { comment: GithubComment; lay
           <time dateTime={comment.at} title={fullDate(comment.at)} className="text-muted-foreground">
             {ago(comment.at)}
           </time>
-          {comment.pending && <Badge tone="warning">Pending, only you can see it</Badge>}
+          {comment.pending && <Badge tone="warning">In your review, only you can see it</Badge>}
+          {comment.pending && can && !editing && (
+            <span className="ml-auto flex items-center">
+              <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => setEditing(true)}>
+                Edit
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-6 px-2 text-xs"
+                disabled={remove.isPending}
+                onClick={() => remove.mutate({ comment: comment.id, body: null })}
+              >
+                Delete
+              </Button>
+            </span>
+          )}
         </div>
+        {remove.isError && <p className="text-danger text-xs">{errorText(remove.error, "GitHub didn't take it.")}</p>}
         {/* At the size of the thread's other messages: Markdown on its own is set for a PR's description. */}
-        <MessageText text={comment.body} layer={layer} className="mt-0.5" />
-        <Reactions comment={comment} layer={layer} canReact={canReact && !comment.pending} />
+        {editing ? (
+          <DraftEditor comment={comment} layer={layer} onDone={() => setEditing(false)} />
+        ) : (
+          <MessageText text={comment.body} layer={layer} className="mt-0.5" />
+        )}
+        <Reactions comment={comment} layer={layer} canReact={can && !comment.pending} />
       </div>
     </div>
   );
@@ -608,9 +672,9 @@ function GithubReplyBox({
       add.mutate({ text: quoteThread(thread) + text, anchor: ask }, { onSuccess: done });
     }
   };
-  const post = () => {
+  const post = (review: boolean) => {
     if (toGithub && text.trim() && !busy) {
-      reply.mutate(text, { onSuccess: done });
+      reply.mutate({ body: text, ...(review && { review }) }, { onSuccess: done });
     }
   };
   return (
@@ -619,7 +683,7 @@ function GithubReplyBox({
         autoFocus
         value={text}
         onChange={update}
-        onSend={ask ? toClaude : post}
+        onSend={ask ? toClaude : () => post(Boolean(comments?.review))}
         onEscape={onDone}
         sendKey="mod-enter"
         label="Reply"
@@ -634,18 +698,13 @@ function GithubReplyBox({
         <Button size="sm" variant="ghost" className="px-2 pointer-coarse:h-11" onClick={onDone}>
           Cancel
         </Button>
-        {toGithub && (
-          <Button
-            size="sm"
-            variant={ask ? "outline" : "default"}
-            className="pointer-coarse:h-11"
-            onClick={post}
+        {toGithub && comments && (
+          <GithubButtons
+            comments={comments}
+            sending={reply.isPending ? (reply.variables.review ? "review" : "now") : null}
             disabled={!text.trim() || busy}
-            title={`Replies on the pull request now, as @${comments?.login ?? "your gh login"}. Claude doesn't see it.`}
-          >
-            <GithubMark />
-            {reply.isPending ? "Posting…" : "Post to GitHub"}
-          </Button>
+            onSend={post}
+          />
         )}
         {ask && (
           <Button
@@ -676,11 +735,13 @@ export function GithubThreadBlock({ view, className }: { view: GithubThreadView;
   const resolve = useResolveOnGithub(layer, thread.id);
   const link = thread.comments.find(c => c.url)?.url;
   const Toggle = open ? ChevronDown : ChevronRight;
-  const canResolve = canPost && (thread.resolved ? thread.can.unresolve : thread.can.resolve);
+  const canResolve = canPost && !thread.comments[0]?.pending && (thread.resolved ? thread.can.unresolve : thread.can.resolve);
   const shownLayer = useLayer(layer);
   const ask = threadAnchor(shownLayer, thread);
-  const toGithub = canPost && thread.can.reply;
   const first = thread.comments[0];
+  // A thread of the owner's own draft review has nobody to answer yet: it is edited or deleted instead.
+  const draft = Boolean(first?.pending);
+  const toGithub = canPost && thread.can.reply && !draft;
   const miss = {
     layer,
     github: {
@@ -732,7 +793,7 @@ export function GithubThreadBlock({ view, className }: { view: GithubThreadView;
       {open && (
         <div className={cn("grid gap-2.5", toggled && "motion-grow")}>
           {thread.comments.map(comment => (
-            <CommentView key={comment.id} comment={comment} layer={layer} canReact={canPost} />
+            <CommentView key={comment.id} comment={comment} layer={layer} can={canPost} />
           ))}
           {replying && <GithubReplyBox layer={layer} thread={thread} ask={ask} toGithub={toGithub} onDone={() => setReplying(false)} />}
           {!replying && (
@@ -740,7 +801,7 @@ export function GithubThreadBlock({ view, className }: { view: GithubThreadView;
               {(ask || toGithub) && (
                 <Button size="sm" variant="outline" className="pointer-coarse:h-11" onClick={() => setReplying(true)}>
                   <Reply />
-                  Reply
+                  {draft ? "Ask Claude" : "Reply"}
                 </Button>
               )}
               {canResolve && (
@@ -755,7 +816,7 @@ export function GithubThreadBlock({ view, className }: { view: GithubThreadView;
                   {thread.resolved ? "Unresolve" : "Resolve"}
                 </Button>
               )}
-              <MissButton source={`gh:${thread.id}`} request={miss} layer={layer} />
+              {!draft && <MissButton source={`gh:${thread.id}`} request={miss} layer={layer} />}
               {resolve.isError && <span className="text-danger text-sm">{errorText(resolve.error, "GitHub didn't take it.")}</span>}
             </div>
           )}

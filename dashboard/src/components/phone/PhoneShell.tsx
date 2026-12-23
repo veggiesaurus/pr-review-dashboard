@@ -4,6 +4,7 @@ import type { Layer } from "shared/payload";
 
 import { ClaudePanel, PermissionBar, useClaudeStatus } from "src/components/chat/ClaudePanel";
 import { useChatStore } from "src/components/chat/chat.store";
+import { SubmitReview } from "src/components/chat/GithubReview";
 import { RebuildButton } from "src/components/chat/RebuildButton";
 import { useThreads } from "src/components/chat/useThreads";
 import { DeviceButton } from "src/components/devices/DeviceButton";
@@ -575,6 +576,7 @@ export function PhoneShell({ layer }: { layer: number }) {
           </h1>
         )}
         <div className="flex shrink-0 items-center gap-0.5">
+          <SubmitReview layer={layer} short />
           <ReadyPill layer={layer} icon />
           <DeviceButton />
           <RebuildButton />

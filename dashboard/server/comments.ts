@@ -1,6 +1,15 @@
 import { z } from "zod";
 
-import type { GithubThread, GithubUser, InlinePlace, IssueOption, ReactionContent, ThreadPlace } from "../shared/comments";
+import type {
+  DraftReview,
+  GithubThread,
+  GithubUser,
+  InlinePlace,
+  IssueOption,
+  ReactionContent,
+  ReviewAction,
+  ThreadPlace,
+} from "../shared/comments";
 import { REACTIONS } from "../shared/comments";
 import type { LineAnchor } from "../shared/messages";
 import type { Layer } from "../shared/payload";
@@ -17,7 +26,9 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     mentionableUsers(first: 100) { nodes { login name avatarUrl } }
     pullRequest(number: $number) {
-      headRefOid
+      id headRefOid viewerDidAuthor
+      # GitHub shows a pending review only to whoever is writing it, and lets them have one per pull request.
+      reviews(states: [PENDING], first: 1) { nodes { id body comments { totalCount } } }
       participants(first: 50) { nodes { login name avatarUrl } }
       reviewThreads(first: 100) {
         totalCount
@@ -44,7 +55,12 @@ const threadsSchema = z.object({
     repository: z.object({
       mentionableUsers: userNodes,
       pullRequest: z.object({
+        id: z.string(),
         headRefOid: z.string(),
+        viewerDidAuthor: z.boolean(),
+        reviews: z
+          .object({ nodes: z.array(z.object({ id: z.string(), body: z.string(), comments: z.object({ totalCount: z.number() }) })) })
+          .nullish(),
         participants: userNodes,
         reviewThreads: z.object({
           totalCount: z.number(),
@@ -91,6 +107,10 @@ export type ThreadsRead = {
   threads: GithubThread[];
   more: boolean;
   head: string | null;
+  // GitHub's node id of the pull request, and of the review the login has started on it and not submitted.
+  pr: string | null;
+  draft: (DraftReview & { id: string }) | null;
+  ownPr: boolean;
   // Each author's picture address stays here; the page asks for it by login.
   avatars: Map<string, string>;
   // The REST id of each thread's first comment, which GitHub's reply endpoint takes.
@@ -136,6 +156,9 @@ export async function readThreads(run: Runner, cwd: string, layer: Layer): Promi
     threads: [],
     more: false,
     head: null,
+    pr: null,
+    draft: null,
+    ownPr: false,
     avatars: new Map(),
     replyTo: new Map(),
     people: [],
@@ -167,6 +190,7 @@ export async function readThreads(run: Runner, cwd: string, layer: Layer): Promi
     return empty(result.stderr.trim().slice(0, 300) || "gh api graphql failed");
   }
   const pr = parsed.data.data.repository.pullRequest;
+  const draft = pr.reviews?.nodes[0];
   const avatars = new Map<string, string>();
   const replyTo = new Map<string, number>();
   const people = new Map<string, GithubUser>();
@@ -229,6 +253,9 @@ export async function readThreads(run: Runner, cwd: string, layer: Layer): Promi
     threads,
     more: pr.reviewThreads.totalCount > threads.length,
     head: pr.headRefOid,
+    pr: pr.id,
+    draft: draft ? { id: draft.id, count: draft.comments.totalCount, body: draft.body } : null,
+    ownPr: pr.viewerDidAuthor,
     avatars,
     replyTo,
     people: [...people.values()],
@@ -335,6 +362,95 @@ export const postLineComment = (run: Runner, cwd: string, repo: string, number: 
 // A reply goes on the thread's first comment, by its REST id.
 export const postReply = (run: Runner, cwd: string, repo: string, number: number, commentId: number, body: string) =>
   ghPost(run, cwd, `repos/${repo}/pulls/${number}/comments/${commentId}/replies`, { body });
+
+const errorsSchema = z.object({ errors: z.array(z.object({ message: z.string() })).min(1) });
+
+// Runs one mutation of GitHub's, whose input type is named after it. made is the field of its answer that holds what it
+// made, which GitHub can leave null without saying why.
+async function mutate(run: Runner, cwd: string, verb: string, input: Record<string, unknown>, made?: string) {
+  const type = `${verb.charAt(0).toUpperCase()}${verb.slice(1)}Input`;
+  const query = `mutation($input: ${type}!) { ${verb}(input: $input) { ${made ? `${made} { id }` : "clientMutationId"} } }`;
+  const result = await run(["gh", "api", "graphql", "--input", "-"], cwd, 30_000, JSON.stringify({ query, variables: { input } }));
+  const json = parseJson(result.stdout);
+  const said = errorsSchema.safeParse(json);
+  if (result.code !== 0 || said.success) {
+    const error = said.success ? said.data.errors[0]?.message : result.stderr.trim();
+    return { ok: false as const, error: error?.slice(0, 300) || "gh api graphql failed" };
+  }
+  const id = z.object({ data: z.record(z.string(), z.record(z.string(), z.object({ id: z.string() }))) }).safeParse(json);
+  const found = made && id.success ? id.data.data[verb]?.[made]?.id : undefined;
+  return made && !found ? { ok: false as const, error: "it answered without adding it" } : { ok: true as const, id: found ?? "" };
+}
+
+type Written = { ok: true } | { ok: false; error: string };
+
+// A comment on a line into the login's draft review. The first one starts the review, in one call, so a comment GitHub
+// won't take leaves no empty review behind.
+export function draftLineComment(
+  run: Runner,
+  cwd: string,
+  { pr, draft }: Pick<ThreadsRead, "pr" | "draft">,
+  commit: string,
+  place: InlinePlace,
+  body: string,
+): Promise<Written> {
+  const thread = { ...place, body };
+  return draft
+    ? mutate(run, cwd, "addPullRequestReviewThread", { pullRequestReviewId: draft.id, ...thread }, "thread")
+    : mutate(run, cwd, "addPullRequestReview", { pullRequestId: pr, commitOID: commit, threads: [thread] }, "pullRequestReview");
+}
+
+// A reply can't come with a new review, so the review is started first, and taken back when GitHub refuses the reply.
+export async function draftReply(
+  run: Runner,
+  cwd: string,
+  { pr, draft }: Pick<ThreadsRead, "pr" | "draft">,
+  thread: string,
+  body: string,
+): Promise<Written> {
+  const review = draft
+    ? { ok: true as const, id: draft.id }
+    : await mutate(run, cwd, "addPullRequestReview", { pullRequestId: pr }, "pullRequestReview");
+  if (!review.ok) {
+    return review;
+  }
+  const reply = await mutate(
+    run,
+    cwd,
+    "addPullRequestReviewThreadReply",
+    { pullRequestReviewId: review.id, pullRequestReviewThreadId: thread, body },
+    "comment",
+  );
+  if (!reply.ok && !draft) {
+    await discardReview(run, cwd, review.id);
+  }
+  return reply;
+}
+
+export const editDraft = (run: Runner, cwd: string, comment: string, body: string): Promise<Written> =>
+  mutate(run, cwd, "updatePullRequestReviewComment", { pullRequestReviewCommentId: comment, body });
+
+export const deleteDraft = (run: Runner, cwd: string, comment: string): Promise<Written> =>
+  mutate(run, cwd, "deletePullRequestReviewComment", { id: comment });
+
+export const discardReview = (run: Runner, cwd: string, review: string): Promise<Written> =>
+  mutate(run, cwd, "deletePullRequestReview", { pullRequestReviewId: review });
+
+const EVENT = { comment: "COMMENT", approve: "APPROVE", "request-changes": "REQUEST_CHANGES" } as const;
+
+// An empty summary is only sent to take away one the review already had.
+export const submitReview = (
+  run: Runner,
+  cwd: string,
+  draft: DraftReview & { id: string },
+  action: Exclude<ReviewAction, "discard">,
+  body: string,
+): Promise<Written> =>
+  mutate(run, cwd, "submitPullRequestReview", {
+    pullRequestReviewId: draft.id,
+    event: EVENT[action],
+    ...((body || draft.body) && { body }),
+  });
 
 const RESOLVE = (verb: "resolveReviewThread" | "unresolveReviewThread") =>
   `mutation($id: ID!) { ${verb}(input: {threadId: $id}) { thread { id isResolved } } }`;

@@ -4,15 +4,22 @@ import { Hono } from "hono";
 import {
   type CommentResult,
   type CommentsResponse,
+  draftSchema,
   type IssueOption,
   lineCommentSchema,
   reactSchema,
   resolveSchema,
+  submitReviewSchema,
   threadReplySchema,
 } from "../../shared/comments";
 import type { AppDeps } from "../app";
 import {
   commentsFrame,
+  deleteDraft,
+  discardReview,
+  draftLineComment,
+  draftReply,
+  editDraft,
   githubLogin,
   inlinePlace,
   lineCommentBody,
@@ -23,6 +30,7 @@ import {
   repoOf,
   setReaction,
   setResolved,
+  submitReview,
   type ThreadsRead,
 } from "../comments";
 import { run } from "../exec";
@@ -36,6 +44,8 @@ const WATCH_MS = 60_000;
 const OFF = "Posting to GitHub is off: the server was started with --no-github-comments.";
 const MOVED =
   "The pull request has moved past the commit this guide was built from, so its line numbers may be wrong. Ask Claude to rebuild the guide first.";
+const IN_REVIEW =
+  "You have a review started on this pull request, and GitHub takes a new comment only as part of it. Use Add to review, or submit the review first.";
 const THREAD = /^[A-Za-z0-9_=-]{1,100}$/;
 
 export function commentsRoutes(deps: AppDeps) {
@@ -113,6 +123,8 @@ export function commentsRoutes(deps: AppDeps) {
       headMoved: read.head !== null && read.head !== layer.meta.headSha,
       canPost,
       login: canPost ? await loginOf() : null,
+      review: canPost && read.draft ? { count: read.draft.count, body: read.draft.body } : null,
+      ownPr: read.ownPr,
       people: canPost ? read.people : [],
       error: read.error,
       at: new Date().toISOString(),
@@ -185,7 +197,7 @@ export function commentsRoutes(deps: AppDeps) {
     if (!layer?.meta.number || !repo || !commit || !/^[0-9a-f]{40}$/.test(commit)) {
       return c.json({ error: "this layer has no pull request on GitHub" }, 404);
     }
-    const { anchor, body } = c.req.valid("json");
+    const { anchor, body, review } = c.req.valid("json");
     if (anchor.kind !== "line") {
       return c.json({ error: "only a line can take a comment" }, 400);
     }
@@ -200,6 +212,13 @@ export function commentsRoutes(deps: AppDeps) {
       }
       if (read.head !== commit) {
         return { status: 409 as const, error: MOVED };
+      }
+      if (review) {
+        const added = await draftLineComment(runner, deps.repo, read, commit, place, body);
+        return added.ok ? { status: 200 as const, url: null } : { status: 502 as const, error: `GitHub refused it: ${added.error}` };
+      }
+      if (read.draft) {
+        return { status: 409 as const, error: IN_REVIEW };
       }
       const posted = await postLineComment(runner, deps.repo, repo, layer.meta.number as number, lineCommentBody(commit, place, body));
       return posted.ok ? { status: 200 as const, url: posted.url } : { status: 502 as const, error: `GitHub refused it: ${posted.error}` };
@@ -236,7 +255,16 @@ export function commentsRoutes(deps: AppDeps) {
       if (!found.thread.can.reply) {
         return { status: 403 as const, error: "GitHub doesn't let your login reply to this thread." };
       }
-      const posted = await postReply(runner, deps.repo, found.repo, found.number, commentId, c.req.valid("json").body);
+      const { body, review } = c.req.valid("json");
+      if (review) {
+        const added = await draftReply(runner, deps.repo, found.read, found.thread.id, body);
+        cache.delete(found.layer.id);
+        return added.ok ? { status: 200 as const, url: null } : { status: 502 as const, error: `GitHub refused it: ${added.error}` };
+      }
+      if (found.read.draft) {
+        return { status: 409 as const, error: IN_REVIEW };
+      }
+      const posted = await postReply(runner, deps.repo, found.repo, found.number, commentId, body);
       cache.delete(found.layer.id);
       return posted.ok ? { status: 200 as const, url: posted.url } : { status: 502 as const, error: `GitHub refused it: ${posted.error}` };
     });
@@ -267,6 +295,73 @@ export function commentsRoutes(deps: AppDeps) {
       return c.json({ error: "Already posting to GitHub." }, 409);
     }
     return result.status === 200 ? c.json({ resolved }) : c.json({ error: result.error }, result.status);
+  });
+
+  // Rewords a comment waiting in the login's draft review, or takes it out. One already posted is GitHub's to change.
+  app.post("/layers/:layer/comments/drafts", only("owner"), small, zValidator("json", draftSchema), async c => {
+    if (!deps.githubComments) {
+      return c.json({ error: OFF }, 403);
+    }
+    const { comment, body } = c.req.valid("json");
+    const layer = findLayer(deps.review, c.req.param("layer"));
+    if (!layer?.meta.number) {
+      return c.json({ error: "this layer has no pull request" }, 404);
+    }
+    const result = await busy(async () => {
+      const read = (await threadsOf(layer.id, true)) as ThreadsRead;
+      const waiting = read.threads.some(thread => thread.comments.some(one => one.id === comment && one.pending));
+      if (!read.draft || !waiting) {
+        return { status: 404 as const, error: "That comment isn't waiting in a review any more." };
+      }
+      // The last comment takes the review with it: an empty one would still keep single comments off the PR.
+      const emptied = read.draft.count === 1 && !read.draft.body;
+      const done =
+        body !== null
+          ? await editDraft(runner, deps.repo, comment, body)
+          : emptied
+            ? await discardReview(runner, deps.repo, read.draft.id)
+            : await deleteDraft(runner, deps.repo, comment);
+      return done.ok ? { status: 200 as const } : { status: 502 as const, error: `GitHub refused it: ${done.error}` };
+    });
+    cache.delete(layer.id);
+    if (!result) {
+      return c.json({ error: "Already posting to GitHub." }, 409);
+    }
+    return result.status === 200 ? c.json({ ok: true }) : c.json({ error: result.error }, result.status);
+  });
+
+  // Submits the login's draft review, everything in it at once, or discards it.
+  app.post("/layers/:layer/comments/review", only("owner"), small, zValidator("json", submitReviewSchema), async c => {
+    if (!deps.githubComments) {
+      return c.json({ error: OFF }, 403);
+    }
+    const { action, body } = c.req.valid("json");
+    const layer = findLayer(deps.review, c.req.param("layer"));
+    if (!layer?.meta.number) {
+      return c.json({ error: "this layer has no pull request" }, 404);
+    }
+    const result = await busy(async () => {
+      const { draft, ownPr, error } = (await threadsOf(layer.id, true)) as ThreadsRead;
+      if (error) {
+        return { status: 502 as const, error: `GitHub didn't answer: ${error}` };
+      }
+      if (!draft) {
+        return { status: 404 as const, error: "You have no review waiting on this pull request any more." };
+      }
+      if (ownPr && (action === "approve" || action === "request-changes")) {
+        return { status: 403 as const, error: "GitHub only takes comments from a pull request's own author." };
+      }
+      const done =
+        action === "discard"
+          ? await discardReview(runner, deps.repo, draft.id)
+          : await submitReview(runner, deps.repo, draft, action, body);
+      return done.ok ? { status: 200 as const } : { status: 502 as const, error: `GitHub refused it: ${done.error}` };
+    });
+    cache.delete(layer.id);
+    if (!result) {
+      return c.json({ error: "Already posting to GitHub." }, 409);
+    }
+    return result.status === 200 ? c.json({ ok: true }) : c.json({ error: result.error }, result.status);
   });
 
   app.post("/layers/:layer/comments/reactions", only("owner"), small, zValidator("json", reactSchema), async c => {

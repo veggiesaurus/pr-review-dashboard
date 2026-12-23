@@ -12,6 +12,8 @@ export type Comment = {
   author: string;
   body: string;
   at: string;
+  // Waiting in the gh login's own review.
+  pending?: boolean;
   // Who reacted with what; "owner" is the gh login, so its reactions are the viewer's.
   reactions?: Partial<Record<Reaction, string[]>>;
 };
@@ -79,6 +81,11 @@ export type Scenario = {
   requested: ({ team: string } | { login: string })[];
   users: User[];
   threads: Thread[];
+  // The gh login opened the PR.
+  own: boolean;
+  // The review the gh login has started and not submitted, and those it has submitted.
+  draftReview: { id: string; body: string } | null;
+  submitted: { event: string; body: string; comments: number }[];
   items: Item[];
   artifacts: Artifact[];
   // `gh pr ready` exits with this message instead of changing the draft state.
@@ -188,6 +195,9 @@ export function scenario(head: string): Scenario {
         ],
       },
     ],
+    own: true,
+    draftReview: null,
+    submitted: [],
     items: [
       { number: 131, title: "Redirect old /posts links to /blog", state: "open", pr: {} },
       { number: 128, title: "Serve blog posts under /blog and give slugify its own module", state: "open", pr: {} },
