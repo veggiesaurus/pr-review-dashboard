@@ -929,7 +929,7 @@ try {
     () => page.getByRole("button", { name: "Claude Review" }).getAttribute("class"),
     classes => !classes.includes("bg-primary "),
   );
-  await page.getByRole("button", { name: "Claude's review effort" }).click();
+  await page.getByRole("button", { name: "Review options" }).click();
   const efforts = await page.getByRole("menuitem").allInnerTexts();
   await check(
     "the menu joined to the review button offers low to xhigh, medium marked as the default",

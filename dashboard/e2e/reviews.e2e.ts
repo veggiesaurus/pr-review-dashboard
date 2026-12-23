@@ -5,17 +5,20 @@ import { expect, test } from "./fixtures";
 
 const ready = (page: Page) => page.getByRole("region", { name: "Before you mark it ready" });
 
+const efforts = (page: Page, name: string) => page.getByRole("group", { name: `${name}'s review effort` });
+
 async function atEffort(page: Page, name: string, effort: string) {
-  await ready(page)
-    .getByRole("button", { name: `${name}'s review effort` })
-    .click();
-  await page.getByRole("menuitem", { name: effort, exact: false }).first().click();
+  await ready(page).getByRole("button", { name: "Review options" }).click();
+  await efforts(page, name).getByRole("menuitem", { name: effort }).first().click();
 }
 
 test("Claude and Gemini review side by side, each in its own block, and the session hears of neither", async ({ page, session }) => {
   const listener = await session.listen();
   await ready(page).getByRole("button", { name: "Claude Review" }).click();
-  await ready(page).getByRole("button", { name: "Gemini Review" }).click();
+  // Claude at work holds its own part of the menu, not Gemini's.
+  await ready(page).getByRole("button", { name: "Review options" }).click();
+  await expect(efforts(page, "Claude").getByRole("menuitem", { name: "medium" })).toBeDisabled();
+  await efforts(page, "Gemini").getByRole("menuitem", { name: "medium" }).click();
   await expect(ready(page).getByText("Read: src/posts.ts")).toBeVisible();
   await expect(ready(page).getByText("read_file: src/posts.ts")).toBeVisible();
 

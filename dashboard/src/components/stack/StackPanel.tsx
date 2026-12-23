@@ -101,13 +101,10 @@ export function StackPanel() {
       </Summary>
       <div className="mt-3 grid gap-3">
         {review.layers.length > 1 && (
-          // One review of every layer, with code-review's --stack; each layer's ready check shows its share of the findings.
+          // One review of every layer; each layer's ready check shows its share of the findings.
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
             <p className="text-muted-foreground text-sm">Every layer can be reviewed in one run, each finding on the layer it's about.</p>
-            <span className="flex flex-wrap items-center gap-2">
-              <ReviewButton by="gemini" />
-              <ReviewButton />
-            </span>
+            <ReviewButton />
           </div>
         )}
         <div className={cn("grid items-start gap-3", issues.length > 0 && "min-[861px]:grid-cols-[minmax(0,6fr)_minmax(0,5fr)]")}>
