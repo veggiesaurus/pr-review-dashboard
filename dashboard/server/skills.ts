@@ -94,6 +94,40 @@ const json = (path: string) => {
   }
 };
 
+type Install = { installPath: string };
+
+// Where each plugin installed for `repo` is, by the key settings enable it with.
+function installs(claudeDir: string, repo: string): [string, Install][] {
+  const installed = (json(join(claudeDir, "plugins", "installed_plugins.json"))?.plugins ?? {}) as Record<string, unknown>;
+  return Object.entries(installed).flatMap(([key, entries]): [string, Install][] => {
+    // A project or local install belongs to its own repo.
+    const install = (Array.isArray(entries) ? entries : []).find(
+      e => e?.installPath && (e.scope === "user" || resolve(e.projectPath ?? "") === resolve(repo)),
+    );
+    return install && NAME.test(key.split("@")[0] ?? "") ? [[key, install]] : [];
+  });
+}
+
+export type SkillFolder = { name: string; plugin?: string; dir: string };
+
+// The folders of the user's own skills and of their plugins'. The repo's are left out: they are whatever its checkout
+// has, which can be a pull request's.
+export function skillFolders(claudeDir: string, repo: string): SkillFolder[] {
+  const under = (base: string, plugin?: string) =>
+    dirs(join(base, "skills")).flatMap(entry => {
+      const dir = join(base, "skills", entry);
+      const { name = entry } = frontmatter(join(dir, "SKILL.md"));
+      return existsSync(join(dir, "SKILL.md")) && NAME.test(name) && !name.startsWith(".") ? [{ name, plugin, dir }] : [];
+    });
+  const enabled = (json(join(claudeDir, "settings.json"))?.enabledPlugins ?? {}) as Record<string, unknown>;
+  return [
+    ...under(claudeDir),
+    ...installs(claudeDir, repo)
+      .filter(([key]) => enabled[key] !== false)
+      .flatMap(([key, { installPath }]) => under(installPath, key.split("@")[0])),
+  ];
+}
+
 // The skills Claude Code reads from disk for a session in `repo`: the user's, the repo's, and each enabled plugin's,
 // a plugin's named plugin:skill. Built-in skills and those from a claude.ai account aren't on disk; the session posts those.
 export function diskSkills(claudeDir: string, repo: string): Skill[] {
@@ -105,18 +139,10 @@ export function diskSkills(claudeDir: string, repo: string): Skill[] {
   ]) {
     Object.assign(enabled, json(settings)?.enabledPlugins ?? {});
   }
-  const installed = (json(join(claudeDir, "plugins", "installed_plugins.json"))?.plugins ?? {}) as Record<string, unknown>;
-  const plugins = Object.entries(installed).flatMap(([key, entries]) => {
-    const name = key.split("@")[0] ?? "";
-    // A project or local install belongs to its own repo.
-    const install = (Array.isArray(entries) ? entries : []).find(
-      e => e?.installPath && (e.scope === "user" || resolve(e.projectPath ?? "") === resolve(repo)),
-    );
-    if (enabled[key] !== true || !install || !NAME.test(name)) {
-      return [];
-    }
-    const manifest = json(join(install.installPath, ".claude-plugin", "plugin.json")) ?? {};
-    return inside(install.installPath, `${name}:`, manifest);
-  });
+  const plugins = installs(claudeDir, repo).flatMap(([key, { installPath }]) =>
+    enabled[key] === true
+      ? inside(installPath, `${key.split("@")[0]}:`, json(join(installPath, ".claude-plugin", "plugin.json")) ?? {})
+      : [],
+  );
   return [...inside(claudeDir, ""), ...inside(join(repo, ".claude"), ""), ...plugins];
 }
