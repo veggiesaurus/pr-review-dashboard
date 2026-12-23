@@ -30,12 +30,14 @@ function git(cwd: string, ...args: string[]) {
 }
 
 // A clone with a pull request's two commits, one that carries a hook for agy and a link out of the checkout.
-function clone() {
-  const repo = temp("prg-clone-");
+function clone(rules = "Slugs matter most.\n") {
+  // In a folder of its own, since a clone beside it can be one a skill reads.
+  const repo = join(temp("prg-clone-"), "shop");
+  mkdirSync(repo);
   git(repo, "init", "-q", "-b", "main");
   mkdirSync(join(repo, "src"));
   writeFileSync(join(repo, "src", "slug.ts"), "export function slug(title: string) {\n  return title.toLowerCase();\n}\n");
-  writeFileSync(join(repo, "REVIEW.md"), "Slugs matter most.\n");
+  writeFileSync(join(repo, "REVIEW.md"), rules);
   git(repo, "add", ".");
   git(repo, "commit", "-qm", "adds slugs");
   const mergeBase = git(repo, "rev-parse", "HEAD");
@@ -72,14 +74,16 @@ function fake(body: string) {
   writeFileSync(
     path,
     `#!/usr/bin/env bun
-import { existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const args = process.argv.slice(2);
 const context = args[args.indexOf("--add-dir") + 1];
 const input = await Bun.stdin.text();
 writeFileSync(${JSON.stringify(seen)}, JSON.stringify({
   args, input, cwd: process.cwd(), tree: readdirSync(".").sort(), link: existsSync("hosts") && lstatSync("hosts").isSymbolicLink(),
-  context: Object.fromEntries(readdirSync(context).map(f => [f, readFileSync(join(context, f), "utf8")])),
+  context: Object.fromEntries(
+    readdirSync(context, { recursive: true }).filter(f => statSync(join(context, f)).isFile()).map(f => [f, readFileSync(join(context, f), "utf8")]),
+  ),
   env: Object.keys(process.env),
 }));
 const say = event => console.log(JSON.stringify(event));
@@ -95,8 +99,18 @@ say({ type: "result", subtype: "success", is_error: false, result: "", structure
 const SAYS_GEMINI = `say({ event: "init", init: {} });
 say({ event: "result", result: { status: "SUCCESS", response: "", structured_output: ${JSON.stringify(report)} } });`;
 
-function start(options: { claude?: string; gemini?: string; limitMs?: number; headSha?: string; stacked?: boolean } = {}) {
-  const { repo, mergeBase, headSha } = clone();
+type Start = {
+  claude?: string;
+  gemini?: string;
+  limitMs?: number;
+  headSha?: string;
+  stacked?: boolean;
+  rules?: string;
+  claudeDir?: string;
+};
+
+function start(options: Start = {}) {
+  const { repo, mergeBase, headSha } = clone(options.rules);
   const raw = {
     ...rawReview,
     meta: { ...rawReview.meta, mergeBase, headSha: options.headSha ?? headSha, commits: ["abc1234 trims titles"] },
@@ -119,6 +133,7 @@ function start(options: { claude?: string; gemini?: string; limitMs?: number; he
         }
       : raw,
     repo,
+    claudeDir: options.claudeDir,
     limitMs: options.limitMs,
     which: name => (name === "claude" ? options.claude : options.gemini) ?? null,
   });
@@ -171,6 +186,52 @@ describe("a review in the background", () => {
       expect(args[args.indexOf(flag) + 1]).toMatch(/\/context\/REVIEW\.md is this repository's REVIEW\.md/);
     }
     expect(kit.answer(request.id)?.text).toBe("One to act on.");
+  });
+
+  test("either reviewer gets the skills REVIEW.md names, from the user's own, and the clone one of them reads", async () => {
+    const claude = fake(SAYS_CLAUDE);
+    const gemini = fake(SAYS_GEMINI);
+    const claudeDir = temp("prg-claude-");
+    const plugin = join(claudeDir, "plugins", "cache", "acme-skills");
+    for (const name of ["web-review", "shop-context", "unnamed"]) {
+      mkdirSync(join(plugin, "skills", name), { recursive: true });
+      writeFileSync(join(plugin, "skills", name, "SKILL.md"), `---\nname: ${name}\n---\nHow to ${name}.\n`);
+    }
+    const plugins = { "acme-skills@acme": [{ scope: "user", installPath: plugin }] };
+    writeFileSync(join(claudeDir, "plugins", "installed_plugins.json"), JSON.stringify({ plugins }));
+    const rules = "Load `web-review`, `acme-skills:shop-context` and `not-installed`. Run `git log`.\n";
+    const kit = start({ claude: claude.path, gemini: gemini.path, claudeDir, rules });
+    // The clone's default branch is what counts, not what is checked out in it.
+    const beside = join(kit.repo, "..", "shop-context");
+    mkdirSync(beside);
+    git(beside, "init", "-q", "-b", "main");
+    writeFileSync(join(beside, "rules.md"), "R1: a slug is never empty.\n");
+    git(beside, "add", ".");
+    git(beside, "commit", "-qm", "rules");
+    git(beside, "update-ref", "refs/remotes/origin/main", "HEAD");
+    git(beside, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    writeFileSync(join(beside, "rules.md"), "R1: out of date.\n");
+
+    await kit.ask({ layer: 12, effort: "low" });
+    await kit.over();
+    await kit.ask({ layer: 12, effort: "low", by: "gemini" });
+    await kit.over();
+    const { args } = claude.seen();
+    const told = [args[args.indexOf("--append-system-prompt") + 1], args[args.indexOf("--json-schema") + 1], gemini.seen().input];
+    for (const text of told) {
+      expect(text).toMatch(/web-review is \S+\/context\/skills\/web-review\/SKILL\.md/);
+      expect(text).toMatch(/shop-context is \S+\/context\/skills\/shop-context\/SKILL\.md/);
+      expect(text).toMatch(
+        /shop-context reads a repository of its own: a copy of its default branch is in \S+\/context\/repos\/shop-context,/,
+      );
+      expect(text).not.toContain("web-review reads a repository");
+    }
+    for (const { context } of [claude.seen(), gemini.seen()]) {
+      expect(context["skills/web-review/SKILL.md"]).toContain("How to web-review.");
+      expect(context["skills/unnamed/SKILL.md"]).toBeUndefined();
+      expect(context["repos/shop-context/rules.md"]).toBe("R1: a slug is never empty.\n");
+      expect(context["about.md"]).toContain("trims titles");
+    }
   });
 
   test("Gemini gets its own prompt, the diff and the default branch's rules, without the PR's hooks or links", async () => {
@@ -387,7 +448,7 @@ describe("the commands", () => {
       effort: "low",
       layers,
       context: "/c",
-      has: { known: false, rules: false },
+      has: { known: false, rules: null },
       model: "opus",
     });
     expect(cmd).toContain("--restricted");
@@ -400,7 +461,7 @@ describe("the commands", () => {
       effort: "low",
       layers: [...layers, ...layers],
       context: "/c",
-      has: { known: false, rules: false },
+      has: { known: false, rules: null },
     });
     expect(stack.cmd[2]).toContain(`low ${"c".repeat(40)}...${"a".repeat(40)}`);
   });
@@ -419,7 +480,7 @@ describe("the commands", () => {
   });
 
   test("the prompt names each layer's diff on a stack", () => {
-    const text = geminiText([...layers, ...layers], "/c", { known: true, rules: false });
+    const text = geminiText([...layers, ...layers], "/c", { known: true, rules: null });
     expect(text).toContain("`layer`: the number");
     expect(text).toContain("/c/12.diff");
     expect(text).not.toContain("REVIEW.md");
