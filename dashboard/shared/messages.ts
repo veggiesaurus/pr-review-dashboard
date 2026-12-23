@@ -296,6 +296,9 @@ const looseFinding = z.preprocess(
   }),
 );
 
+// The code-review skill can start a finding with what kind it is, as in "[review-md] …", for programs that sort by it.
+const CATEGORY = /^\[[a-z]+(?:-[a-z]+)*\]\s+/;
+
 // Null when it isn't a report at all; a finding that can't be read is left out and the rest are kept.
 export function fitReport(raw: unknown) {
   const report = loose.safeParse(raw).data;
@@ -309,7 +312,7 @@ export function fitReport(raw: unknown) {
     .map(f => ({
       ...f,
       file: f.file.trim().slice(0, 500),
-      summary: f.summary.trim().slice(0, 2000),
+      summary: f.summary.trim().replace(CATEGORY, "").slice(0, 2000),
       failure_scenario: f.failure_scenario.trim().slice(0, 4000),
       // Half a patch is worse than none.
       patch: f.patch && f.patch.length <= 3000 ? f.patch : undefined,
