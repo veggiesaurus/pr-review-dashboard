@@ -149,6 +149,9 @@ export type Message = {
     security?: boolean;
     // On a request: the server runs it in the background, so the session is never sent it.
     background?: boolean;
+    // On one of those: the server that took it, by its process, and the message that answered it.
+    pid?: number;
+    answer?: string;
     // On a finding: what Claude says of it, and the change it proposes.
     severity?: Severity;
     recommended?: boolean;
@@ -268,6 +271,7 @@ export const reviewReportSchema = z.object({
     z.object({
       file: z.string().describe("Path from the repository's root"),
       line: z.number().int().optional().describe("Line number in the new version of the file"),
+      code: z.string().optional().describe("The text of that line, copied exactly, which places the finding if the number is off"),
       layer: z.number().int().optional().describe("On a stack: the number of the pull request whose diff has the line"),
       summary: z.string().describe("The bug, in one sentence"),
       failure_scenario: z.string().describe("The input or state that triggers it, and what goes wrong"),
@@ -277,14 +281,27 @@ export const reviewReportSchema = z.object({
     }),
   ),
 });
-export type ReviewReport = z.infer<typeof reviewReportSchema>;
+export type ReviewReport = NonNullable<ReturnType<typeof fitReport>>;
 
-export function fitReport(raw: unknown): ReviewReport | null {
-  const report = reviewReportSchema.safeParse(raw).data;
+// A model writes null for what it leaves out, and a finding short of a field or two still says something.
+const loose = z.object({ summary: z.string().catch(""), findings: z.array(z.unknown()) });
+const looseFinding = z.preprocess(
+  raw => (raw && typeof raw === "object" ? Object.fromEntries(Object.entries(raw).filter(([, value]) => value !== null)) : raw),
+  reviewReportSchema.shape.findings.element.extend({
+    failure_scenario: z.string().default(""),
+    severity: z.enum(SEVERITIES).optional().catch(undefined),
+    recommended: z.boolean().default(false),
+  }),
+);
+
+// Null when it isn't a report at all; a finding that can't be read is left out and the rest are kept.
+export function fitReport(raw: unknown) {
+  const report = loose.safeParse(raw).data;
   if (!report) {
     return null;
   }
   const findings = report.findings
+    .flatMap(f => looseFinding.safeParse(f).data ?? [])
     .filter(f => f.file.trim() && f.summary.trim())
     .slice(0, 40)
     .map(f => ({

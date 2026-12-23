@@ -164,7 +164,9 @@ export function ReviewBlock({ layer, security = false, by = "claude" }: { layer:
   }
   // A review of the whole stack shows here with this PR's findings, and fixes them a layer at a time.
   const ofStack = request.root.review?.stack !== undefined;
-  const answer = request.replies.findLast(m => m.from === "claude");
+  // On one the server runs, the session may have said something too.
+  const { background, answer: answered } = request.root.review ?? {};
+  const answer = background ? request.replies.find(m => m.id === answered) : request.replies.findLast(m => m.from === "claude");
   const name = REVIEWER_NAME[by];
   // One that couldn't run, or was cancelled: its answer is why.
   const failed = answer !== undefined && request.root.state === "declined";
@@ -190,8 +192,7 @@ export function ReviewBlock({ layer, security = false, by = "claude" }: { layer:
           ) : (
             <p className={NOTE}>
               {security ? "Claude is running a security review of" : `${name} is reviewing`}{" "}
-              {ofStack ? "the whole stack" : "this pull request"}. Findings show here{" "}
-              {request.root.review?.background ? "when it's done" : "as they arrive"}.
+              {ofStack ? "the whole stack" : "this pull request"}. Findings show here {background ? "when it's done" : "as they arrive"}.
             </p>
           )}
           <RunningReview n={n} className="mt-1.5" />

@@ -287,7 +287,14 @@ export function runFrame(message: Message, scope: string, layer: LayerMeta, repo
 }
 
 const findingItem = (finding: Message) =>
-  clip([`${finding.id} ${about(finding)}`, indent(finding.text), ...patchOf(finding, "proposed patch")].join("\n"), ITEM_LIMIT);
+  clip(
+    [
+      `${finding.id}${finding.by ? ` (${reviewerName(finding)}'s)` : ""} ${about(finding)}`,
+      indent(finding.text),
+      ...patchOf(finding, "proposed patch"),
+    ].join("\n"),
+    ITEM_LIMIT,
+  );
 
 // Findings still open when the pull request gets a new head go back to the session to be looked at again.
 export function recheckFrames(findings: Message[], scope: string) {

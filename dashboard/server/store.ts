@@ -19,6 +19,7 @@ import {
   settled,
   type ThreadEvent,
 } from "../shared/messages";
+import type { Layer } from "../shared/payload";
 import {
   DISMISS_TEXT,
   type DismissReason,
@@ -38,7 +39,7 @@ import {
 import { prKey, TICK_PREFIX } from "../shared/ticks";
 import { awaitsTry, TRY_TEXT } from "../shared/tries";
 import { leftOpen } from "../shared/turn";
-import { findingAnchor, reanchor, resolveAnchor } from "./anchors";
+import { findingAnchor, quotedLine, reanchor, resolveAnchor } from "./anchors";
 import { openDb } from "./db";
 import {
   branchRule,
@@ -96,6 +97,20 @@ export type StoreOptions = {
 
 // Who does a review the user asks for, and whether the server runs it rather than the session.
 export type ReviewRunner = { by?: Reviewer; background?: boolean };
+
+const BACKGROUND = { background: true, pid: process.pid };
+
+// One the server ran that failed, or was cancelled, read nothing.
+const cameToNothing = ({ review, state }: Message) => review?.background === true && state === "declined";
+
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const reviewerOf = (message: Message): Reviewer => message.by ?? "claude";
 
@@ -335,7 +350,7 @@ export class Store {
       status: run.background ? "delivered" : "sent",
       state: run.background ? "working" : "open",
       resolved: false,
-      review: { n: (last?.n ?? 0) + 1, effort, sigs, ...(run.background && { background: true }) },
+      review: { n: (last?.n ?? 0) + 1, effort, sigs, ...(run.background && BACKGROUND) },
       at: new Date().toISOString(),
     });
     if (!run.background) {
@@ -345,8 +360,8 @@ export class Store {
     return message;
   }
 
-  // The user asks for a review of the whole stack in one run. The request is about no
-  // layer in particular; each finding goes on the layer whose line it is about.
+  // The user asks for a review of the whole stack in one run. The request is about no layer in particular; each finding
+  // goes on the layer whose line it is about.
   requestStackReview(effort: ReviewEffort, run: ReviewRunner = {}): Message | null {
     const { stack, layers } = this.review.response;
     const anchor = resolveAnchor(this.review, { kind: "general" });
@@ -369,7 +384,7 @@ export class Store {
         effort,
         sigs,
         stack: layers.map(layer => layer.id),
-        ...(run.background && { background: true }),
+        ...(run.background && BACKGROUND),
       },
       at: new Date().toISOString(),
     });
@@ -462,14 +477,36 @@ export class Store {
   }
 
   // What a review the server ran came back with: its findings, then its word on them as the answer to the request.
-  finishReview(request: Message, { summary, findings }: ReviewReport) {
-    this.addFindings(request.review?.n ?? 0, findings);
-    this.answerReview(request, "answered", summary || (findings.length ? "The findings are below." : "Nothing to report."));
+  // layers are the ones it read, as they were then. A rebuild since is made up for: the findings are found again by the
+  // code they quote, and go to the session to be checked at the new head, as any open finding did at the rebuild.
+  finishReview(request: Message, { summary, findings }: ReviewReport, layers: Layer[]) {
+    const read = new Map(layers.map(layer => [layer.id, layer.meta.headSha]));
+    const moved = layers.some(layer => this.review.layer(layer.id)?.meta.headSha !== layer.meta.headSha);
+    const placed = findings.map(({ code, line, ...finding }) => {
+      const layer = this.layerForFinding([...read.keys()], finding, line);
+      const quoted = code && line ? quotedLine(this.review, layer, finding.file, code, line) : undefined;
+      return { ...finding, layer, line: quoted ?? (moved || layer !== layers.at(-1)?.id ? undefined : line) };
+    });
+    const threads = this.addFindings(request.review?.n ?? 0, placed) ?? [];
+    for (const { anchor, review } of threads) {
+      if (review) {
+        review.seen = read.get(this.layerOf(anchor)?.id ?? -1);
+      }
+    }
+    const gone = findings.length - threads.length;
+    const lost =
+      gone > 0 ? `${gone} more can't be shown: the pull request ${gone === 1 ? "it is" : "they are"} on has left this review.` : "";
+    const word = summary || (findings.length ? "The findings are below." : "Nothing to report.");
+    this.answerReview(request, "answered", [word, lost].filter(Boolean).join("\n\n"));
+    if (moved) {
+      this.recheck();
+    }
   }
 
   // The server can't run this one after all, so the session is asked, as it is for a review it was always going to do.
   handOver(request: Message) {
     delete request.review?.background;
+    delete request.review?.pid;
     request.status = "sent";
     this.setState(request, "open");
     this.deliver([this.reviewFrameFor(request)], [request.id]);
@@ -483,7 +520,7 @@ export class Store {
 
   private answerReview(request: Message, state: "answered" | "declined", text: string) {
     this.setState(request, state);
-    this.insert(
+    const answer = this.insert(
       {
         from: "claude",
         ...(request.by && { by: request.by }),
@@ -498,6 +535,7 @@ export class Store {
       },
       request,
     );
+    request.review = { n: 0, ...request.review, answer: answer.id };
     this.notify("messages");
   }
 
@@ -629,7 +667,9 @@ export class Store {
 
   // Whether a review was asked for on this PR, so there was one to miss what people flagged on it.
   private reviewedLayer(layerId: number) {
-    return this.messages.some(m => m.review && m.from === "user" && !m.replyTo && this.layerOf(m.anchor)?.id === layerId);
+    return this.messages.some(
+      m => m.review && m.from === "user" && !m.replyTo && !cameToNothing(m) && this.layerOf(m.anchor)?.id === layerId,
+    );
   }
 
   // The user says a review missed what a thread of the page's flags on the code.
@@ -750,8 +790,7 @@ export class Store {
           m.review.n < n &&
           Boolean(m.review.security) === security &&
           reviewerOf(m) === reviewerOf(request) &&
-          // One the server ran that failed read nothing.
-          !(m.review.background && m.state === "declined") &&
+          !cameToNothing(m) &&
           (m.review.stack?.includes(layer) || this.layerOf(m.anchor)?.id === layer)
             ? (m.review.sigs ?? [])
             : [],
@@ -800,7 +839,7 @@ export class Store {
 
   // The layer a finding goes on: the one it names, when the review covered it; else, top first, one whose diff has
   // the line, then one that changes the file; else the top layer, where it shows on the PR as a whole.
-  private layerForFinding(covered: number[], finding: Finding, line?: number): number {
+  private layerForFinding(covered: number[], finding: Pick<Finding, "file" | "layer">, line?: number): number {
     const named = Number.parseInt(String(finding.layer ?? "").replace(/^#/, ""), 10);
     if (covered.includes(named)) {
       return named;
@@ -968,20 +1007,15 @@ export class Store {
     }
   }
 
-  // A review the server took on and hasn't answered. Its thread can go on with the session after that.
-  private unfinished(message: Message) {
-    return (
-      message.from === "user" &&
-      message.review?.background === true &&
-      !message.resolved &&
-      !this.messages.some(m => m.replyTo === message.id && m.from === "claude")
-    );
+  // A review the server took on and hasn't answered. The session may have said something on its thread meanwhile.
+  private unfinished({ from, review }: Message) {
+    return from === "user" && review?.background === true && review.answer === undefined;
   }
 
   // A follow-up on a review the server ran is on something the session never saw, so its frame quotes the answer.
   private ranFor(message: Message) {
     const request = message.replyTo ? this.find(message.replyTo) : undefined;
-    const answer = request?.review?.background && this.messages.find(m => m.replyTo === request.id && m.from === "claude");
+    const answer = request?.review?.answer ? this.find(request.review.answer) : undefined;
     return answer ? { by: reviewerName(answer), text: answer.text } : undefined;
   }
 
@@ -1325,8 +1359,9 @@ export class Store {
       }
     }
     this.reoffer();
-    // A review the server was running went with the server that ran it.
-    for (const request of this.messages.filter(m => this.unfinished(m))) {
+    // A review the server was running went with the server that ran it, unless that is another dashboard, still up, that
+    // shares the database.
+    for (const request of this.messages.filter(m => this.unfinished(m) && !alive(m.review?.pid ?? 0))) {
       this.failReview(request, `The dashboard stopped before ${reviewerName(request)} finished. Ask again to run it.`);
     }
   }

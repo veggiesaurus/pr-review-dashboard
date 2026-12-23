@@ -8,7 +8,7 @@ import type { Layer } from "../shared/payload";
 import { REVIEWER_NAME, type ReviewEffort, type Reviewer, type ReviewersInfo, type ReviewRun } from "../shared/reviews";
 import type { Runner } from "./comments";
 import { childEnv, parseJson, run } from "./exec";
-import { brief, flat } from "./format";
+import { brief } from "./format";
 import type { Store } from "./store";
 
 const geminiPrompt = readFileSync(join(import.meta.dirname, "prompts", "gemini-review.md"), "utf8");
@@ -73,11 +73,11 @@ const KNOWN_RULE = (path: string) =>
 function reportSchema(layers: Layer[], known?: string) {
   const { findings } = reviewReportSchema.shape;
   const about = ["Every finding of the review, most severe first; empty when there are none.", ...(known ? [KNOWN_RULE(known)] : [])];
-  const stack = layers.map(l => `${l.id} (${flat(l.meta.head)} at ${l.meta.headSha.slice(0, 12)})`).join(", ");
+  const stack = layers.map(l => `${l.id} (git diff ${l.meta.mergeBase.slice(0, 12)}...${l.meta.headSha.slice(0, 12)})`).join(", ");
   const item =
     layers.length > 1
       ? findings.element.extend({
-          layer: z.number().int().describe(`The number of the pull request whose diff has the line, one of, bottom first: ${stack}`),
+          layer: z.number().int().describe(`The pull request whose own diff brings the problem in, by number. Bottom first: ${stack}`),
         })
       : findings.element.omit({ layer: true });
   const schema = reviewReportSchema.extend({ findings: z.array(item).describe(about.join(" ")) });
@@ -87,7 +87,7 @@ function reportSchema(layers: Layer[], known?: string) {
 const claudeRules = (known?: string) =>
   [
     "This run answers a review page, not a person at a terminal. Change nothing, and post nothing to GitHub.",
-    "Bash runs git's plain reading commands (git diff, git show, git log, git grep, git blame) and little else. A number joined to a flag, as in -U12 or -A9, braces and pipes into other tools are refused: read the file instead.",
+    "Bash runs git's plain reading commands (git diff, git show, git log, git grep, git blame) and little else. A number joined to a flag, as in -U12 or -A9, --word-diff, braces, and pipes into grep, cut or sed are often refused: read the file instead.",
     ...(known ? [KNOWN_RULE(known)] : []),
   ].join("\n");
 
@@ -102,10 +102,11 @@ function claudeModel(claudeDir?: string) {
 type ClaudeRun = { claude: string; effort: ReviewEffort; layers: Layer[]; context: string; known: boolean; model?: string };
 
 export function claudeCommand({ claude, effort, layers, context, known, model }: ClaudeRun): Command {
-  const meta = layers[0]?.meta;
   const knownAt = known ? join(context, "known.md") : undefined;
-  // The commits the page shows rather than the PR's URL, whose head can have moved on since. A target turns --stack off.
-  const target = layers.length > 1 ? "--stack" : `${meta?.mergeBase}...${meta?.headSha}`;
+  // The commits the page shows rather than the PR's URL, whose head can have moved on since. A stack is one range too,
+  // from under its bottom layer to its top, and the schema has each finding name its layer: the skill's own --stack
+  // finds no stack without the folder's settings, which this run doesn't load.
+  const target = `${layers[0]?.meta.mergeBase}...${layers.at(-1)?.meta.headSha}`;
   return {
     cmd: [
       claude,
@@ -289,7 +290,18 @@ export function readGemini(line: string, tree: string): Seen {
   return tool?.name ? { step: stepText(tool.name, tool.parameters ?? {}, tree) } : {};
 }
 
-type Job = ReviewRun & { request: Message; root?: string; branch?: string; stop: () => void; stopped?: "cancelled" | "timeout" };
+const removal = (root: string) => ["git", "worktree", "remove", "--force", join(root, "tree")];
+
+// The system clears its temporary folder by itself, so one that won't go is only worth a line in the log.
+function dropFolder(root: string) {
+  try {
+    rmSync(root, { recursive: true, force: true });
+  } catch (error) {
+    console.warn(`couldn't remove ${root}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+type Job = ReviewRun & { request: Message; root?: string; stop: () => void; stopped?: "cancelled" | "timeout" };
 type Options = {
   store: Store;
   repo: string;
@@ -357,11 +369,9 @@ export class Reviewers {
   shutdown() {
     for (const job of this.jobs.values()) {
       job.stop();
-      for (const cmd of this.tidying(job)) {
-        Bun.spawnSync(cmd, { cwd: this.options.repo, env: childEnv(), stdout: "ignore", stderr: "ignore" });
-      }
       if (job.root) {
-        rmSync(job.root, { recursive: true, force: true });
+        Bun.spawnSync(removal(job.root), { cwd: this.options.repo, env: childEnv(), stdout: "ignore", stderr: "ignore" });
+        dropFolder(job.root);
       }
     }
   }
@@ -381,28 +391,16 @@ export class Reviewers {
     if (!job.root || !layers.every(layer => SHA.test(layer.meta.headSha) && SHA.test(layer.meta.mergeBase))) {
       return "the review doesn't say which commits it covers";
     }
-    if ((await this.git(["cat-file", "-e", `${head}^{commit}`])).code !== 0) {
-      const fetched = await this.git(["fetch", "--quiet", "origin", head]);
-      if (fetched.code !== 0) {
-        return `the clone doesn't have ${head.slice(0, 12)}, and fetching it failed: ${oneLine(fetched.stderr)}`;
+    for (const sha of new Set(layers.flatMap(({ meta }) => [meta.headSha, meta.mergeBase]))) {
+      if ((await this.git(["cat-file", "-e", `${sha}^{commit}`])).code !== 0) {
+        const fetched = await this.git(["fetch", "--quiet", "origin", sha]);
+        if (fetched.code !== 0) {
+          return `the clone doesn't have ${sha.slice(0, 12)}, and fetching it failed: ${oneLine(fetched.stderr)}`;
+        }
       }
     }
-    // --stack looks for the branches beneath the one checked out, so a stack needs a branch of its own.
-    const stacked = job.by === "claude" && layers.length > 1;
-    if (stacked) {
-      await this.git(["fetch", "--quiet", "origin"]);
-    }
-    job.branch = stacked ? `prg-stack-review-${job.n}` : undefined;
     const quiet = ["-c", "core.hooksPath=/dev/null", ...(job.by === "gemini" ? ["-c", "core.symlinks=false"] : [])];
-    const added = await this.git([
-      ...quiet,
-      "worktree",
-      "add",
-      "--quiet",
-      ...(job.branch ? ["-B", job.branch] : ["--detach"]),
-      join(job.root, "tree"),
-      head,
-    ]);
+    const added = await this.git([...quiet, "worktree", "add", "--quiet", "--detach", join(job.root, "tree"), head]);
     return added.code === 0 ? null : oneLine(added.stderr) || "git couldn't check the head out";
   }
 
@@ -440,7 +438,7 @@ export class Reviewers {
     const { done, stderr } = await this.watch(job, command, tree);
     const report = done && done.error === undefined ? fitReport(done.report) : null;
     if (report) {
-      return store.finishReview(request, report);
+      return store.finishReview(request, report, layers);
     }
     if (job.stopped) {
       return this.stopped(job);
@@ -502,10 +500,20 @@ export class Reviewers {
       stdin: input === undefined ? "ignore" : new Blob([input]),
       stdout: "pipe",
       stderr: "pipe",
+      // A process group of its own, so stopping it takes whatever it has started along: one of those left holding the
+      // output open would keep the review running here.
+      detached: true,
     });
+    const kill = (signal: "SIGTERM" | "SIGKILL") => {
+      try {
+        process.kill(-proc.pid, signal);
+      } catch {
+        // All of it has gone already.
+      }
+    };
     job.stop = () => {
-      proc.kill();
-      setTimeout(() => proc.kill("SIGKILL"), 5000).unref();
+      kill("SIGTERM");
+      setTimeout(() => kill("SIGKILL"), 5000).unref();
     };
     this.step(job, "Starting");
     const stderr = new Response(proc.stderr).text();
@@ -539,19 +547,10 @@ export class Reviewers {
     }
   }
 
-  private tidying(job: Job) {
-    return [
-      ...(job.root ? [["git", "worktree", "remove", "--force", join(job.root, "tree")]] : []),
-      ...(job.branch ? [["git", "branch", "-D", job.branch]] : []),
-    ];
-  }
-
   private async tidy(job: Job) {
-    for (const cmd of this.tidying(job)) {
-      await this.runner(cmd, this.options.repo, 60_000);
-    }
     if (job.root) {
-      rmSync(job.root, { recursive: true, force: true });
+      await this.runner(removal(job.root), this.options.repo, 60_000);
+      dropFolder(job.root);
     }
   }
 }

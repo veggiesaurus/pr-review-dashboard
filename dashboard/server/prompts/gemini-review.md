@@ -43,7 +43,8 @@ A few findings you are sure of are worth more than a long list. No findings is a
 
 - `file`: the path from the repository's root, as the diff has it.
 - `line`: the line in the new version of the file where the bug is, counted from the hunk's `@@ … +start` header or read from the file itself. Prefer a line the diff added. For a bug outside the diff, give the changed line that causes it and name the other place in the text.
-  {LAYER}- `summary`: the bug in one plain sentence, what is wrong rather than what to do.
+  - `code`: the text of that line, copied exactly, so the finding can be placed if the number is off.
+    {LAYER}- `summary`: the bug in one plain sentence, what is wrong rather than what to do.
 - `failure_scenario`: the input or state, the steps, and what goes wrong, so the author can check it without asking you.
 - `severity`: `high` for wrong behaviour users will meet, data loss or a security hole; `medium` for a real bug on a narrower path; `low` for something minor but true.
 - `recommended`: true when the author should fix it before merging.

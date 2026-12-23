@@ -7,7 +7,7 @@ import { claudeCommand, claudeReader, dropAgentFolders, geminiCommand, geminiTex
 import { Store } from "../server/store";
 import { fitReport, type Message } from "../shared/messages";
 import type { ReviewersInfo } from "../shared/reviews";
-import { rawReview, setup } from "./helpers";
+import { addedLine, loaded, rawReview, setup } from "./helpers";
 
 const dirs: string[] = [];
 const temp = (name: string) => {
@@ -81,7 +81,6 @@ writeFileSync(${JSON.stringify(seen)}, JSON.stringify({
   args, input, cwd: process.cwd(), tree: readdirSync(".").sort(), link: existsSync("hosts") && lstatSync("hosts").isSymbolicLink(),
   context: Object.fromEntries(readdirSync(context).map(f => [f, readFileSync(join(context, f), "utf8")])),
   env: Object.keys(process.env),
-  branch: Bun.spawnSync(["git", "branch", "--show-current"]).stdout.toString().trim(),
 }));
 const say = event => console.log(JSON.stringify(event));
 ${body}
@@ -130,9 +129,8 @@ function start(options: { claude?: string; gemini?: string; limitMs?: number; he
       await Bun.sleep(25);
     }
     expect(kit.reviewers.busy).toBe(false);
-    // The clone is left as it was: one worktree, no branch of ours.
+    // The clone is left as it was, with one worktree.
     expect(git(repo, "worktree", "list").split("\n")).toHaveLength(1);
-    expect(git(repo, "branch", "--list", "prg-*")).toBe("");
   };
   const answer = (id: string) => kit.store.messages.find(m => m.replyTo === id);
   return { ...kit, repo, ask, running, over, answer };
@@ -209,18 +207,29 @@ await Bun.sleep(60_000);`);
     expect(kit.store.messages.filter(m => m.from === "claude" && m.review)).toHaveLength(1);
   });
 
-  test("a stack is one run: Claude's on a branch of its own that goes afterwards, Gemini's with a diff for each layer", async () => {
-    const claude = fake(`${SAYS_CLAUDE.replace('"line":2', '"line":2,"layer":11')}`);
+  test("a stack is one run over every layer's change, and each finding is placed by the line it quotes", async () => {
+    // Counted in the top layer's checkout, where the line sits lower down than in the layer it is about.
+    const far = { ...finding, layer: 11, line: 40, code: "return title.trim().toLowerCase();" };
+    const claude = fake(`say({ type: "result", structured_output: ${JSON.stringify({ summary: "One.", findings: [far] })} });`);
     const gemini = fake(SAYS_GEMINI);
     const kit = start({ claude: claude.path, gemini: gemini.path, stacked: true });
     await kit.ask({ stack: true, effort: "low" });
     await kit.over();
-    expect(claude.seen().args[1]).toContain("low --stack");
-    expect(claude.seen().branch).toBe("prg-stack-review-1");
-    expect(kit.store.messages.find(m => m.from === "claude" && m.review)?.anchor).toMatchObject({ layer: 11 });
+    expect(claude.seen().args[1]).toMatch(/low [0-9a-f]{40}\.\.\.[0-9a-f]{40}/);
+    expect(claude.seen().args.join(" ")).toContain("Bottom first: 11 (git diff ");
+    expect(kit.store.messages.find(m => m.from === "claude" && m.review)?.anchor).toMatchObject({ kind: "line", layer: 11, line: 2 });
     await kit.ask({ stack: true, effort: "low", by: "gemini" });
     await kit.over();
     expect(Object.keys(gemini.seen().context).sort()).toEqual(["11.diff", "12.diff", "REVIEW.md", "about.md"]);
+  });
+
+  test("stopping it takes along what it started, which could hold its output open", async () => {
+    const claude = fake('Bun.spawn(["sleep", "60"], { stdout: "inherit", stderr: "inherit" });\nawait Bun.sleep(60_000);');
+    const kit = start({ claude: claude.path, limitMs: 1500 });
+    const request = await kit.ask({ layer: 12, effort: "low" });
+    await kit.over();
+    expect(claude.started()).toBe(true);
+    expect(kit.answer(request.id)?.text).toContain("was stopped");
   });
 
   test("a failure says why, and can be asked again", async () => {
@@ -270,22 +279,74 @@ await Bun.sleep(60_000);`);
   });
 });
 
-test("a restart ends a review it cut off, and leaves alone one the session has taken up since", () => {
-  const { store } = setup();
-  const again = () => new Store(store["review"], { db: store["db"] });
-  const request = store.requestReview(12, "low", { by: "gemini", background: true });
-  const cut = again().messages;
-  expect(cut.find(m => m.id === request?.id)?.state).toBe("declined");
-  expect(cut.find(m => m.replyTo === request?.id)?.text).toBe("The dashboard stopped before Gemini finished. Ask again to run it.");
+describe("what the store keeps of a background review", () => {
+  const gone = () => {
+    const proc = Bun.spawnSync(["true"]);
+    return proc.pid;
+  };
 
-  const done = store.requestReview(12, "low", { background: true });
-  store.finishReview(done as Message, { summary: "Nothing to act on.", findings: [] });
-  const frames: string[] = [];
-  store.addSessionSink(frame => frames.push(frame));
-  store.addUserMessage({ kind: "chat", text: "Did it look at the tests?", replyTo: done?.id }, null);
-  expect(frames.at(-1)).toContain("Claude's review ran in the background and answered: Nothing to act on.");
-  store.addReply({ replyTo: done?.id, state: "working" });
-  expect(again().messages.findLast(m => m.replyTo === done?.id && m.from === "claude")?.text).toBe("Nothing to act on.");
+  test("a restart ends a review it cut off, but not one another dashboard is still running", () => {
+    const { store } = setup();
+    const again = () => new Store(store["review"], { db: store["db"] }).messages;
+    const request = store.requestReview(12, "low", { by: "gemini", background: true }) as Message;
+    expect(again().find(m => m.id === request.id)?.state).toBe("working");
+    request.review = { n: 1, ...request.review, pid: gone() };
+    store["save"]();
+    const cut = again();
+    expect(cut.find(m => m.id === request.id)?.state).toBe("declined");
+    expect(cut.find(m => m.replyTo === request.id)?.text).toBe("The dashboard stopped before Gemini finished. Ask again to run it.");
+  });
+
+  test("the session's word on a running review isn't taken for its answer, and a follow-up quotes the real one", () => {
+    const { store } = setup();
+    const request = store.requestReview(12, "low", { background: true }) as Message;
+    const frames: string[] = [];
+    store.addSessionSink(frame => frames.push(frame));
+    store.addUserMessage({ kind: "chat", text: "How long will it take?", replyTo: request.id }, null);
+    expect(frames.at(-1)).not.toContain("ran in the background");
+    store.addReply({ replyTo: request.id, text: "I can't see that from here." });
+    store.addSessionSink(() => {});
+    expect(request.state).toBe("working");
+    store.finishReview(request, { summary: "Nothing to act on.", findings: [] }, store.briefFor(request).layers);
+    store.addUserMessage({ kind: "chat", text: "Did it look at the tests?", replyTo: request.id }, null);
+    expect(frames.at(-1)).toContain("Claude's review ran in the background and answered: Nothing to act on.");
+  });
+
+  test("findings that come in after a rebuild are found by their code, and go to the session to be checked", async () => {
+    const next = structuredClone(rawReview);
+    next.meta.headSha = "d".repeat(40);
+    const file = next.files[0] as (typeof next.files)[0];
+    file.newText.unshift("// slugs", "");
+    const hunk = file.hunks[0] as (typeof file.hunks)[0];
+    hunk.newStart = 3;
+    hunk.lines = hunk.lines.map(([sign = " ", before = null, after = null, text = ""]) => [
+      sign,
+      before,
+      after === null ? null : Number(after) + 2,
+      text,
+    ]);
+    const { store, review } = setup({ load: async () => loaded(next) });
+    const frames: string[] = [];
+    store.addSessionSink(frame => frames.push(frame));
+    const request = store.requestReview(12, "low", { by: "gemini", background: true }) as Message;
+    const { layers } = store.briefFor(request);
+    await review.reload();
+    const found = { ...finding, code: "  return title.trim().toLowerCase();", severity: "high" as const, patch: undefined };
+    store.finishReview(request, { summary: "One.", findings: [found] }, layers);
+    const thread = store.messages.find(m => m.from === "claude" && m.review);
+    expect(thread?.anchor).toMatchObject({ kind: "line", line: 4 });
+    expect(thread?.review?.seen).toBe("d".repeat(40));
+    expect(frames.at(-1)).toContain("re-check 1 review finding");
+    expect(frames.at(-1)).toContain("(Gemini's)");
+  });
+
+  test("one that failed can't have missed anything", () => {
+    const { store } = setup();
+    const request = store.requestReview(12, "low", { background: true }) as Message;
+    store.failReview(request, "Cancelled.");
+    const thread = store.addUserMessage({ kind: "chat", text: "Wrong", anchor: addedLine as never }, null);
+    expect(store.missThread(thread?.id ?? "")).toBe("no review");
+  });
 });
 
 describe("the commands", () => {
@@ -299,7 +360,7 @@ describe("the commands", () => {
     expect(cmd[2]).toContain(`low ${"c".repeat(40)}...${"a".repeat(40)}`);
     expect(cmd[cmd.indexOf("--model") + 1]).toBe("opus");
     const stack = claudeCommand({ claude: "claude", effort: "low", layers: [...layers, ...layers], context: "/c", known: false });
-    expect(stack.cmd[2]).toContain("low --stack");
+    expect(stack.cmd[2]).toContain(`low ${"c".repeat(40)}...${"a".repeat(40)}`);
   });
 
   test("Gemini's run denies writing, commands and the network", () => {
@@ -344,6 +405,10 @@ test("the streams are read for the step in hand and the end", () => {
 
 test("a report is cut to what the page takes", () => {
   expect(fitReport({ summary: "s" })).toBeNull();
+  // One that is short of something is kept, and one that says nothing is left out.
+  const mixed = fitReport({ summary: "s", findings: [{ file: "a.ts", line: null, summary: "Bug", patch: null }, { file: "b.ts" }, 3] });
+  expect(mixed?.findings).toHaveLength(1);
+  expect(mixed?.findings[0]).toMatchObject({ file: "a.ts", recommended: false });
   const long = fitReport({
     summary: " s ",
     findings: [...Array(50)].map(() => ({ ...finding, summary: "x".repeat(3000), patch: "y".repeat(4000) })),
