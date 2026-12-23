@@ -40,10 +40,14 @@ const FIX_FIELDS =
   'With "done", add "fix":{"file":"path from the repo\'s root","line":12} for the changed line that does it and ' +
   '"checks":[{"run":"the command","passed":true}] for what you ran to check it, each left out when there is none.';
 
+// Claude's words and what it asked under them, each question with its choices.
+const questionText = ({ text, ask = [] }: Message) => [text, ...ask.map(q => `${q.question} (${q.options.join(" / ")})`)].join("\n");
+
 // One frame is one notification in the session, so each carries the ids Claude needs to answer.
 // finding is the review finding a follow-up answers, quoted so the session needn't remember what it wrote.
 // branchRule, on a stack, says which branch a finding's fix belongs on.
 // ran is a review the server ran in the background, which the follow-up is on.
+// asked is the question of Claude's a follow-up answers, and the message its thread began with.
 export function chatFrame(
   message: Message,
   scope: string,
@@ -52,6 +56,7 @@ export function chatFrame(
   dir?: string,
   branchRule?: string,
   ran?: { by: string; text: string },
+  asked?: { root: Message; question: Message },
 ) {
   const follow = message.replyTo ? `, following up on ${message.replyTo}${reopened ? " (reopened)" : ""}` : "";
   const lines = [
@@ -64,6 +69,8 @@ export function chatFrame(
         ]
       : []),
     ...(ran ? [indent(`${ran.by}'s review ran in the background and answered: ${clip(ran.text, 1200)}`, "    ")] : []),
+    ...(asked?.root.from === "user" ? [indent(`the thread began: ${clip(typedText(asked.root.text), 1200)}`, "    ")] : []),
+    ...(asked ? [indent(`answering your question: ${clip(questionText(asked.question), 1200)}`, "    ")] : []),
     ...(finding && branchRule ? [branchRule] : []),
     ...shots(message, dir),
     indent(typedText(message.text)),

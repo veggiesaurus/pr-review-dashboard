@@ -40,10 +40,13 @@ export function standing({ review, state, anchor }: Finding): Standing {
   return anchor.outdated ? "outdated" : "open";
 }
 
-// A finding that can still be asked to be fixed: open, Claude not at work on it, and no ask of the user's waiting
-// on an answer. A reply of Claude's that settles nothing, as a re-check's is, leaves it so, as does a post left from when reviews could be shared.
-export const fixable = (finding: Finding, replies: Pick<Message, "from" | "kind">[]) =>
-  standing(finding) === "open" && finding.state === "open" && replies.findLast(m => m.kind !== "post")?.from !== "user";
+// A finding that can still be asked to be fixed: open, Claude not at work on it, and nothing on it waiting for an
+// answer, neither the user's ask nor a question of Claude's. A reply of Claude's that settles nothing, as a re-check's
+// is, leaves it so, as does a post left from when reviews could be shared.
+export function fixable(finding: Finding, replies: Pick<Message, "from" | "kind" | "ask">[]) {
+  const last = replies.findLast(m => m.kind !== "post");
+  return standing(finding) === "open" && finding.state === "open" && last?.from !== "user" && !last?.ask?.length;
+}
 
 // Why the user put a finding away. The first two are told to later reviews of the same repo, so they don't come back.
 export const DISMISS_REASONS = ["false-positive", "intentional", "later"] as const;

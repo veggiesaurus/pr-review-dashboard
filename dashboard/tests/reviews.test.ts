@@ -166,6 +166,23 @@ describe("a review asked for from the page", () => {
     expect((await session("/api/reviews/1/fix", { method: "POST" })).status).toBe(403);
   });
 
+  test("a finding with a question of Claude's waiting is left out of the recommended ones until it is answered", async () => {
+    const { frames, page, session, post } = await reviewed();
+    await page("/api/messages", post({ text: "Fix this.", replyTo: "m2" }));
+    await session("/api/replies", post({ replyTo: "m2", state: "working" }));
+    const ask = [{ question: "Keep the tab?", options: ["Yes", "No"] }];
+    await session("/api/replies", post({ replyTo: "m2", text: "This changes old titles.", ask }));
+    expect(await (await page("/api/reviews/1/fix", { method: "POST" })).json()).toEqual({ sent: 0 });
+
+    // The finding is quoted as it is on any follow-up, so its first message isn't said twice.
+    await page("/api/messages", post({ text: "No", replyTo: "m2" }));
+    expect(frames.at(-1)).toContain("    the finding: trim() drops a leading tab too");
+    expect(frames.at(-1)).toContain("    answering your question: This changes old titles.\n    Keep the tab? (Yes / No)");
+    expect(frames.at(-1)).not.toContain("the thread began");
+    await session("/api/replies", post({ replyTo: "m2", text: "Leaving it for now." }));
+    expect(await (await page("/api/reviews/1/fix", { method: "POST" })).json()).toEqual({ sent: 1 });
+  });
+
   test("a later review's finding on code an earlier review read is marked as missed before", async () => {
     const { review, page, session, post } = await reviewed();
     await review.reload();

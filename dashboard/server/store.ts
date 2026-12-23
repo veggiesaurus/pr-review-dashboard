@@ -324,6 +324,7 @@ export class Store {
           this.options.attachments,
           this.branchRuleFor([this.findingOf(message)]),
           this.ranFor(message),
+          this.askedBefore(message),
         ),
       ],
       [message.id],
@@ -989,6 +990,7 @@ export class Store {
             this.options.attachments,
             this.branchRuleFor([this.findingOf(ask)]),
             this.ranFor(ask),
+            this.askedBefore(ask),
           ),
     ];
   }
@@ -1019,6 +1021,15 @@ export class Store {
     const request = message.replyTo ? this.find(message.replyTo) : undefined;
     const answer = request?.review?.answer ? this.find(request.review.answer) : undefined;
     return answer ? { by: reviewerName(answer), text: answer.text } : undefined;
+  }
+
+  // What the user answers when Claude's last word before theirs was a question: the thread's first message and that
+  // question, quoted in the frame, since the session that asked may be gone and an answer can be one word.
+  private askedBefore(message: Message) {
+    const root = message.replyTo ? this.find(message.replyTo) : undefined;
+    const said = root ? this.repliesTo(root).filter(m => m.kind !== "post") : [];
+    const question = said[said.indexOf(message) - 1];
+    return root && question?.from === "claude" && question.ask?.length ? { root, question } : undefined;
   }
 
   // The review finding a follow-up is on, quoted in its frame.
@@ -1087,11 +1098,11 @@ export class Store {
     if (parent === null) {
       return null;
     }
-    // A step that was tried is answered however it went; how it went is on the message. A question hands the thread
-    // back to the user, so one the session was working on is open again until they answer.
-    const asked = reply.ask?.length && parent?.state === "working" ? "open" : undefined;
-    const given: NoteState | undefined = reply.state ?? (reply.tried && "answered") ?? asked;
-    const state = given ?? (reply.resolved === undefined ? undefined : reply.resolved ? "done" : "open");
+    // A step that was tried is answered however it went; how it went is on the message.
+    const given: NoteState | undefined = reply.state ?? (reply.tried && "answered");
+    const told = given ?? (reply.resolved === undefined ? undefined : reply.resolved ? "done" : "open");
+    // A question hands the thread back to the user, so one the session is working on is open again until they answer.
+    const state = reply.ask?.length && (told ?? parent?.state) === "working" ? "open" : told;
     const became = parent && state && parent.state !== state ? STATE_NOTES[state] : undefined;
     if (parent && state) {
       this.setState(parent, state);
