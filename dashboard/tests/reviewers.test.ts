@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { claudeCommand, dropAgentFolders, geminiCommand, geminiText, readClaude, readGemini } from "../server/reviewers";
+import { claudeCommand, claudeReader, dropAgentFolders, geminiCommand, geminiText, readGemini } from "../server/reviewers";
 import { Store } from "../server/store";
 import { fitReport, type Message } from "../shared/messages";
 import type { ReviewersInfo } from "../shared/reviews";
@@ -194,6 +194,21 @@ describe("a review in the background", () => {
     expect(known).toContain("dismissed these");
   });
 
+  test("the skill's own report is taken, and the run ended there, before it reviews again by itself", async () => {
+    const claude =
+      fake(`say({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "s1", name: "Skill", input: { skill: "code-review" } }] } });
+say({ type: "assistant", parent_tool_use_id: "s1", message: { content: [{ type: "tool_use", id: "o1", name: "StructuredOutput", input: { summary: "half" } }] } });
+say({ type: "user", parent_tool_use_id: "s1", message: { content: [{ type: "tool_result", tool_use_id: "o1", is_error: true }] } });
+say({ type: "assistant", parent_tool_use_id: "s1", message: { content: [{ type: "tool_use", id: "o2", name: "StructuredOutput", input: ${JSON.stringify(report)} }] } });
+say({ type: "user", parent_tool_use_id: "s1", message: { content: [{ type: "tool_result", tool_use_id: "o2" }] } });
+await Bun.sleep(60_000);`);
+    const kit = start({ claude: claude.path });
+    const request = await kit.ask({ layer: 12, effort: "low" });
+    await kit.over();
+    expect(kit.answer(request.id)?.text).toBe("One to act on.");
+    expect(kit.store.messages.filter(m => m.from === "claude" && m.review)).toHaveLength(1);
+  });
+
   test("a stack is one run: Claude's on a branch of its own that goes afterwards, Gemini's with a diff for each layer", async () => {
     const claude = fake(`${SAYS_CLAUDE.replace('"line":2', '"line":2,"layer":11')}`);
     const gemini = fake(SAYS_GEMINI);
@@ -288,7 +303,7 @@ describe("the commands", () => {
   });
 
   test("Gemini's run denies writing, commands and the network", () => {
-    const { cmd } = geminiCommand("agy", "high", "review", "/c");
+    const { cmd } = geminiCommand("agy", "high", layers, "review", "/c");
     const settings = JSON.parse(cmd[cmd.indexOf("--settings") + 1] ?? "");
     expect(settings.permissions.deny).toEqual(expect.arrayContaining(["write_file(*)", "command(*)", "read_url(*)", "mcp(*)"]));
     expect(settings.agentMode).toBe("");
@@ -316,12 +331,15 @@ test("agent folders go at any depth and in any case", () => {
 
 test("the streams are read for the step in hand and the end", () => {
   const call = { type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: "/t/src/a.ts" } }] } };
+  const readClaude = claudeReader();
   expect(readClaude(JSON.stringify(call), "/t").step).toBe("Read: src/a.ts");
   expect(readClaude(JSON.stringify({ type: "result", is_error: true, result: "Not logged in" }), "/t").done?.error).toBe("Not logged in");
   expect(readClaude("not json", "/t")).toEqual({});
-  const step = { event: "step_update", step_update: { tool_info: { name: "view_file", params: { AbsolutePath: "/t/src/a.ts" } } } };
-  expect(readGemini(JSON.stringify(step), "/t").step).toBe("view_file: src/a.ts");
+  const step = { event: "step_update", step_update: { tool_info: { name: "read_file", parameters: { Path: "/t/src/a.ts" } } } };
+  expect(readGemini(JSON.stringify(step), "/t").step).toBe("read_file: src/a.ts");
   expect(readGemini(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "" } }), "/t").done?.error).toBe("");
+  const refused = { status: "SUCCESS", response: "Reading on.", denied_actions: [{ action: "read_file" }] };
+  expect(readGemini(JSON.stringify({ event: "result", result: refused }), "/t").done?.error).toContain("(read_file)");
 });
 
 test("a report is cut to what the page takes", () => {

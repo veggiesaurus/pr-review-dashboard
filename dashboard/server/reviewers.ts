@@ -8,11 +8,10 @@ import type { Layer } from "../shared/payload";
 import { REVIEWER_NAME, type ReviewEffort, type Reviewer, type ReviewersInfo, type ReviewRun } from "../shared/reviews";
 import type { Runner } from "./comments";
 import { childEnv, parseJson, run } from "./exec";
-import { brief } from "./format";
+import { brief, flat } from "./format";
 import type { Store } from "./store";
 
 const geminiPrompt = readFileSync(join(import.meta.dirname, "prompts", "gemini-review.md"), "utf8");
-const REPORT_SCHEMA = JSON.stringify(z.toJSONSchema(reviewReportSchema, { target: "draft-7" }));
 // Google's strongest for work across files, as `agy models` names it; each effort is a model of its own.
 const GEMINI_MODEL = "gemini-4-neon";
 const SHA = /^[0-9a-f]{40}$/;
@@ -69,21 +68,28 @@ function aboutText(layers: Layer[]) {
 const KNOWN_RULE = (path: string) =>
   `${path} lists findings the author has dismissed and findings still open. Read it first. Don't report any of them again, in other words either, and if you leave out one you would have reported, say how many in the report's summary.`;
 
-// The skill reports in prose; this is how its findings go into the report.
-function claudeRules(context: string, known: boolean, layers: Layer[]) {
-  return [
-    "This run answers a review page, not a person at a terminal. Change nothing, and post nothing to GitHub.",
-    ...(known ? [KNOWN_RULE(join(context, "known.md"))] : []),
-    "Once the review is done, give every finding it reports in the structured output, most severe first. file is a path from the repository's root, and line a line of the new version of the file: check it against the diff.",
-    "severity is high for wrong behaviour users will meet, medium for a real bug on a narrower path, and low for a cleanup or a nit. recommended is true on the findings worth acting on. patch is a few lines of unified diff, only when the fix is that small.",
-    ...(layers.length > 1
-      ? [
-          `The review covers a stack of pull requests, and layer is the number of the one whose diff has the line: ${layers.map(l => `${nameOf(l)} at ${l.meta.headSha.slice(0, 12)}`).join(", ")}, bottom first. If --stack was ignored or found other layers than these, say so in summary.`,
-        ]
-      : []),
-    "summary is two to four sentences to the author: which findings to act on and why. An empty list of findings is a fine answer.",
-  ].join("\n");
+// The report's schema, with what to put in it said there too: the code-review skill reports from a fork of its own,
+// which sees the schema but not the instructions given to the run.
+function reportSchema(layers: Layer[], known?: string) {
+  const { findings } = reviewReportSchema.shape;
+  const about = ["Every finding of the review, most severe first; empty when there are none.", ...(known ? [KNOWN_RULE(known)] : [])];
+  const stack = layers.map(l => `${l.id} (${flat(l.meta.head)} at ${l.meta.headSha.slice(0, 12)})`).join(", ");
+  const item =
+    layers.length > 1
+      ? findings.element.extend({
+          layer: z.number().int().describe(`The number of the pull request whose diff has the line, one of, bottom first: ${stack}`),
+        })
+      : findings.element.omit({ layer: true });
+  const schema = reviewReportSchema.extend({ findings: z.array(item).describe(about.join(" ")) });
+  return JSON.stringify(z.toJSONSchema(schema, { target: "draft-7" }));
 }
+
+const claudeRules = (known?: string) =>
+  [
+    "This run answers a review page, not a person at a terminal. Change nothing, and post nothing to GitHub.",
+    "Bash runs git's plain reading commands (git diff, git show, git log, git grep, git blame) and little else. A number joined to a flag, as in -U12 or -A9, braces and pipes into other tools are refused: read the file instead.",
+    ...(known ? [KNOWN_RULE(known)] : []),
+  ].join("\n");
 
 // The model the user picked in their settings, which --restricted leaves unread.
 function claudeModel(claudeDir?: string) {
@@ -97,6 +103,7 @@ type ClaudeRun = { claude: string; effort: ReviewEffort; layers: Layer[]; contex
 
 export function claudeCommand({ claude, effort, layers, context, known, model }: ClaudeRun): Command {
   const meta = layers[0]?.meta;
+  const knownAt = known ? join(context, "known.md") : undefined;
   // The commits the page shows rather than the PR's URL, whose head can have moved on since. A target turns --stack off.
   const target = layers.length > 1 ? "--stack" : `${meta?.mergeBase}...${meta?.headSha}`;
   return {
@@ -110,9 +117,9 @@ export function claudeCommand({ claude, effort, layers, context, known, model }:
       "stream-json",
       "--verbose",
       "--json-schema",
-      REPORT_SCHEMA,
+      reportSchema(layers, knownAt),
       "--append-system-prompt",
-      claudeRules(context, known, layers),
+      claudeRules(knownAt),
       "--add-dir",
       context,
       // A pull request can carry settings, hooks and MCP servers of its own, and -p starts without asking whether to
@@ -170,7 +177,7 @@ const GEMINI_SETTINGS = JSON.stringify({
   permissions: { deny: ["write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "download_url(*)", "mcp(*)"] },
 });
 
-export function geminiCommand(agy: string, effort: ReviewEffort, text: string, context: string): Command {
+export function geminiCommand(agy: string, effort: ReviewEffort, layers: Layer[], text: string, context: string): Command {
   return {
     // The prompt goes in on stdin, where its length has no limit.
     cmd: [
@@ -180,7 +187,7 @@ export function geminiCommand(agy: string, effort: ReviewEffort, text: string, c
       "--output-format",
       "stream-json",
       "--json-schema",
-      REPORT_SCHEMA,
+      reportSchema(layers),
       "--settings",
       GEMINI_SETTINGS,
       "--sandbox",
@@ -209,51 +216,77 @@ export function dropAgentFolders(tree: string) {
   }
 }
 
-type Seen = { step?: string; done?: { report: unknown; error?: string } };
+// ended: the report is in, so the rest of the run is of no use.
+type Seen = { step?: string; done?: { report: unknown; error?: string }; ended?: boolean };
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim().slice(0, 160);
 
 // What a tool call is about, by the argument that says so; the two command lines name their tools differently.
 function stepText(name: string, input: Record<string, unknown>, tree: string) {
-  const about = ["description", "command", "CommandLine", "file_path", "AbsolutePath", "path", "pattern", "Query", "skill"]
+  const about = ["description", "command", "CommandLine", "file_path", "Path", "path", "pattern", "Query", "skill"]
     .map(key => text(input[key]))
     .find(Boolean);
   return oneLine([name, about?.replaceAll(`${tree}/`, "")].filter(Boolean).join(": "));
 }
 
-// One line of `claude -p --output-format stream-json`.
-export function readClaude(line: string, tree: string): Seen {
-  const event = (parseJson(line) ?? {}) as {
-    type?: string;
-    is_error?: boolean;
-    result?: unknown;
-    structured_output?: unknown;
-    message?: { content?: { type?: string; name?: string; input?: Record<string, unknown> }[] };
+type ClaudePart = { type?: string; name?: string; id?: string; tool_use_id?: string; is_error?: boolean; input?: Record<string, unknown> };
+
+// Reads `claude -p --output-format stream-json`, a line at a time. The code-review skill runs in a fork that hands its
+// findings to the structured output itself. The run around it isn't told, and would review the diff again on its own,
+// so the skill's report is the one taken.
+export function claudeReader() {
+  let skill: string | undefined;
+  let given: { id?: string; report: unknown } | undefined;
+  return (line: string, tree: string): Seen => {
+    const event = (parseJson(line) ?? {}) as {
+      type?: string;
+      is_error?: boolean;
+      result?: unknown;
+      structured_output?: unknown;
+      parent_tool_use_id?: string | null;
+      message?: { content?: ClaudePart[] };
+    };
+    if (event.type === "result") {
+      const report = event.structured_output;
+      return { done: { report, ...((event.is_error || !report) && { error: text(event.result) }) } };
+    }
+    const parts = Array.isArray(event.message?.content) ? event.message.content : [];
+    if (event.type === "user") {
+      const taken = given && parts.some(part => part.type === "tool_result" && part.tool_use_id === given?.id && !part.is_error);
+      return taken ? { done: { report: given?.report }, ended: true } : {};
+    }
+    const calls = event.type === "assistant" ? parts.filter(part => part.type === "tool_use") : [];
+    skill ??= calls.find(call => call.name === "Skill")?.id;
+    const output = calls.find(call => call.name === "StructuredOutput");
+    if (output && skill && event.parent_tool_use_id === skill) {
+      given = { id: output.id, report: output.input };
+    }
+    const call = calls.findLast(c => c.name !== "StructuredOutput");
+    return call ? { step: stepText(call.name ?? "", call.input ?? {}, tree) } : {};
   };
-  if (event.type === "result") {
-    const failed = event.is_error || !event.structured_output;
-    return { done: { report: event.structured_output, ...(failed && { error: text(event.result) }) } };
-  }
-  const calls = event.type === "assistant" && Array.isArray(event.message?.content) ? event.message.content : [];
-  const call = calls.findLast(part => part.type === "tool_use" && part.name !== "StructuredOutput");
-  return call ? { step: stepText(call.name ?? "", call.input ?? {}, tree) } : {};
 }
 
 // One line of agy's --output-format stream-json: what happened is under the event's own name.
 export function readGemini(line: string, tree: string): Seen {
   const event = (parseJson(line) ?? {}) as {
-    result?: { status?: string; response?: unknown; error?: unknown; structured_output?: unknown };
-    step_update?: { tool_info?: { name?: string; params?: Record<string, unknown> } };
+    result?: { status?: string; response?: unknown; error?: unknown; structured_output?: unknown; denied_actions?: { action?: string }[] };
+    step_update?: { tool_info?: { name?: string; parameters?: Record<string, unknown> } };
   };
   if (event.result) {
-    const { status, response, error, structured_output } = event.result;
+    const { status, response, error, structured_output, denied_actions } = event.result;
     const output = structured_output ?? response;
     const report = typeof output === "string" ? parseJson(output) : output;
     const failed = status !== "SUCCESS" || !report;
-    return { done: { report, ...(failed && { error: text(error) || text(response) }) } };
+    // agy ends the run, and calls it a success, when the model asks for something nobody is there to allow.
+    const denied = denied_actions
+      ?.map(d => d.action)
+      .filter(Boolean)
+      .join(", ");
+    const why = text(error) || (denied ? `agy stopped when it asked for something a review isn't allowed (${denied})` : text(response));
+    return { done: { report, ...(failed && { error: why }) } };
   }
   const tool = event.step_update?.tool_info;
-  return tool?.name ? { step: stepText(tool.name, tool.params ?? {}, tree) } : {};
+  return tool?.name ? { step: stepText(tool.name, tool.parameters ?? {}, tree) } : {};
 }
 
 type Job = ReviewRun & { request: Message; root?: string; branch?: string; stop: () => void; stopped?: "cancelled" | "timeout" };
@@ -455,13 +488,14 @@ export class Reviewers {
     return geminiCommand(
       this.bins.gemini ?? "agy",
       job.request.review?.effort ?? "medium",
+      brief.layers,
       geminiText(brief.layers, context, has),
       context,
     );
   }
 
   private async watch(job: Job, { cmd, input, env }: Command, tree: string) {
-    const read = job.by === "claude" ? readClaude : readGemini;
+    const read = job.by === "claude" ? claudeReader() : readGemini;
     const proc = Bun.spawn(cmd, {
       cwd: tree,
       env,
@@ -483,13 +517,16 @@ export class Reviewers {
       rest = lines.pop() ?? "";
       for (const line of lines) {
         const seen = read(line, tree);
-        done = seen.done ?? done;
+        done ??= seen.done;
+        if (seen.ended) {
+          job.stop();
+        }
         if (seen.step) {
           this.step(job, seen.step);
         }
       }
     }
-    done = read(rest, tree).done ?? done;
+    done ??= read(rest, tree).done;
     await proc.exited;
     job.stop = () => {};
     return { done, stderr: await stderr };

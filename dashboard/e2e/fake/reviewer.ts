@@ -24,8 +24,8 @@ if (claude) {
   say({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input }] } });
 } else {
   await Bun.stdin.text();
-  const params = { AbsolutePath: `${process.cwd()}/src/posts.ts` };
-  say({ event: "step_update", step_update: { step_type: "tool_call", state: "ACTIVE", tool_info: { name: "view_file", params } } });
+  const parameters = { Path: `${process.cwd()}/src/posts.ts` };
+  say({ event: "step_update", step_update: { step_type: "tool", state: "ACTIVE", tool_info: { name: "read_file", parameters } } });
 }
 if (/xhigh/.test(asked)) {
   await Bun.sleep(600_000);

@@ -17,7 +17,7 @@ test("Claude and Gemini review side by side, each in its own block, and the sess
   await ready(page).getByRole("button", { name: "Claude Review" }).click();
   await ready(page).getByRole("button", { name: "Gemini Review" }).click();
   await expect(ready(page).getByText("Read: src/posts.ts")).toBeVisible();
-  await expect(ready(page).getByText("view_file: src/posts.ts")).toBeVisible();
+  await expect(ready(page).getByText("read_file: src/posts.ts")).toBeVisible();
 
   await expect(ready(page).getByText("Claude's review (1)")).toBeVisible();
   await expect(ready(page).getByText("Gemini's review (1)")).toBeVisible();
