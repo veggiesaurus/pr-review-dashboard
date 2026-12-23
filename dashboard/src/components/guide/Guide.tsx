@@ -139,7 +139,7 @@ function SectionView({
     <section
       id={sectionElementId(layer, index)}
       data-section={index}
-      className={cn("grid scroll-mt-16 gap-4 py-6 first:pt-2", !wide && "border-b")}
+      className={cn("grid scroll-mt-[calc(var(--bar)+1rem)] gap-4 py-6 first:pt-2", !wide && "border-b")}
     >
       {/* Beside the outline, which already titles the section, the heading is only a divider. Without it, the line under
           the heading says the number. */}
@@ -187,8 +187,9 @@ export function Guide({ layer }: { layer: number }) {
     return null;
   }
   const count = shown.sections.filter(section => section.kind === "guide").length;
-  // How to explore a diagram is said once, under the first one drawn.
-  const first = [...(homes.get("top") ?? []), ...sections.flatMap(section => homes.get(section.index) ?? [])][0];
+  // How to explore a diagram is said once, under the first one drawn that has parts to explore.
+  const drawn = [...(homes.get("top") ?? []), ...sections.flatMap(section => homes.get(section.index) ?? [])];
+  const first = drawn.find(at => shown.diagrams[at]?.model);
   return (
     <div>
       {sections.length === 0 && <p className="py-6 text-muted-foreground text-sm">Nothing in the guide is in this part of the change.</p>}
