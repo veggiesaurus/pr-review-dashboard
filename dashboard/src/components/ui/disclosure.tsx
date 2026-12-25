@@ -42,6 +42,7 @@ export const BLOCK_LIST = "mt-1.5 mb-0.5 grid list-disc gap-1.5 pl-5 text-sm [ov
 export function Block({
   title,
   note,
+  after,
   open = true,
   tone,
   className,
@@ -49,6 +50,8 @@ export function Block({
 }: {
   title: string;
   note?: ReactNode;
+  // Under the list.
+  after?: ReactNode;
   open?: boolean;
   tone?: BlockTone;
   className?: string;
@@ -62,6 +65,7 @@ export function Block({
       </Summary>
       {note}
       <ul className={BLOCK_LIST}>{children}</ul>
+      {after}
     </details>
   );
 }

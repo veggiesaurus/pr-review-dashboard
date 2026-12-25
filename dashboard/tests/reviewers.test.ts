@@ -15,8 +15,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { fitCheck, judge, poolOf, unjudged } from "../server/check";
 import { besides, declaredIn, geminiFolder, usesText } from "../server/gemini";
 import {
+  checkCommand,
   claudeCommand,
   claudeReader,
   dropAgentFolders,
@@ -28,7 +30,7 @@ import {
 } from "../server/reviewers";
 import { Store } from "../server/store";
 import { fitReport, type Message } from "../shared/messages";
-import type { ReviewersInfo } from "../shared/reviews";
+import { type ReviewersInfo, standing } from "../shared/reviews";
 import { addedLine, loaded, rawReview, setup } from "./helpers";
 
 const dirs: string[] = [];
@@ -97,32 +99,55 @@ const finding = {
 };
 const report = { summary: "One to act on.", findings: [finding] };
 
-// A stand-in for a reviewer's command line, which notes how it was called and what it could see.
-function fake(body: string) {
+// What the check says when a test doesn't: every finding holds, and the summary stands.
+const CONFIRMS = `const summary = readFileSync(join(context, "summaries.md"), "utf8");
+answer({ answers: pool.map(f => ({ id: f.id, verdict: "confirmed", reason: "It does.", lines: ["src/slug.ts:2"] })), same: [], summary });`;
+
+// A stand-in for a reviewer's command line, which notes how it was called and what it could see. Called for the check
+// after a review, it does what check says instead, with the findings it was given in pool.
+function fake(body: string, check = CONFIRMS) {
   const dir = temp("prg-bin-");
   const path = join(dir, "reviewer");
   const seen = join(dir, "seen.json");
+  const checked = join(dir, "checked.json");
   writeFileSync(
     path,
     `#!/usr/bin/env bun
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const args = process.argv.slice(2);
 const context = args[args.indexOf("--add-dir") + 1];
 const input = await Bun.stdin.text();
-writeFileSync(${JSON.stringify(seen)}, JSON.stringify({
+const checking = String(args[1]).startsWith("A code review of the change");
+const notes = checking ? ${JSON.stringify(checked)} : ${JSON.stringify(seen)};
+// Moved into place, since Gemini's two runs write theirs at the same time.
+writeFileSync(notes + process.pid, JSON.stringify({
   args, input, cwd: process.cwd(), tree: readdirSync(".").sort(), link: existsSync("hosts") && lstatSync("hosts").isSymbolicLink(),
   context: Object.fromEntries(
     readdirSync(context, { recursive: true }).filter(f => statSync(join(context, f)).isFile()).map(f => [f, readFileSync(join(context, f), "utf8")]),
   ),
   env: Object.keys(process.env),
 }));
+renameSync(notes + process.pid, notes);
 const say = event => console.log(JSON.stringify(event));
+if (checking) {
+  const pool = JSON.parse(readFileSync(join(context, "findings.json"), "utf8"));
+  const answer = output => say({ type: "result", is_error: false, result: "", structured_output: output });
+  ${check}
+  process.exit(0);
+}
 ${body}
 `,
   );
   chmodSync(path, 0o755);
-  return { path, seen: () => JSON.parse(readFileSync(seen, "utf8")), started: () => existsSync(seen) };
+  const read = (at: string) => JSON.parse(readFileSync(at, "utf8"));
+  return {
+    path,
+    seen: () => read(seen),
+    started: () => existsSync(seen),
+    checked: () => read(checked),
+    checking: () => existsSync(checked),
+  };
 }
 
 const SAYS_CLAUDE = `say({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: process.cwd() + "/src/slug.ts" } }] } });
@@ -267,7 +292,7 @@ describe("a review in the background", () => {
 
   test("Gemini gets its own prompt, the diff and the default branch's rules, without the PR's hooks or links", async () => {
     const gemini = fake(SAYS_GEMINI);
-    const kit = start({ gemini: gemini.path });
+    const kit = start({ gemini: gemini.path, claude: fake("").path });
     const request = await kit.ask({ layer: 12, effort: "low", by: "gemini" });
     await kit.over();
     expect(kit.answer(request.id)).toMatchObject({ by: "gemini", text: "One to act on." });
@@ -288,6 +313,7 @@ describe("a review in the background", () => {
     expect(event).toBe("user");
     expect(message.content).not.toMatch(/\{[A-Z]+\}/);
     expect(message.content).toContain("A rule this change breaks is a finding of its own");
+    expect(message.content).toContain("Two reviewers share this change");
   });
 
   test("each reviewer is told only what it left open itself, and what was dismissed from either", async () => {
@@ -304,7 +330,7 @@ describe("a review in the background", () => {
     await kit.ask({ layer: 12, effort: "low" });
     await kit.over();
     const known = claude.seen().context["known.md"];
-    expect(known).toContain("still open from your earlier reviews");
+    expect(known).toContain("still open from earlier reviews");
     expect(known).toContain("dismissed these");
   });
 
@@ -393,6 +419,211 @@ await Bun.sleep(60_000);`);
     expect(now).toMatchObject({ status: "sent", state: "open" });
     expect(now?.review?.background).toBeUndefined();
   });
+});
+
+describe("a review by both, and the check after a review", () => {
+  const other = {
+    ...finding,
+    line: 1,
+    summary: "A slug can hold a slash",
+    failure_scenario: "slug('a/b')",
+    severity: "low",
+    recommended: false,
+  };
+  const says = (findings: object[], summary: string) =>
+    `say({ event: "result", result: { status: "SUCCESS", response: "", structured_output: ${JSON.stringify({ summary, findings })} } });`;
+  const findingsOf = (kit: ReturnType<typeof start>) => kit.store.messages.filter(m => m.from === "claude" && m.review);
+
+  test("both review at once, and what both found is one finding", async () => {
+    const same = { ...finding, summary: "Blank titles give no slug", severity: "medium" };
+    const claude = fake(
+      SAYS_CLAUDE,
+      `answer({ answers: pool.map(f => ({ id: f.id, verdict: f.line === 1 ? "unsure" : "confirmed", reason: "Looked.", lines: [] })),
+  same: [pool.filter(f => f.line === 2).map(f => f.id)], summary: "Fix the empty slug." });`,
+    );
+    const kit = start({ claude: claude.path, gemini: fake(says([same, other], "Two, one small.")).path });
+    const request = await kit.ask({ layer: 12, effort: "high", by: "both" });
+    expect(request.by).toBe("both");
+    await kit.over();
+    expect(kit.answer(request.id)).toMatchObject({ by: "both", text: "Fix the empty slug." });
+    expect(findingsOf(kit)).toMatchObject([
+      { by: "both", review: { severity: "high", recommended: true, checked: { verdict: "confirmed", why: "Looked." } } },
+      { by: "gemini", text: expect.stringContaining(other.summary), review: { severity: "low", checked: { verdict: "unsure" } } },
+    ]);
+    // The check isn't told who found what, nor how bad they called it.
+    const { context, args } = claude.checked();
+    expect(JSON.parse(context["findings.json"]).map((f: object) => Object.keys(f))).toEqual(
+      Array(3).fill(["id", "file", "line", "summary", "failure_scenario"]),
+    );
+    expect(`${args[1]}${context["findings.json"]}${context["summaries.md"]}`).not.toMatch(/gemini|claude/i);
+    expect(context["change.diff"]).toContain("+  return title.trim().toLowerCase();");
+    expect(args[1]).toContain("A finding that rests on one of those rules");
+    expect(args[1]).not.toMatch(/\{[A-Z]+\}/);
+    // Either one on its own is then told what it had a part in finding, and no more.
+    await kit.ask({ layer: 12, effort: "low" });
+    await kit.over();
+    const known = claude.seen().context["known.md"];
+    expect(known).toMatch(/A title of spaces|Blank titles/);
+    expect(known).not.toContain(other.summary);
+  });
+
+  test("a finding the check refutes is put away with why, and can be brought back", async () => {
+    const claude = fake(
+      SAYS_CLAUDE,
+      'answer({ answers: [{ id: "f1", verdict: "refuted", reason: "The form trims it.", lines: ["src/slug.ts:1"] }], same: [], summary: "Nothing to act on." });',
+    );
+    const kit = start({ claude: claude.path });
+    const request = await kit.ask({ layer: 12, effort: "low" });
+    await kit.over();
+    expect(kit.answer(request.id)?.text).toBe("Nothing to act on.");
+    const [thread] = findingsOf(kit);
+    expect(thread).toMatchObject({
+      archived: true,
+      review: { checked: { verdict: "refuted", why: "The form trims it. `src/slug.ts:1`" } },
+    });
+    expect(thread && standing(thread)).toBe("refuted");
+    expect(kit.store.fixRecommended(1)).toBe(0);
+    kit.store.setArchived(thread?.id ?? "", false);
+    expect(thread && standing(thread)).toBe("open");
+    expect(kit.store.fixRecommended(1)).toBe(1);
+  });
+
+  test("one reviewer's failure doesn't lose the other's findings", async () => {
+    const quota = `say({ event: "result", result: { status: "ERROR", response: "", error: "Individual quota reached." } });`;
+    const kit = start({ claude: fake(SAYS_CLAUDE).path, gemini: fake(quota).path });
+    const request = await kit.ask({ layer: 12, effort: "low", by: "both" });
+    await kit.over();
+    expect(kit.answer(request.id)?.text).toBe("One to act on.\n\nGemini's review failed: Individual quota reached.");
+    expect(findingsOf(kit)).toMatchObject([{ by: "claude", review: { checked: { verdict: "confirmed" } } }]);
+
+    const none = start({ claude: fake("process.exit(1);").path, gemini: fake(quota).path });
+    const failed = await none.ask({ layer: 12, effort: "low", by: "both" });
+    await none.over();
+    expect(none.store.messages.find(m => m.id === failed.id)?.review?.failed).toBe(true);
+    expect(none.answer(failed.id)?.text).toContain("Claude's review failed: ");
+  });
+
+  test("without an answer from the check, the findings come as they were", async () => {
+    const claude = fake(SAYS_CLAUDE, "await Bun.sleep(60_000);");
+    const kit = start({ claude: claude.path, gemini: fake(says([other], "One small one.")).path });
+    const request = await kit.ask({ layer: 12, effort: "low", by: "both" });
+    for (let i = 0; i < 200 && !claude.checking(); i++) {
+      await Bun.sleep(25);
+    }
+    expect((await kit.running())[0]?.text).toStartWith("Checking the findings");
+    await kit.page("/api/reviews/1/cancel", { method: "POST" });
+    await kit.over();
+    expect(kit.answer(request.id)?.text).toBe(
+      "Claude: One to act on.\n\nGemini: One small one.\n\nThe findings weren't checked: the check was cancelled.",
+    );
+    expect(findingsOf(kit).map(m => [m.by, m.review?.checked])).toEqual([
+      ["claude", undefined],
+      ["gemini", undefined],
+    ]);
+
+    const alone = start({ gemini: fake(SAYS_GEMINI).path });
+    const unchecked = await alone.ask({ layer: 12, effort: "low", by: "gemini" });
+    await alone.over();
+    expect(alone.answer(unchecked.id)?.text).toContain("there is no claude on this machine's PATH");
+    expect((await alone.page("/api/reviews", alone.post({ layer: 12, effort: "low", by: "both" }))).status).toBe(409);
+  });
+
+  test("Gemini on its own is two runs, and one that fails is only said to be missing", async () => {
+    const gemini = fake(`if (input.includes("Yours is state and failure")) {
+  say({ event: "result", result: { status: "ERROR", response: "", error: "Individual quota reached." } });
+} else {
+  ${says([finding], "One.")}
+}`);
+    const kit = start({ claude: fake("").path, gemini: gemini.path });
+    const request = await kit.ask({ layer: 12, effort: "low", by: "gemini" });
+    for (let i = 0; i < 200 && !(await kit.running())[0]?.text.includes("\n"); i++) {
+      await Bun.sleep(5);
+    }
+    expect((await kit.running())[0]?.text).toMatch(/^Gemini, run 1: .*\nGemini, run 2: /);
+    await kit.over();
+    expect(findingsOf(kit)).toHaveLength(1);
+    expect(kit.answer(request.id)?.text).toBe(
+      "One.\n\nGemini's review is short of something: 1 of its 2 runs failed: Individual quota reached.",
+    );
+  });
+
+  test("a review that found nothing isn't checked", async () => {
+    const claude = fake('say({ type: "result", structured_output: { summary: "Nothing.", findings: [] } });');
+    const kit = start({ claude: claude.path });
+    await kit.ask({ layer: 12, effort: "low" });
+    await kit.over();
+    expect(claude.checking()).toBe(false);
+  });
+});
+
+test("the check's answer is taken for what it says, and nothing it leaves out is lost", () => {
+  const found = ["a", "b", "c", "d"].map((name, i) => ({
+    ...finding,
+    file: `${name}.ts`,
+    severity: (["low", "high", "medium", "low"] as const)[i],
+    recommended: i === 1,
+    patch: undefined,
+    by: i % 2 ? ("gemini" as const) : ("claude" as const),
+    run: i % 2,
+  }));
+  const { order, pool } = poolOf(found.toReversed());
+  expect(pool.map(f => [f.id, f.file])).toEqual([
+    ["f1", "a.ts"],
+    ["f2", "b.ts"],
+    ["f3", "c.ts"],
+    ["f4", "d.ts"],
+  ]);
+  expect(fitCheck({ answers: [{ id: "f1", verdict: "maybe" }] })).toBeNull();
+  const check = fitCheck({
+    answers: [
+      { id: "f1", verdict: "confirmed", reason: "Yes.", lines: ["a.ts:1"] },
+      { id: "f2", verdict: "refuted", reason: "No." },
+      { id: "f9", verdict: "confirmed", reason: "Not one of them.", lines: [] },
+      { id: "f4", verdict: "sure" },
+    ],
+    // Groups that share a finding are one, and ids that aren't in the pool are passed over.
+    same: [["f2", "f1", "f9"], ["f1"], "f3"],
+    summary: " Done. ",
+  });
+  expect(check?.summary).toBe("Done.");
+  // The refuted half of a pair stays a finding of its own, with no say in the other's severity.
+  expect(check && judge(order, check).map(f => [f.file, f.by, f.severity, f.recommended, f.checked?.verdict])).toEqual([
+    ["a.ts", "claude", "low", false, "confirmed"],
+    ["c.ts", "claude", "medium", false, "unsure"],
+    ["d.ts", "gemini", "low", false, "unsure"],
+    ["b.ts", "gemini", "high", true, "refuted"],
+  ]);
+  // Two of one run's findings are never one, and what is merged still says what the other said and where.
+  const all = ["f1", "f2", "f3", "f4"];
+  const answers = all.map(id => ({ id, verdict: "confirmed" as const, reason: "Yes.", lines: [] }));
+  const merged = judge(order, { answers, same: [all], summary: "" });
+  expect(merged.map(f => [f.file, f.by, f.severity])).toEqual([
+    ["a.ts", "both", "high"],
+    ["c.ts", "both", "medium"],
+  ]);
+  expect(merged[0]?.failure_scenario).toEndWith(`Gemini also reported it, at \`b.ts:2\`: ${finding.summary}`);
+  // The check lowers what it confirmed, and only that: b goes from high to low, and the rest stand as they were.
+  const smaller = answers.map((answer, i) => ({
+    ...answer,
+    verdict: i === 2 ? ("unsure" as const) : answer.verdict,
+    severity: i === 0 ? ("high" as const) : ("low" as const),
+  }));
+  expect(judge(order, { answers: smaller, same: [], summary: "" }).map(f => [f.file, f.severity])).toEqual([
+    ["a.ts", "low"],
+    ["b.ts", "low"],
+    ["d.ts", "low"],
+    ["c.ts", "medium"],
+  ]);
+  expect(fitCheck({ answers: [{ ...answers[0], severity: "huge" }] })?.answers[0]?.severity).toBeUndefined();
+  // Another run of the same reviewer on the same file has nothing to add, unless nobody has looked if they are the same.
+  const [first, again] = [0, 1].map(run => ({ ...finding, severity: "low" as const, patch: undefined, by: "gemini" as const, run }));
+  const twice = [first, { ...again, summary: "Another bug on that line" }] as Parameters<typeof judge>[0];
+  expect(judge(twice, { answers: answers.slice(0, 2), same: [["f1", "f2"]], summary: "" })).toMatchObject([
+    { by: "gemini", failure_scenario: finding.failure_scenario },
+  ]);
+  expect(unjudged(twice)).toMatchObject([
+    { by: "gemini", failure_scenario: expect.stringContaining("Gemini also reported it, at `src/slug.ts:2`: Another bug on that line") },
+  ]);
 });
 
 describe("what the store keeps of a background review", () => {
@@ -504,6 +735,15 @@ describe("the commands", () => {
     expect(stack.cmd[2]).toContain(`low ${"c".repeat(40)}...${"a".repeat(40)}`);
   });
 
+  test("the check only reads, whatever the review was", () => {
+    const { cmd } = checkCommand({ claude: "claude", context: "/c", stacked: true, rules: [{ name: "x", at: "/c/skills/x/SKILL.md" }] });
+    expect(cmd[cmd.indexOf("--tools") + 1]).toBe("Read,Grep,Glob");
+    expect(cmd).toContain("--restricted");
+    expect(cmd).toContain("dontAsk");
+    expect(cmd[2]).toContain("a stack of pull requests");
+    expect(cmd[2]).toContain("what it refers to is in /c/skills/x/SKILL.md");
+  });
+
   test("only the notice that REVIEW.md wasn't followed is taken out of a summary", () => {
     expect(withoutNotice("REVIEW.md wasn't followed: this session doesn't load the project's CLAUDE.md\n\nTwo bugs.")).toBe("Two bugs.");
     expect(withoutNotice("Two bugs. REVIEW.md asks for tests, and they pass.")).toBe("Two bugs. REVIEW.md asks for tests, and they pass.");
@@ -599,8 +839,10 @@ test("the streams are read for the step in hand and the end", () => {
   expect(readClaude(JSON.stringify(call), "/t").step).toBe("Read: src/a.ts");
   expect(readClaude(JSON.stringify({ type: "result", is_error: true, result: "Not logged in" }), "/t").done?.error).toBe("Not logged in");
   expect(readClaude("not json", "/t")).toEqual({});
-  const step = { event: "step_update", step_update: { tool_info: { name: "read_file", parameters: { Path: "/t/src/a.ts" } } } };
-  expect(readGemini(JSON.stringify(step), "/t").step).toBe("read_file: src/a.ts");
+  const step = (Path: string) =>
+    JSON.stringify({ event: "step_update", step_update: { tool_info: { name: "read_file", parameters: { Path } } } });
+  expect(readGemini(step("/r/tree/src/a.ts"), "/r/tree").step).toBe("read_file: src/a.ts");
+  expect(readGemini(step("/r/context/12.diff"), "/r/tree").step).toBe("read_file: context/12.diff");
   expect(readGemini(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "" } }), "/t").done?.error).toBe("");
   const refused = { status: "SUCCESS", response: "Reading on.", denied_actions: [{ action: "read_file" }] };
   expect(readGemini(JSON.stringify({ event: "result", result: refused }), "/t").done?.error).toContain("(read_file)");

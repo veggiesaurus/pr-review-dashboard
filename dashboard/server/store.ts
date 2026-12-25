@@ -13,7 +13,6 @@ import {
   type Push,
   type RatingRequest,
   type Reply,
-  type ReviewReport,
   type SessionInfo,
   type SkillAction,
   settled,
@@ -21,6 +20,7 @@ import {
 } from "../shared/messages";
 import type { Layer } from "../shared/payload";
 import {
+  alike,
   covers,
   DISMISS_TEXT,
   type DismissReason,
@@ -42,6 +42,7 @@ import { prKey, TICK_PREFIX } from "../shared/ticks";
 import { awaitsTry, TRY_TEXT } from "../shared/tries";
 import { leftOpen } from "../shared/turn";
 import { findingAnchor, quotedLine, reanchor, resolveAnchor } from "./anchors";
+import type { Judged } from "./check";
 import { openDb } from "./db";
 import {
   branchRule,
@@ -113,8 +114,6 @@ function alive(pid: number) {
     return false;
   }
 }
-
-const reviewerOf = (message: Message): Reviewer => message.by ?? "claude";
 
 export class Store {
   messages: Message[] = [];
@@ -349,7 +348,7 @@ export class Store {
       kind: "chat",
       text: `Review this pull request, at ${effort} effort.`,
       anchor,
-      ...(run.by === "gemini" && { by: run.by }),
+      ...(run.by && run.by !== "claude" && { by: run.by }),
       status: run.background ? "delivered" : "sent",
       state: run.background ? "working" : "open",
       resolved: false,
@@ -378,7 +377,7 @@ export class Store {
       kind: "chat",
       text: `Review the whole stack, at ${effort} effort.`,
       anchor,
-      ...(run.by === "gemini" && { by: run.by }),
+      ...(run.by && run.by !== "claude" && { by: run.by }),
       status: run.background ? "delivered" : "sent",
       state: run.background ? "working" : "open",
       resolved: false,
@@ -460,8 +459,8 @@ export class Store {
     return message;
   }
 
-  // The layers a review request covers, bottom first, and what earlier reviews leave for it. A second reviewer is only
-  // told what it left open itself: what both find on their own is worth more for it.
+  // The layers a review request covers, bottom first, and what earlier reviews leave for it. A reviewer is only told
+  // what was left open from its own: what two find on their own is worth more for it. The two together are told all of it.
   briefFor(request: Message) {
     const { layers } = this.review.response;
     const covered = new Set(request.review?.stack ?? [this.layerOf(request.anchor)?.id ?? -1]);
@@ -471,10 +470,7 @@ export class Store {
       dismissed: mine[0] ? this.dismissedIn(mine[0].meta.repo) : [],
       open: this.openFindings().filter(
         m =>
-          m.review?.n !== request.review?.n &&
-          reviewerOf(m) === reviewerOf(request) &&
-          covered.has(this.layerOf(m.anchor)?.id ?? -1) &&
-          !this.leftOut(m),
+          m.review?.n !== request.review?.n && alike(m.by, request.by) && covered.has(this.layerOf(m.anchor)?.id ?? -1) && !this.leftOut(m),
       ),
     };
   }
@@ -482,7 +478,7 @@ export class Store {
   // What a review the server ran came back with: its findings, then its word on them as the answer to the request.
   // layers are the ones it read, as they were then. A rebuild since is made up for: the findings are found again by the
   // code they quote, and go to the session to be checked at the new head, as any open finding did at the rebuild.
-  finishReview(request: Message, { summary, findings }: ReviewReport, layers: Layer[]) {
+  finishReview(request: Message, { summary, findings }: { summary: string; findings: Judged[] }, layers: Layer[]) {
     const read = new Map(layers.map(layer => [layer.id, layer.meta.headSha]));
     const moved = layers.some(layer => this.review.layer(layer.id)?.meta.headSha !== layer.meta.headSha);
     const placed = findings.map(({ code, line, ...finding }) => {
@@ -769,7 +765,9 @@ export class Store {
   }
 
   // What the review found, each as a thread Claude starts on the line, the file or the PR it is about.
-  addFindings(n: number, findings: Finding[]): Message[] | null {
+  // by and checked are for a review the server ran: who found it, when two reviewed, and what the check made of it. One
+  // it refuted is kept, archived, so the page can fold it away and the user can still bring it back.
+  addFindings(n: number, findings: (Finding & Pick<Judged, "by" | "checked">)[]): Message[] | null {
     const request = this.messages.find(m => m.review?.n === n && m.from === "user" && !m.replyTo);
     const covered =
       request?.review?.stack ?? (request && "layer" in request.anchor && request.anchor.layer !== undefined ? [request.anchor.layer] : []);
@@ -785,7 +783,7 @@ export class Store {
           m.review &&
           m.review.n < n &&
           Boolean(m.review.security) === security &&
-          reviewerOf(m) === reviewerOf(request) &&
+          alike(m.by, request.by) &&
           !cameToNothing(m) &&
           covers(m, layer)
             ? (m.review.sigs ?? [])
@@ -809,9 +807,10 @@ export class Store {
       // A finding the diff can't show on its line still says where it is.
       const where = anchor.kind === "line" ? "" : `${finding.file}${line > 0 ? `:${line}` : ""}: `;
       const sig = sigOf(anchor);
+      const by = finding.by ?? request.by;
       return this.insert({
         from: "claude",
-        ...(request.by && { by: request.by }),
+        ...(by && (request.by === "both" || by !== "claude") && { by }),
         kind: "chat",
         text: `${where}${finding.summary}${finding.failure_scenario ? `\n\n${finding.failure_scenario}` : ""}`,
         anchor,
@@ -825,7 +824,9 @@ export class Store {
           patch: finding.patch?.trim() ? finding.patch : undefined,
           seen: this.layerOf(anchor)?.meta.headSha,
           missed: (sig && earlier(layer).has(sig)) || undefined,
+          ...(finding.checked && { checked: finding.checked }),
         },
+        ...(finding.checked?.verdict === "refuted" && { archived: true }),
         at: new Date().toISOString(),
       });
     });

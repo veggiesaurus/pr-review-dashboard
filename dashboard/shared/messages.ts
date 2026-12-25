@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import {
+  type Checked,
   DISMISS_REASONS,
   type DismissReason,
   DOWN_TAGS,
@@ -114,7 +115,8 @@ export type Question = z.infer<typeof questionSchema>;
 export type Message = {
   id: string;
   from: "user" | "claude";
-  // On a review Gemini was asked for, its findings and its answer; without it the reviewer is Claude.
+  // On a review Gemini was asked for, alone or with Claude, its findings and its answer; without it the reviewer is
+  // Claude. A finding of a review by both says which of them found it.
   by?: Reviewer;
   // On a user's message: their GitHub account, set by the server when gh could read it.
   author?: Person;
@@ -162,6 +164,8 @@ export type Message = {
     seen?: string;
     missed?: boolean;
     dismissed?: DismissReason;
+    // On a finding of a review the server ran: what the check after it made of it.
+    checked?: Checked;
     // On a finding: how useful the user found it, and why in a line.
     rating?: Rating;
     ratingTag?: DownTag;

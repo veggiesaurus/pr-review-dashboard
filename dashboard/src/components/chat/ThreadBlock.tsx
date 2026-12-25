@@ -4,7 +4,7 @@ import type { GithubComment, GithubThread } from "shared/comments";
 import type { Anchor, Message, NoteState } from "shared/messages";
 import type { Layer } from "shared/payload";
 import { REACTION_EMOJI, REACTIONS, type ReactionContent } from "shared/reactions";
-import { DISMISS_REASONS, DISMISS_TEXT, fixable, reviewerName, standing } from "shared/reviews";
+import { DISMISS_REASONS, DISMISS_TEXT, fixable, reviewerName, standing, type Verdict } from "shared/reviews";
 import { turnOf } from "shared/turn";
 
 import { draftText, replyKey, saveDraftText } from "src/components/chat/chat.store";
@@ -24,7 +24,7 @@ import { handleOf, PersonFace } from "src/components/links/Github";
 import { MessageText } from "src/components/links/Markdown";
 import { TriedBadge } from "src/components/ready/Tried";
 import { Avatar, AvatarFallback, AvatarImage } from "src/components/ui/avatar";
-import { Badge } from "src/components/ui/badge";
+import { Badge, type Tone } from "src/components/ui/badge";
 import { ClaudeMark } from "src/components/ui/brands";
 import { Button } from "src/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "src/components/ui/dropdown-menu";
@@ -66,11 +66,25 @@ export function ThreadState({ thread }: { thread: ClaudeThread }) {
   return <TriedBadge outcome={tried.outcome} ran={root.action?.skill === "run"} old={head !== undefined && tried.head !== head} />;
 }
 
-// What else is known of a review finding: an earlier review read the same code, the user dismissed it, or its code is gone.
+// What the check after a review made of a finding.
+const CHECKED: Record<Verdict, { text: string; title: string; tone: Tone }> = {
+  confirmed: { text: "Confirmed", title: "A second look at the code found it true", tone: "success" },
+  unsure: { text: "Unsure", title: "A second look at the code couldn't settle it", tone: "warning" },
+  refuted: { text: "Refuted", title: "A second look at the code found it isn't so", tone: "neutral" },
+};
+
+// What else is known of a review finding: what the check made of it, whether both reviewers found it, an earlier review read the same code, the
+// user dismissed it, or its code is gone.
 export function FindingBadges({ message }: { message: Message }) {
-  const { missed, dismissed } = message.review ?? {};
+  const { missed, dismissed, checked } = message.review ?? {};
   return (
     <>
+      {checked && (
+        <Badge tone={CHECKED[checked.verdict].tone} title={CHECKED[checked.verdict].title}>
+          {CHECKED[checked.verdict].text}
+        </Badge>
+      )}
+      {message.by === "both" && <Badge tone="outline">Found by both</Badge>}
       {missed && <Badge tone="outline">Missed before</Badge>}
       {dismissed && <Badge>Dismissed: {DISMISS_TEXT[dismissed].toLowerCase()}</Badge>}
       {standing(message) === "outdated" && <Badge tone="outline">Outdated</Badge>}
@@ -150,8 +164,13 @@ export function RunningReview({ n, className }: { n: number | undefined; classNa
   return run ? (
     <div className={cn("motion-fade flex items-center gap-2 text-muted-foreground text-xs", className)}>
       <Thinking />
-      <span className="min-w-0 truncate" title={run.text}>
-        {run.text}
+      {/* A line for each reviewer when there are two. */}
+      <span className="grid min-w-0" title={run.text}>
+        {run.text.split("\n").map(line => (
+          <span key={line} className="truncate">
+            {line}
+          </span>
+        ))}
       </span>
       <span className="shrink-0" title={fullDate(run.at)}>
         Started {ago(run.at)}
@@ -377,6 +396,14 @@ export function ClaudeThreadBlock({ thread, className, expanded }: { thread: Cla
             return message === root ? (
               <Fragment key={message.id}>
                 <Bubble message={message} />
+                {finding && root.review?.checked && (
+                  <div className="text-muted-foreground text-sm">
+                    <MessageText
+                      text={`**${CHECKED[root.review.checked.verdict].text} by a second look:** ${root.review.checked.why}`}
+                      layer={anchorLayer ?? 0}
+                    />
+                  </div>
+                )}
                 {finding && root.review?.patch && <Patch text={root.review.patch} path={root.anchor.path} />}
               </Fragment>
             ) : (

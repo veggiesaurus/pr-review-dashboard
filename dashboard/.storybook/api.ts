@@ -13,7 +13,7 @@ export const data = captured as Routes;
 // Routes the capture doesn't reach answer with these.
 const FALLBACK: Routes = {
   skills: [],
-  reviewers: { gemini: true, running: [] },
+  reviewers: { gemini: true, both: true, running: [] },
   "layers/128/usages": { matches: [], more: false, error: null },
   "layers/128/issues": [],
 };

@@ -2,6 +2,7 @@ import { Crosshair, Ellipsis, Layers, MessagesSquare, ScanSearch, ShieldCheck } 
 import { Fragment } from "react";
 import type { Message } from "shared/messages";
 import {
+  alike,
   covers,
   fixable,
   REVIEW_EFFORTS,
@@ -21,7 +22,7 @@ import { type ClaudeThread, useThreads } from "src/components/chat/useThreads";
 import { MessageText } from "src/components/links/Markdown";
 import { Button } from "src/components/ui/button";
 import { ButtonGroup } from "src/components/ui/button-group";
-import { Block } from "src/components/ui/disclosure";
+import { BLOCK_LIST, Block, Summary } from "src/components/ui/disclosure";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -43,7 +44,7 @@ type Kind = { security?: boolean; by?: Reviewer };
 
 // The newest code review by one reviewer, or security review, of one PR, or with layer undefined of the whole stack,
 // that hasn't been archived: the user's request and the findings on that PR (on every layer for the stack), those the
-// user dismissed among them, in the order of where they stand.
+// user dismissed among them, in the order of where they stand. Those the check refuted are apart.
 function useLatestReview(layer: number | undefined, { security = false, by = "claude" }: Kind = {}) {
   const { threads, archived } = useThreads();
   const request = threads.findLast(
@@ -54,26 +55,28 @@ function useLatestReview(layer: number | undefined, { security = false, by = "cl
       (t.root.by ?? "claude") === by &&
       (layer === undefined ? t.root.review.stack !== undefined : covers(t.root, layer)),
   );
-  const findings = [...threads, ...archived.filter(t => t.root.review?.dismissed)]
+  const all = [...threads, ...archived.filter(t => t.root.review?.dismissed || standing(t.root) === "refuted")]
     .filter(
       (t): t is ClaudeThread =>
         t.root.from === "claude" && t.root.review?.n === request?.root.review?.n && (layer === undefined || layerOf(t.root) === layer),
     )
     .sort((a, b) => STANDINGS.indexOf(standing(a.root)) - STANDINGS.indexOf(standing(b.root)));
-  return { request, findings };
+  const refuted = all.filter(t => standing(t.root) === "refuted");
+  return { request, findings: all.filter(t => !refuted.includes(t)), refuted };
 }
 
 const DEFAULT_EFFORT: ReviewEffort = "medium";
 
 // Asks for a code review of this PR, or with no layer of the whole stack in one run. The button itself asks Claude, with
-// the code-review skill at medium effort; the menu joined to its right has Claude's other efforts, and Gemini's as an
-// extra where there is an agy to run it. One reviewer at work doesn't hold up the other. The button stays quiet until
+// the code-review skill at medium effort; the menu joined to its right has Claude's other efforts, and as extras,
+// where there is an agy to run them, Gemini's and both together's. One reviewer at work doesn't hold up the other. The button stays quiet until
 // every guide section it covers is ticked: a review read first narrows where its reader looks.
 export function ReviewButton({ layer }: { layer?: number }) {
   const stack = layer === undefined;
   const claude = useLatestReview(layer).request;
   const gemini = useLatestReview(layer, { by: "gemini" }).request;
-  const hasGemini = useReviewers()?.gemini ?? false;
+  const both = useLatestReview(layer, { by: "both" }).request;
+  const reviewers = useReviewers();
   const ask = useRequestReview();
   const layers = useReview().data?.layers ?? [];
   const shown = layers.filter(item => stack || item.id === layer);
@@ -82,9 +85,12 @@ export function ReviewButton({ layer }: { layer?: number }) {
   const variant = read ? "default" : "outline";
   // A review of the stack covers every layer, so one running anywhere holds that reviewer's other buttons too.
   const runningOf = (request?: ClaudeThread) => (request && !request.root.resolved ? request.root.review?.n : undefined);
-  const running = { claude: runningOf(claude), gemini: runningOf(gemini) };
-  const busy = (by: Reviewer) => running[by] !== undefined || ask.isPending;
-  const offered = REVIEWERS.filter(by => by === "claude" || hasGemini);
+  const running = { claude: runningOf(claude), gemini: runningOf(gemini), both: runningOf(both) };
+  // The running review that has one of these reviewers at work, if any.
+  const holder = (by: Reviewer) => REVIEWERS.find(other => alike(by, other) && running[other] !== undefined);
+  const busy = (by: Reviewer) => holder(by) !== undefined || ask.isPending;
+  const held = running.claude ?? running.both;
+  const offered = REVIEWERS.filter(by => by === "claude" || reviewers?.[by]);
   const what = stack ? "the whole stack" : "this pull request";
   const send = (effort: ReviewEffort, by: Reviewer = "claude") =>
     ask.mutate({ ...(layer === undefined ? { stack: true } : { layer }), effort, by });
@@ -100,7 +106,7 @@ export function ReviewButton({ layer }: { layer?: number }) {
           onClick={() => send(DEFAULT_EFFORT)}
         >
           {stack ? <Layers /> : <ScanSearch />}
-          {running.claude !== undefined ? `Review ${running.claude} running…` : stack ? "Review the stack" : "Claude Review"}
+          {held !== undefined ? `Review ${held} running…` : stack ? "Review the stack" : "Claude Review"}
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -120,20 +126,29 @@ export function ReviewButton({ layer }: { layer?: number }) {
           </DropdownMenuTrigger>
           <DropdownMenuContent>
             {offered.map((by, i) => {
+              const at = holder(by);
               const name = `${REVIEWER_NAME[by]}'s review effort`;
               return (
                 <Fragment key={by}>
                   {i > 0 && <DropdownMenuSeparator />}
                   <DropdownMenuGroup aria-label={name}>
-                    <DropdownMenuLabel>{running[by] !== undefined ? `${REVIEWER_NAME[by]}'s review is running` : name}</DropdownMenuLabel>
-                    {REVIEW_EFFORTS.map(effort => (
-                      <DropdownMenuItem key={effort} disabled={busy(by)} onSelect={() => send(effort, by)}>
-                        {effort}
-                        {by === "claude" && effort === DEFAULT_EFFORT && (
-                          <span className="ml-auto pl-6 text-muted-foreground text-xs">default</span>
-                        )}
-                      </DropdownMenuItem>
-                    ))}
+                    <DropdownMenuLabel className="flex justify-between gap-6">
+                      <span>{at ? `${REVIEWER_NAME[at]}'s review is running` : name}</span>
+                      {by === "claude" && !at && <span className="font-normal">default {DEFAULT_EFFORT}</span>}
+                    </DropdownMenuLabel>
+                    {/* A row each, so the menu fits a phone. */}
+                    <div className="flex">
+                      {REVIEW_EFFORTS.map(effort => (
+                        <DropdownMenuItem
+                          key={effort}
+                          className="flex-1 justify-center px-3"
+                          disabled={busy(by)}
+                          onSelect={() => send(effort, by)}
+                        >
+                          {effort}
+                        </DropdownMenuItem>
+                      ))}
+                    </div>
                   </DropdownMenuGroup>
                 </Fragment>
               );
@@ -169,15 +184,29 @@ export function SecurityButton({ layer }: { layer: number }) {
   );
 }
 
+function OpenThread({ id }: { id: string }) {
+  const openThread = useChatStore(state => state.openThread);
+  return (
+    <button
+      type="button"
+      title="Open this finding's thread"
+      aria-label="Open this finding's thread"
+      className="hit ml-1 inline-flex cursor-pointer align-middle text-muted-foreground hover:text-primary"
+      onClick={() => openThread(id)}
+    >
+      <MessagesSquare className="size-3.5" />
+    </button>
+  );
+}
+
 const NOTE = "mt-1.5 text-sm text-muted-foreground";
 
 // What the latest review found, in the same list as the other things to settle: Claude's recommendation, how many
 // findings stand where, then each with where it is, whether Claude says to act on it, and what has become of it.
 export function ReviewBlock({ layer, security = false, by = "claude" }: { layer: number } & Kind) {
   const review = useReview().data;
-  const openThread = useChatStore(state => state.openThread);
   const fix = useFixRecommended();
-  const { request, findings } = useLatestReview(layer, { security, by });
+  const { request, findings, refuted } = useLatestReview(layer, { security, by });
   const repo = useLayer(layer)?.meta.repo;
   const n = request?.root.review?.n;
   if (!request || n === undefined) {
@@ -212,7 +241,7 @@ export function ReviewBlock({ layer, security = false, by = "claude" }: { layer:
             <MessageText text={answer.text} layer={layer} className={NOTE} />
           ) : (
             <p className={NOTE}>
-              {security ? "Claude is running a security review of" : `${name} is reviewing`}{" "}
+              {security ? "Claude is running a security review of" : `${name} ${by === "both" ? "are" : "is"} reviewing`}{" "}
               {ofStack ? "the whole stack" : "this pull request"}. Findings show here {background ? "when it's done" : "as they arrive"}.
             </p>
           )}
@@ -243,6 +272,24 @@ export function ReviewBlock({ layer, security = false, by = "claude" }: { layer:
           )}
         </>
       }
+      after={
+        refuted.length > 0 && (
+          <details className="mt-1.5 text-muted-foreground text-sm">
+            <Summary>
+              {refuted.length} {refuted.length === 1 ? "finding" : "findings"} the check refuted
+            </Summary>
+            <ul className={BLOCK_LIST}>
+              {refuted.map(({ root }) => (
+                <li key={root.id}>
+                  {root.anchor.loc && <span className="font-mono text-xs">{shortLabel(root.anchor)}</span>}{" "}
+                  {oneLine(root.text.split("\n")[0] ?? "")} <OpenThread id={root.id} />
+                  <MessageText text={`Refuted: ${root.review?.checked?.why ?? ""}`} layer={layer} className="mt-0.5" />
+                </li>
+              ))}
+            </ul>
+          </details>
+        )
+      }
     >
       {findings.map(({ root }) => {
         const open = standing(root) === "open";
@@ -267,15 +314,7 @@ export function ReviewBlock({ layer, security = false, by = "claude" }: { layer:
               <StateBadge state={root.state} />
               <FindingBadges message={root} />
               <RateFinding finding={root} className="ml-1" />
-              <button
-                type="button"
-                title="Open this finding's thread"
-                aria-label="Open this finding's thread"
-                className="hit ml-1 inline-flex cursor-pointer align-middle text-muted-foreground hover:text-primary"
-                onClick={() => openThread(root.id)}
-              >
-                <MessagesSquare className="size-3.5" />
-              </button>
+              <OpenThread id={root.id} />
             </span>
           </li>
         );

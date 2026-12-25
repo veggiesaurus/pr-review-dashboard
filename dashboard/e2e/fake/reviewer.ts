@@ -1,9 +1,25 @@
 // Stands in for `claude -p` and `agy` in a background review, saying what each does on its own stream. At xhigh effort
-// it never finishes, so a test can cancel it; at low effort agy is out of quota.
+// it never finishes, so a test can cancel it; at low effort agy is out of quota. The check after a review confirms what
+// Claude found and refutes the rest.
 const [name, ...args] = process.argv.slice(2);
 const claude = name === "claude";
 const asked = args.join(" ");
 const say = (event: unknown) => console.log(JSON.stringify(event));
+
+if (asked.includes("A code review of the change in")) {
+  const pool = (await Bun.file(`${args[args.indexOf("--add-dir") + 1]}/findings.json`).json()) as { id: string; summary: string }[];
+  const answers = pool.map(({ id, summary }) =>
+    summary.includes("redirect drops")
+      ? { id, verdict: "confirmed", reason: "The new URL is built from the slug alone.", lines: ["src/posts.ts:4"] }
+      : { id, verdict: "refuted", reason: "The route needs at least one character.", lines: ["src/posts.ts:2"] },
+  );
+  // Gemini on its own runs twice, and finds the same both times.
+  const same = [...new Set(pool.map(f => f.summary))].map(summary => pool.filter(f => f.summary === summary).map(f => f.id));
+  const summary = "Fix the redirect before merging: old links lose their query.";
+  await Bun.sleep(500);
+  say({ type: "result", subtype: "success", is_error: false, result: "", structured_output: { answers, same, summary } });
+  process.exit(0);
+}
 
 const report = {
   summary: claude ? "Fix the redirect before merging: old links lose their query." : "One edge case is worth a guard.",
