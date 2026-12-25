@@ -18,6 +18,14 @@ export type ReviewRun = { n: number; by: Reviewer; text: string; at: string };
 // Which reviewers this machine has besides the session, and what is running now.
 export type ReviewersInfo = { gemini: boolean; running: ReviewRun[] };
 
+// Whether a request covers a layer: a review of that PR, or of the whole stack it is in.
+export const covers = ({ anchor, review }: Pick<Message, "anchor" | "review">, layer: number) =>
+  ("layer" in anchor && anchor.layer === layer) || (review?.stack?.includes(layer) ?? false);
+
+// Whether a review of this PR was asked for and didn't fail, so there was one to miss what people flag on it.
+export const wasReviewed = (messages: Pick<Message, "from" | "replyTo" | "anchor" | "review">[], layer: number) =>
+  messages.some(m => m.review && !m.review.failed && m.from === "user" && !m.replyTo && covers(m, layer));
+
 // How bad a finding is. The skill ranks its findings; the session puts each in one of these.
 export const SEVERITIES = ["high", "medium", "low"] as const;
 export type Severity = (typeof SEVERITIES)[number];

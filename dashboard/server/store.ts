@@ -21,6 +21,7 @@ import {
 } from "../shared/messages";
 import type { Layer } from "../shared/payload";
 import {
+  covers,
   DISMISS_TEXT,
   type DismissReason,
   DOWN_TAG,
@@ -36,6 +37,7 @@ import {
   type Reviewer,
   ratingOf,
   reviewerName,
+  wasReviewed,
 } from "../shared/reviews";
 import { prKey, TICK_PREFIX } from "../shared/ticks";
 import { awaitsTry, TRY_TEXT } from "../shared/tries";
@@ -668,13 +670,6 @@ export class Store {
     return thread;
   }
 
-  // Whether a review was asked for on this PR, so there was one to miss what people flagged on it.
-  private reviewedLayer(layerId: number) {
-    return this.messages.some(
-      m => m.review && m.from === "user" && !m.replyTo && !cameToNothing(m) && this.layerOf(m.anchor)?.id === layerId,
-    );
-  }
-
   // The user says a review missed what a thread of the page's flags on the code.
   missThread(id: string): Miss | "not code" | "no review" | null {
     const thread = this.root(id);
@@ -686,7 +681,7 @@ export class Store {
     if (!layer || !anchor.path || !(anchor.kind === "line" || anchor.kind === "hunk" || anchor.kind === "file")) {
       return "not code";
     }
-    if (!this.reviewedLayer(layer.id)) {
+    if (!wasReviewed(this.messages, layer.id)) {
       return "no review";
     }
     return this.keepMiss({
@@ -711,7 +706,7 @@ export class Store {
     if (!layer) {
       return null;
     }
-    if (!this.reviewedLayer(layer.id)) {
+    if (!wasReviewed(this.messages, layer.id)) {
       return "no review";
     }
     return this.keepMiss({
@@ -794,7 +789,7 @@ export class Store {
           Boolean(m.review.security) === security &&
           reviewerOf(m) === reviewerOf(request) &&
           !cameToNothing(m) &&
-          (m.review.stack?.includes(layer) || this.layerOf(m.anchor)?.id === layer)
+          covers(m, layer)
             ? (m.review.sigs ?? [])
             : [],
         ),

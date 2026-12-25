@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Message, RatingRequest } from "shared/messages";
-import type { FeedbackResponse, Miss } from "shared/reviews";
+import { type FeedbackResponse, type Miss, wasReviewed } from "shared/reviews";
 
 import { api } from "src/queries/api";
 import { useMessages } from "src/queries/messages.query";
@@ -40,6 +40,7 @@ export const useUnmarkMiss = () => useFeedbackMutation((source: string) => api.d
 export const useSuggestReviewMd = () =>
   useFeedbackMutation((layer: number) => api.post("feedback/suggest", { json: { layer } }).json<Message>());
 
-// Whether a review of this PR was asked for, so there was one to miss what people flag on it.
-export const useReviewed = (layer: number | undefined) =>
-  useMessages().data?.some(m => m.review && m.from === "user" && !m.replyTo && "layer" in m.anchor && m.anchor.layer === layer) ?? false;
+export function useReviewed(layer: number | undefined) {
+  const messages = useMessages().data;
+  return messages !== undefined && layer !== undefined && wasReviewed(messages, layer);
+}
