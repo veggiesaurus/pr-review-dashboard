@@ -111,7 +111,7 @@ bun run storybook:build && bun run storybook:check
 ## Not done, or not tried
 
 - Posting to GitHub has only run against a stand-in for `gh`, never against GitHub, so GitHub's own answers to it (a line it refuses, a comment while you have a pending review open) are untested.
-- A Gemini review has only run with another of `agy`'s models standing in for Gemini, so how good Gemini's findings are with the prompt, and whether it keeps to the two folders, is untested.
+- Gemini has reviewed only two changes for real, a small made-up one and one pull request here, two runs of each on a Mac. What it reported was right, but its two runs on the pull request didn't report the same bugs. High and xhigh effort, a stack, and `agy` on Linux are untested.
 - Only Chromium has been tried. Not WebKit or Firefox, not a touch device, and not the desktop app's browser pane.
 - The diagram worker's prompts were tuned on about 50 real PRs, but diagrams have only just moved into the guide beside their sections, so how that reads on a long PR with several diagrams is untested.
 - A long heading on a folded block can run under the count of what it holds.
