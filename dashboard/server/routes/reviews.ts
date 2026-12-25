@@ -11,7 +11,7 @@ import {
   suggestSchema,
   triesRequestSchema,
 } from "../../shared/messages";
-import type { Reviewer, ReviewersInfo } from "../../shared/reviews";
+import { REVIEWER_NAME, type Reviewer, type ReviewersInfo } from "../../shared/reviews";
 import type { AppDeps } from "../app";
 import { type Env, only, small } from "../guards";
 
@@ -21,7 +21,7 @@ export function reviewsRoutes({ store, reviewers }: AppDeps) {
   const app = new Hono<Env>();
 
   // Which reviewers this machine has, and the reviews running in the background now.
-  app.get("/reviewers", only("owner"), c => c.json<ReviewersInfo>(reviewers?.info ?? { gemini: false, running: [] }));
+  app.get("/reviewers", only("owner"), c => c.json<ReviewersInfo>(reviewers?.info ?? { gemini: false, both: false, running: [] }));
 
   // The user asks for a review of one PR, or the whole stack; the request is a thread. The server runs it in the
   // background, except a security review and any this machine has no `claude` for, which the session is told how to answer.
@@ -33,8 +33,12 @@ export function reviewsRoutes({ store, reviewers }: AppDeps) {
     }
     const by: Reviewer = asked.by ?? "claude";
     const background = reviewers?.has(by) ?? false;
-    if (by === "gemini" && !background) {
-      return c.json({ error: "Gemini reviews need Google's Antigravity CLI, and there is no agy on this machine's PATH" }, 409);
+    if (by !== "claude" && !background) {
+      const missing =
+        by === "both" && !reviewers?.has("claude")
+          ? "Claude Code, and there is no claude"
+          : "Google's Antigravity CLI, and there is no agy";
+      return c.json({ error: `${REVIEWER_NAME[by]} reviews need ${missing} on this machine's PATH` }, 409);
     }
     const request =
       "stack" in asked

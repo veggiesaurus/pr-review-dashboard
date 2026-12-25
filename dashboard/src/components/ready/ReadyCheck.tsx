@@ -356,6 +356,7 @@ export function ReadyCheck({ layer }: { layer: number }) {
       <div className={BLOCKS}>
         <ReviewBlock layer={layer} />
         <ReviewBlock layer={layer} by="gemini" />
+        <ReviewBlock layer={layer} by="both" />
         <ReviewBlock layer={layer} security />
         <ActionBlock layer={layer} skill="simplify" />
         <ActionBlock layer={layer} skill="run" />

@@ -5,7 +5,7 @@ import { expect, test } from "./fixtures";
 
 const ready = (page: Page) => page.getByRole("region", { name: "Before you mark it ready" });
 
-const efforts = (page: Page, name: string) => page.getByRole("group", { name: `${name}'s review effort` });
+const efforts = (page: Page, name: string) => page.getByRole("group", { name: `${name}'s review effort`, exact: true });
 
 async function atEffort(page: Page, name: string, effort: string) {
   await ready(page).getByRole("button", { name: "Review options" }).click();
@@ -23,9 +23,13 @@ test("Claude and Gemini review side by side, each in its own block, and the sess
   await expect(ready(page).getByText("read_file: src/posts.ts")).toBeVisible();
 
   await expect(ready(page).getByText("Claude's review (1)")).toBeVisible();
-  await expect(ready(page).getByText("Gemini's review (1)")).toBeVisible();
   await expect(ready(page).getByText("The redirect drops the query string")).toBeVisible();
+  // The check refuted what Gemini found, so it is folded away with why.
+  await expect(ready(page).getByText("Gemini's review (0)")).toBeVisible();
+  await expect(ready(page).getByText("An empty slug redirects to the index")).toBeHidden();
+  await ready(page).getByText("1 finding the check refuted").click();
   await expect(ready(page).getByText("An empty slug redirects to the index")).toBeVisible();
+  await expect(ready(page).getByText("Refuted: The route needs at least one character.")).toBeVisible();
   expect(listener.frames.filter(frame => /review \d+ requested/.test(frame))).toEqual([]);
 });
 
@@ -38,4 +42,18 @@ test("a review that can't run says why, and one that is running can be cancelled
   await ready(page).getByRole("button", { name: "Cancel" }).click();
   await expect(ready(page).getByText("Claude's review didn't finish")).toBeVisible();
   await expect(ready(page).getByRole("button", { name: "Claude Review" })).toBeEnabled();
+});
+
+test("Claude and Gemini together give one checked list, and hold up a review by either", async ({ page }) => {
+  await atEffort(page, "Claude and Gemini", "high");
+  await expect(ready(page).getByText("Claude: Read: src/posts.ts")).toBeVisible();
+  await expect(ready(page).getByText("Gemini: read_file: src/posts.ts")).toBeVisible();
+  await expect(ready(page).getByRole("button", { name: "Review options" })).toBeDisabled();
+  await expect(ready(page).getByText("Claude and Gemini's review (1)")).toBeVisible();
+  await expect(ready(page).getByText("Confirmed", { exact: true })).toBeVisible();
+  await ready(page).getByText("1 finding the check refuted").click();
+  await expect(ready(page).getByText("An empty slug redirects to the index")).toBeVisible();
+
+  await ready(page).getByRole("button", { name: "Open this finding's thread" }).first().click();
+  await expect(page.getByText("Confirmed by a second look: The new URL is built from the slug alone.").first()).toBeVisible();
 });
