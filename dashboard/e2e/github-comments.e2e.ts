@@ -92,6 +92,59 @@ test("Post to GitHub in a line's box comments on that line, on the commit the gu
   await expect(card(page, "src/slug.ts")).toContainText("Could this be one regex?");
 });
 
+test("Add to review keeps comments back until the review is submitted, all at once", async ({ page, gh }) => {
+  await row(page, "src/slug.ts", 2).getByRole("button", { name: "Comment on line 2", exact: true }).click();
+  await page.getByRole("textbox", { name: /^Message about/ }).pressSequentially("Could this be one regex?");
+  await page.getByRole("button", { name: "Add to review" }).click();
+  const waiting = card(page, "src/slug.ts").locator("[id^=t-gh-]").filter({ hasText: "Could this be one regex?" });
+  await expect(waiting.getByText("In your review, only you can see it")).toBeVisible();
+
+  // With a review open GitHub takes no comment of its own, so only Add to review is offered.
+  const open = thread(page, "T_1");
+  await open.getByRole("button", { name: "Reply" }).click();
+  await open.getByRole("textbox", { name: "Reply" }).pressSequentially("Redirect is in #131 now.");
+  await expect(open.getByRole("button", { name: "Post to GitHub" })).toHaveCount(0);
+  await open.getByRole("button", { name: "Add to review" }).click();
+  await expect(open.getByText("In your review, only you can see it")).toBeVisible();
+
+  await waiting.getByRole("button", { name: "Edit" }).click();
+  await waiting.getByRole("textbox", { name: "Edit your comment" }).press("End");
+  await waiting.getByRole("textbox", { name: "Edit your comment" }).pressSequentially(" Or two.");
+  await waiting.getByRole("button", { name: "Save" }).click();
+  await expect(waiting).toContainText("Could this be one regex? Or two.");
+
+  await page.getByRole("button", { name: "Submit review, 2 comments waiting" }).click();
+  const dialog = page.getByRole("dialog", { name: "Submit your review of #128" });
+  await expect(dialog.getByRole("list", { name: "Comments in the review" }).getByRole("listitem")).toHaveCount(2);
+  // The fixture's owner opened the PR.
+  await expect(dialog.getByRole("radio", { name: /Approve/ })).toBeDisabled();
+  await dialog.getByRole("textbox", { name: "Summary" }).pressSequentially("Two small things.");
+  await dialog.getByRole("button", { name: "Submit review" }).click();
+
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("In your review, only you can see it")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Submit review/ })).toHaveCount(0);
+  expect(gh.read().submitted).toEqual([{ event: "COMMENT", body: "Two small things.", comments: 2 }]);
+  expect(gh.callsWith("--method POST")).toHaveLength(0);
+});
+
+test.describe("on someone else's pull request, with a review started on GitHub", () => {
+  test.use({ github: { own: false, draftReview: { id: "R_1", body: "From my phone" } } });
+
+  test("it can be approved with the summary written there, or discarded", async ({ page, gh }) => {
+    await page.getByRole("button", { name: "Submit review, 0 comments waiting" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("textbox", { name: "Summary" })).toContainText("From my phone");
+    await dialog.getByRole("button", { name: "Discard review" }).click();
+    await expect(dialog.getByText("Discard the review?")).toBeVisible();
+    await dialog.getByRole("button", { name: "Keep it" }).click();
+    await dialog.getByRole("radio", { name: /Approve/ }).check();
+    await dialog.getByRole("button", { name: "Submit review" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(gh.read().submitted).toEqual([{ event: "APPROVE", body: "From my phone", comments: 0 }]);
+  });
+});
+
 test.describe("once the pull request has moved past the guide's commit", () => {
   test.use({ github: { liveHead: "1111111111111111111111111111111111111111" } });
 

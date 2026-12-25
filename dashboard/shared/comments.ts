@@ -55,11 +55,18 @@ export type CommentsResponse = {
   canPost: boolean;
   // Whose login posts would go under, when canPost.
   login: string | null;
+  // The login's own review of this PR that it has started and not submitted, here or on GitHub, when canPost.
+  review: DraftReview | null;
+  // The login opened this PR, and GitHub takes neither an approval nor a request for changes from its author.
+  ownPr: boolean;
   // Who an @ in a comment to GitHub can name; pictures at GET /api/layers/:layer/comments/avatar/:login.
   people: GithubUser[];
   error: string | null;
   at: string;
 };
+
+// count is how many comments wait in it, and body the summary written so far.
+export type DraftReview = { count: number; body: string };
 
 // An issue or pull request of the repo, for the # list: state is a key of the page's state icons, such as "pr:merged".
 export type IssueOption = { number: number; title: string; state: string };
@@ -68,12 +75,23 @@ export type GithubUser = { login: string; name: string | null; avatar: boolean }
 
 const commentText = z.string().trim().min(1).max(16_000);
 
-// One comment straight to GitHub on a line of the diff, outside any review.
+// One comment on a line of the diff: straight to GitHub, or with review into the login's draft review there, which is
+// started when there is none.
 export const lineCommentSchema = z.object({
   anchor: anchorSchema.refine(anchor => anchor.kind === "line", "only a line can take a comment"),
   body: commentText,
+  review: z.boolean().optional(),
 });
-export const threadReplySchema = z.object({ body: commentText });
+export const threadReplySchema = z.object({ body: commentText, review: z.boolean().optional() });
+export type ThreadReplyRequest = z.input<typeof threadReplySchema>;
+// Rewords a comment of the draft review, or with null takes it out.
+export const draftSchema = z.object({ comment: z.string().regex(/^[A-Za-z0-9_=-]{1,100}$/), body: commentText.nullable() });
+export type DraftRequest = z.input<typeof draftSchema>;
+export const REVIEW_ACTIONS = ["comment", "approve", "request-changes", "discard"] as const;
+export type ReviewAction = (typeof REVIEW_ACTIONS)[number];
+// Submits the draft review with a summary, or discards it with every comment in it.
+export const submitReviewSchema = z.object({ action: z.enum(REVIEW_ACTIONS), body: z.string().trim().max(16_000).default("") });
+export type SubmitReviewRequest = z.input<typeof submitReviewSchema>;
 export const resolveSchema = z.object({ resolved: z.boolean() });
 export type LineCommentRequest = z.input<typeof lineCommentSchema>;
 
@@ -86,4 +104,5 @@ export type InlinePlace = {
   startSide?: "LEFT" | "RIGHT";
 };
 
+// url is null for one that went into the draft review, which nobody else can open yet.
 export type CommentResult = { url: string | null };

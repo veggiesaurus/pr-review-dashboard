@@ -2,6 +2,7 @@ import { useRef } from "react";
 import type { Layer } from "shared/payload";
 
 import { ClaudeButton } from "src/components/chat/ClaudePanel";
+import { SubmitReview } from "src/components/chat/GithubReview";
 import { RebuildButton } from "src/components/chat/RebuildButton";
 import { DeviceButton } from "src/components/devices/DeviceButton";
 import { KeysHelp } from "src/components/guide/Keyboard";
@@ -79,7 +80,7 @@ export function TopBar({ layer }: { layer: number }) {
           </a>
         ) : null}
         {!stacked && (
-          <h1 className="min-w-32 flex-1 truncate font-serif text-base max-[860px]:min-w-0 max-[700px]:sr-only" title={meta.title}>
+          <h1 className="min-w-24 flex-1 truncate font-serif text-base max-[860px]:min-w-0 max-[700px]:sr-only" title={meta.title}>
             <Prose text={meta.title || "Untitled review"} layer={layer} />
           </h1>
         )}
@@ -107,6 +108,7 @@ export function TopBar({ layer }: { layer: number }) {
             <ViewMenu layer={layer} />
           </span>
         )}
+        <SubmitReview layer={layer} />
         <ClaudeButton />
         <PageActions />
       </div>

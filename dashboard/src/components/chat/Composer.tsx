@@ -2,11 +2,12 @@ import { useState } from "react";
 import type { Anchor } from "shared/messages";
 
 import { composerText, saveComposerText, useChatStore } from "src/components/chat/chat.store";
+import { GithubButtons } from "src/components/chat/GithubReview";
 import { MarkdownEditor } from "src/components/chat/MarkdownEditor";
 import { describe } from "src/components/chat/notes";
 import { Screenshots, useScreenshots } from "src/components/chat/Screenshots";
 import { SEND_KEYS } from "src/components/chat/SendControls";
-import { ClaudeMark, GithubMark } from "src/components/ui/brands";
+import { ClaudeMark } from "src/components/ui/brands";
 import { Button } from "src/components/ui/button";
 import { useCommentOnLine, useComments } from "src/queries/comments.query";
 import { errorText, useAddMessage } from "src/queries/messages.mutation";
@@ -64,9 +65,9 @@ export function Composer({
       add.mutate({ text, anchor, ...(shots.images.length && { images: shots.images }) }, { onSuccess: done });
     }
   };
-  const comment = () => {
+  const comment = (review: boolean) => {
     if (!blocked && toGithub && anchor.kind === "line" && shots.images.length === 0) {
-      github.mutate({ anchor, body: text }, { onSuccess: done });
+      github.mutate({ anchor, body: text, ...(review && { review }) }, { onSuccess: done });
     }
   };
 
@@ -96,22 +97,13 @@ export function Composer({
           Cancel
         </Button>
         {toGithub && (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="pointer-coarse:h-11"
-            onClick={comment}
+          <GithubButtons
+            comments={toGithub}
+            sending={github.isPending ? (github.variables.review ? "review" : "now") : null}
             disabled={blocked || shots.images.length > 0}
-            title={
-              shots.images.length > 0
-                ? "Screenshots can't go to GitHub from here; remove them or add them on GitHub"
-                : `Posts it on the pull request now, as @${toGithub.login ?? "your gh login"}. Claude doesn't see it.`
-            }
-          >
-            <GithubMark />
-            {github.isPending ? "Posting…" : "Post to GitHub"}
-          </Button>
+            why={shots.images.length > 0 ? "Screenshots can't go to GitHub from here; remove them or add them on GitHub" : undefined}
+            onSend={comment}
+          />
         )}
         <Button
           type="button"

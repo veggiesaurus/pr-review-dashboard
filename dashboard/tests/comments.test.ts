@@ -8,7 +8,10 @@ type Call = { cmd: string[]; input?: string };
 const HEAD = "a".repeat(40);
 const POSTED = { id: 7, html_url: "https://github.com/acme/shop/pull/12#pullrequestreview-7", state: "PENDING" };
 
-function threadsJson(head = HEAD) {
+// gone is a review just discarded, whose comments GitHub still lists.
+type Draft = { id: string; body: string; count: number; gone?: boolean };
+
+function threadsJson(head = HEAD, draft?: Draft, own = false) {
   const comment = (id: string, login: string, databaseId = 100) => ({
     id,
     databaseId,
@@ -48,7 +51,10 @@ function threadsJson(head = HEAD) {
           ],
         },
         pullRequest: {
+          id: "PR_12",
           headRefOid: head,
+          viewerDidAuthor: own,
+          reviews: { nodes: draft && !draft.gone ? [{ id: draft.id, body: draft.body, comments: { totalCount: draft.count } }] : [] },
           participants: { nodes: [{ login: "Octo", name: "Octo Cat", avatarUrl: "https://avatars.githubusercontent.com/u/1?v=4" }] },
           reviewThreads: {
             totalCount: 4,
@@ -57,6 +63,9 @@ function threadsJson(head = HEAD) {
               thread("t2", 2, "LEFT", false),
               thread("t3", 1, "LEFT", false),
               thread("t4", null, "RIGHT", true),
+              ...(draft
+                ? [{ ...thread("t5", 2, "RIGHT", false), comments: { nodes: [{ ...comment("t5c", "angus"), state: "PENDING" }] } }]
+                : []),
             ],
           },
         },
@@ -67,11 +76,19 @@ function threadsJson(head = HEAD) {
 
 const RESOLVED = (verb: string, isResolved: boolean) => JSON.stringify({ data: { [verb]: { thread: { id: "t1", isResolved } } } });
 
-function stub(options: { head?: string; refuse?: string } = {}) {
+function stub(options: { head?: string; refuse?: string; draft?: Draft; own?: boolean } = {}) {
   const calls: Call[] = [];
   const runner: Runner = async (cmd, _cwd, _timeout, input) => {
     calls.push({ cmd, input });
     const out = (stdout: string) => ({ code: 0, stdout, stderr: "" });
+    if (cmd[2] === "graphql" && input) {
+      const verb = JSON.parse(input).query.match(/\{ (\w+)\(input/)[1];
+      // Each kind of thing a mutation can make, so whichever its answer is read for is there.
+      const id = { id: "made" };
+      return options.refuse && options.refuse === verb
+        ? { code: 1, stdout: JSON.stringify({ data: { [verb]: null }, errors: [{ message: "Line could not be resolved" }] }), stderr: "" }
+        : out(JSON.stringify({ data: { [verb]: { pullRequestReview: id, thread: id, comment: id } } }));
+    }
     if (cmd[2] === "graphql") {
       const query = cmd.find(arg => arg.startsWith("query=")) ?? "";
       if (query.startsWith("query=mutation")) {
@@ -84,7 +101,7 @@ function stub(options: { head?: string; refuse?: string } = {}) {
         }
         return out(query.includes("unresolve") ? RESOLVED("unresolveReviewThread", false) : RESOLVED("resolveReviewThread", true));
       }
-      return out(threadsJson(options.head));
+      return out(threadsJson(options.head, options.draft, options.own));
     }
     if (cmd[2]?.startsWith("repos/acme/shop/issues")) {
       return out(
@@ -105,6 +122,14 @@ function stub(options: { head?: string; refuse?: string } = {}) {
     calls,
     runner,
     posts: () => calls.filter(call => call.cmd.includes("--method")),
+    // The mutations sent as a JSON body, each as its name and its input.
+    sent: () =>
+      calls
+        .filter(call => call.cmd[2] === "graphql" && call.input)
+        .map(call => {
+          const { query, variables } = JSON.parse(call.input ?? "");
+          return [query.match(/\{ (\w+)\(input/)[1], variables.input];
+        }),
     mutations: () => calls.filter(call => call.cmd.some(arg => arg.startsWith("query=mutation"))),
   };
 }
@@ -256,6 +281,114 @@ describe("commenting on GitHub from the page", () => {
     );
     const resolved = await page("/api/layers/12/comments/threads/t1/resolve", post({ resolved: true }));
     expect(((await resolved.json()) as { error: string }).error).toBe("GitHub refused it: Resource not accessible");
+  });
+});
+
+describe("a review on GitHub, written from the page", () => {
+  const DRAFT = { id: "R_1", body: "", count: 1 };
+  const line = "/api/layers/12/comments/line";
+  const reply = "/api/layers/12/comments/threads/t1/reply";
+  const submit = "/api/layers/12/comments/review";
+  const drafts = "/api/layers/12/comments/drafts";
+  const app = (options: Parameters<typeof stub>[0] = {}) => {
+    const fake = stub(options);
+    return { fake, ...setup({ runner: fake.runner, githubComments: true }) };
+  };
+  const errorOf = async (response: Response) => ((await response.json()) as { error: string }).error;
+
+  test("the first comment starts the review in the same call, and the next is added to it", async () => {
+    const fresh = app();
+    const ranged = { ...addedLine, line: 1, endLine: 2 };
+    expect((await fresh.page(line, fresh.post({ anchor: ranged, body: "Why trim here?", review: true }))).status).toBe(200);
+    const thread = { path: "src/slug.ts", line: 2, side: "RIGHT", startLine: 1, startSide: "RIGHT", body: "Why trim here?" };
+    expect(fresh.fake.sent()).toEqual([["addPullRequestReview", { pullRequestId: "PR_12", commitOID: HEAD, threads: [thread] }]]);
+
+    const started = app({ draft: DRAFT });
+    expect((await started.page(line, started.post({ anchor: ranged, body: "Why trim here?", review: true }))).status).toBe(200);
+    expect(started.fake.sent()).toEqual([["addPullRequestReviewThread", { pullRequestReviewId: "R_1", ...thread }]]);
+    expect([...fresh.fake.posts(), ...started.fake.posts()]).toEqual([]);
+  });
+
+  test("a reply goes into the review, and one GitHub refuses takes back the review started for it", async () => {
+    const ok = app();
+    expect((await ok.page(reply, ok.post({ body: "Agreed.", review: true }))).status).toBe(200);
+    expect(ok.fake.sent()).toEqual([
+      ["addPullRequestReview", { pullRequestId: "PR_12" }],
+      ["addPullRequestReviewThreadReply", { pullRequestReviewId: "made", pullRequestReviewThreadId: "t1", body: "Agreed." }],
+    ]);
+    const refused = app({ refuse: "addPullRequestReviewThreadReply" });
+    const answer = await refused.page(reply, refused.post({ body: "Agreed.", review: true }));
+    expect(answer.status).toBe(502);
+    expect(await errorOf(answer)).toBe("GitHub refused it: Line could not be resolved");
+    expect(refused.fake.sent().at(-1)).toEqual(["deletePullRequestReview", { pullRequestReviewId: "made" }]);
+    // A review that was there already stays.
+    const kept = app({ draft: DRAFT, refuse: "addPullRequestReviewThreadReply" });
+    await kept.page(reply, kept.post({ body: "Agreed.", review: true }));
+    expect(kept.fake.sent()).toHaveLength(1);
+  });
+
+  test("while a review is open a comment of its own isn't sent, since GitHub would refuse it", async () => {
+    const { page, post, fake } = app({ draft: DRAFT });
+    const read = (await (await page("/api/layers/12/comments")).json()) as CommentsResponse;
+    expect(read).toMatchObject({ review: { count: 1, body: "" }, ownPr: false });
+    expect(read.threads.at(-1)?.comments[0]?.pending).toBe(true);
+    for (const response of [await page(line, post({ anchor: addedLine, body: "x" })), await page(reply, post({ body: "x" }))]) {
+      expect(response.status).toBe(409);
+      expect(await errorOf(response)).toContain("You have a review started");
+    }
+    expect([...fake.posts(), ...fake.sent()]).toEqual([]);
+  });
+
+  test("a comment GitHub still lists once its review is gone isn't shown as a draft", async () => {
+    const { page } = app({ draft: { ...DRAFT, gone: true } });
+    const read = (await (await page("/api/layers/12/comments")).json()) as CommentsResponse;
+    expect(read.review).toBeNull();
+    expect(read.threads.map(thread => thread.id)).toEqual(["t1", "t2", "t3", "t4"]);
+    expect(read.threads.flatMap(thread => thread.comments).some(comment => comment.pending)).toBe(false);
+  });
+
+  test("submitting sends the verdict and the summary; an author can't approve their own PR", async () => {
+    const { page, post, fake } = app({ draft: DRAFT });
+    expect((await page(submit, post({ action: "request-changes", body: " Two things. " }))).status).toBe(200);
+    expect((await page(submit, post({ action: "comment" }))).status).toBe(200);
+    expect(fake.sent()).toEqual([
+      ["submitPullRequestReview", { pullRequestReviewId: "R_1", event: "REQUEST_CHANGES", body: "Two things." }],
+      ["submitPullRequestReview", { pullRequestReviewId: "R_1", event: "COMMENT" }],
+    ]);
+    const own = app({ draft: DRAFT, own: true });
+    expect((await own.page(submit, own.post({ action: "approve" }))).status).toBe(403);
+    expect((await own.page(submit, own.post({ action: "comment" }))).status).toBe(200);
+    const none = app();
+    expect((await none.page(submit, none.post({ action: "approve" }))).status).toBe(404);
+    expect((await none.session(submit, none.post({ action: "approve" }))).status).toBe(403);
+    expect(none.fake.sent()).toEqual([]);
+  });
+
+  test("a waiting comment can be reworded or deleted, a posted one can't, and the last one takes the review with it", async () => {
+    const { page, post, fake } = app({ draft: { ...DRAFT, count: 2 } });
+    expect((await page(drafts, post({ comment: "t5c", body: "Better." }))).status).toBe(200);
+    expect((await page(drafts, post({ comment: "t5c", body: null }))).status).toBe(200);
+    expect((await page(drafts, post({ comment: "t1c", body: null }))).status).toBe(404);
+    expect(fake.sent()).toEqual([
+      ["updatePullRequestReviewComment", { pullRequestReviewCommentId: "t5c", body: "Better." }],
+      ["deletePullRequestReviewComment", { id: "t5c" }],
+    ]);
+    const last = app({ draft: DRAFT });
+    expect((await last.page(drafts, last.post({ comment: "t5c", body: null }))).status).toBe(200);
+    expect((await last.page(submit, last.post({ action: "discard" }))).status).toBe(200);
+    expect(last.fake.sent()).toEqual([
+      ["deletePullRequestReview", { pullRequestReviewId: "R_1" }],
+      ["deletePullRequestReview", { pullRequestReviewId: "R_1" }],
+    ]);
+  });
+
+  test("nothing goes with --no-github-comments", async () => {
+    const fake = stub({ draft: DRAFT });
+    const { page, post } = setup({ runner: fake.runner, githubComments: false });
+    expect((await page(submit, post({ action: "approve" }))).status).toBe(403);
+    expect((await page(drafts, post({ comment: "t5c", body: null }))).status).toBe(403);
+    expect(fake.calls).toEqual([]);
+    expect(((await (await page("/api/layers/12/comments")).json()) as CommentsResponse).review).toBeNull();
   });
 });
 

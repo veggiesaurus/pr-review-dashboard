@@ -25,7 +25,7 @@ Threads and reviewed ticks are kept in `prg.db`, a SQLite file in the state file
 
 `--host ADDRESS` also listens on that address of this machine and adds `lanLink` to the state file, for a phone on the same network. Only start it that way when the user asks, and say that the link is plain HTTP on their network.
 
-The owner can comment on the pull request from the page, as their own `gh` login: reply to, resolve and react to its review threads, and comment on a line. Pass `--no-github-comments` only when the user asks for the review with GitHub read-only. The session never posts; each post is the user's own click, and none of it reaches the session.
+The owner can comment on the pull request from the page, as their own `gh` login: reply to, resolve and react to its review threads, comment on a line, and write and submit a review. Pass `--no-github-comments` only when the user asks for the review with GitHub read-only. The session never posts; each post is the user's own click, and none of it reaches the session.
 
 ## Listening
 
