@@ -112,7 +112,7 @@ bun run storybook:build && bun run storybook:check
 ## Not done, or not tried
 
 - A review's drafts have run against GitHub itself: starting one, a line and a range, a reply, an edit, a delete and a discard. Posting a comment of its own, submitting a review, and a line GitHub refuses, have only run against a stand-in for `gh`.
-- Gemini has reviewed only two changes for real, a small made-up one and one pull request here, two runs of each on a Mac. What it reported was right, but its two runs on the pull request didn't report the same bugs. High and xhigh effort, a stack, and `agy` on Linux are untested.
+- Gemini Helium has reviewed only three changes for real, all on a Mac: a small made-up one, and two pull requests here, one of them with bugs planted in it. What it reported was right. At high effort it found all eight planted bugs, and two of the seven known in the other; at medium it found one of those seven in one run and none in the next, so high is the one to pick. Xhigh effort, a stack, and `agy` on Linux are untested.
 - Only Chromium has been tried. Not WebKit or Firefox, not a touch device, and not the desktop app's browser pane.
 - The diagram worker's prompts were tuned on about 50 real PRs, but diagrams have only just moved into the guide beside their sections, so how that reads on a long PR with several diagrams is untested.
 - A long heading on a folded block can run under the count of what it holds.
