@@ -287,6 +287,7 @@ describe("a review in the background", () => {
     const { event, message } = JSON.parse(seen.input);
     expect(event).toBe("user");
     expect(message.content).not.toMatch(/\{[A-Z]+\}/);
+    expect(message.content).toContain("A rule this change breaks is a finding of its own");
   });
 
   test("each reviewer is told only what it left open itself, and what was dismissed from either", async () => {
