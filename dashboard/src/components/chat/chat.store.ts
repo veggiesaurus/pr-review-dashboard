@@ -13,6 +13,9 @@ type ChatState = {
   // Whether the page's socket to the server is up, which the panel and its button both show.
   connected: boolean;
   setConnected: (connected: boolean) => void;
+  // The user stopped the server from this page, so its going isn't news.
+  stopped: boolean;
+  setStopped: () => void;
   focus: Focus;
   openComposer: (anchor: Anchor) => void;
   closeComposer: () => void;
@@ -90,6 +93,8 @@ export const useChatStore = create<ChatState>(set => ({
   chatOpen: reopened !== null && reopened.kind !== "line",
   connected: false,
   setConnected: connected => set({ connected }),
+  stopped: false,
+  setStopped: () => set({ stopped: true }),
   focus: reopened && reopened.kind !== "line" ? { kind: "anchor", anchor: reopened } : null,
   openComposer: anchor => {
     remember(anchor);
