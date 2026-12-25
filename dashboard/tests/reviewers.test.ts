@@ -760,6 +760,12 @@ describe("the commands", () => {
 
   test("the prompt names each layer's diff on a stack", () => {
     const text = geminiText([...layers, ...layers], "/c", { known: true, rules: null });
+    // Beside Claude it is after what must not get through, and nothing tells it to report small things too.
+    const serious = geminiText(layers, "/c", { known: false, rules: null }, { serious: true });
+    expect(serious).toContain("the ones that must not get through");
+    expect(serious).not.toContain("the small ones too");
+    expect(text).toContain("the small ones too");
+    expect(serious + text).not.toMatch(/\{[A-Z]+\}/);
     expect(text).toContain("`layer`: the number");
     expect(text).toContain("/c/12.diff");
     expect(text).not.toContain("REVIEW.md");

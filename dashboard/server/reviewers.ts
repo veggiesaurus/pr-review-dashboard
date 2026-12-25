@@ -211,13 +211,33 @@ export function checkCommand({ claude, context, stacked, rules }: CheckRun): Com
 }
 
 // On its own Gemini reviews in two runs at once, each after another kind of bug: one run has to find its way without a
-// search, and settles for the first few it sees. Beside Claude one run is enough, and spares the user's quota.
+// search, and settles for the first few it sees.
 export const GEMINI_FOCUS = [
   "the changed lines and what depends on them: steps 2 to 4, each hunk with the function it is in, each line that was taken away, and everything that calls, reads or has to agree with what changed",
   "state and failure: steps 5 and 6, what is stored, reset, compared, late or gone, and every input and error that could break it, in the change and in the code that uses it",
 ];
 
-export function geminiText(layers: Layer[], context: string, has: Has, focus?: string) {
+const FULL = {
+  aim: "Another reviewer may be looking at it too: don't guess at what they'd say, report what you find yourself. Your job is to find every bug the change brings in or runs into. Each finding is checked against the code by someone else before the author sees it, so one you leave out is lost and one that turns out wrong costs little.",
+  bar: "Report every bug you have a concrete way to trigger, the small ones too, however many that makes.",
+  focus: "",
+};
+
+// What Gemini does beside Claude, whose review is the full one: a second pair of eyes for what must not be missed. A
+// long list of its own mostly repeats Claude's and adds small things.
+const SERIOUS = {
+  aim: "Someone else reviews the whole of it, and has the small bugs. Your job is the ones that must not get through: a wrong result or behaviour that users will meet, data lost or corrupted, someone seeing or doing what they may not, a crash, a hang or an outage. Each finding is checked against the code by someone else before the author sees it, so a serious problem you only half trust is worth reporting, and a small one never is.",
+  bar: "Report only what you would call `high`, and what you would hold the merge for. Each needs its exact trigger: who does what, from which starting state, and what goes wrong. None is a fine answer, and better than a small bug made to sound like a big one.",
+  focus: [
+    "Do this before step 2, and let it decide where you spend your time. From the diff, list what the change has a hand in that could do real harm: who may do what, stored data, money, shared state, messages and jobs, anything other systems rely on. For each, write down the worst that happens if the change got it wrong. Then take them worst first, and read until you have either the path through the code that makes it happen or the line that rules it out.",
+    "Ask these of each one it applies to. Can someone with fewer rights reach or change what belongs to someone with more, or to another customer, by passing another id? Is every way in checked, or only the one the change was written for? What is left behind when it stops half way, runs twice, or runs beside itself? What do records written before this change look like to the new code, and the new ones to the old? Which case did the old code handle that now falls through without an error? What does the change need elsewhere that isn't there?",
+  ].join("\n\n"),
+};
+
+type GeminiBrief = { focus?: string; serious?: boolean };
+
+export function geminiText(layers: Layer[], context: string, has: Has, { focus, serious }: GeminiBrief = {}) {
+  const brief = serious ? SERIOUS : FULL;
   const stacked = layers.length > 1;
   const diffs = layers.map(
     layer =>
@@ -225,6 +245,8 @@ export function geminiText(layers: Layer[], context: string, has: Has, focus?: s
   );
   const fill: Record<string, string> = {
     CONTEXT: context,
+    AIM: brief.aim,
+    BAR: brief.bar,
     DIFFS: [
       ...diffs,
       ...(stacked
@@ -239,7 +261,7 @@ export function geminiText(layers: Layer[], context: string, has: Has, focus?: s
       : "",
     FOCUS: focus
       ? `\nTwo reviewers share this change, each with all of it. Yours is ${focus}. Spend most of your time there, and read as many files as it takes. Report any other bug you come across too.\n`
-      : "",
+      : brief.focus && `\n${brief.focus}\n`,
     TRUST: has.rules ? "; only that REVIEW.md, with the skills it names, has a say in how you review" : "",
     LAYER: stacked ? "\n- `layer`: the number of the pull request whose diff has the line." : "",
   };
@@ -717,12 +739,12 @@ export class Reviewers {
     writeFileSync(join(context, "uses.txt"), usesText(names, grep?.stdout ?? ""));
     const settings = join(dirname(tree), "settings.json");
     writeFileSync(settings, geminiSettings(dirname(tree)));
-    return (job.by === "both" ? [undefined] : GEMINI_FOCUS).map(focus =>
+    return (job.by === "both" ? [{ serious: true }] : GEMINI_FOCUS.map(focus => ({ focus }))).map(given =>
       geminiCommand({
         agy: this.bins.gemini ?? "agy",
         effort: job.request.review?.effort ?? "medium",
         layers: brief.layers,
-        text: geminiText(brief.layers, context, has, focus),
+        text: geminiText(brief.layers, context, has, given),
         context,
         settings,
       }),
