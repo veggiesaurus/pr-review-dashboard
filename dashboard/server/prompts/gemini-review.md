@@ -28,7 +28,7 @@ Report:
 - security holes: injection, missing authorisation, secrets in logs, unsafe paths
 - broken callers or contracts, including ones outside the diff
 - errors swallowed or handled wrongly
-- something the description promises that the code doesn't do
+- something the description promises that the code doesn't do, or denies that it does
 - a clear performance problem at a size this code will really meet
 
 Leave out:
