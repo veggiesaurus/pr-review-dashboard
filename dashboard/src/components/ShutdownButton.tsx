@@ -2,6 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Power } from "lucide-react";
 import { useState } from "react";
 
+import { useChatStore } from "src/components/chat/chat.store";
 import { Button } from "src/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "src/components/ui/popover";
 import { api } from "src/queries/api";
@@ -9,7 +10,8 @@ import { api } from "src/queries/api";
 // Stops the server: the page and the session's listener both end with it, so it asks first.
 export function ShutdownButton() {
   const [open, setOpen] = useState(false);
-  const stop = useMutation({ mutationFn: () => api.post("shutdown").json() });
+  const setStopped = useChatStore(state => state.setStopped);
+  const stop = useMutation({ mutationFn: () => api.post("shutdown").json(), onSuccess: setStopped });
 
   if (stop.isSuccess) {
     return (

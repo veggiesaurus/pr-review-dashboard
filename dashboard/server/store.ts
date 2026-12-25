@@ -29,7 +29,6 @@ import {
   fixable,
   type Miss,
   RATINGS,
-  type Rated,
   type Rating,
   REVIEW_LIMIT_MS,
   type RepoFeedback,
@@ -766,8 +765,7 @@ export class Store {
   }
 
   private suggestFramesFor(message: Message, repo: string) {
-    const rated: { finding: Message; rated: Rated }[] = this.ratedIn(repo).slice(0, 60);
-    return suggestFrames(message, repo, this.options.repo, rated, this.missesWhere("repo = ?", repo).slice(0, 30));
+    return suggestFrames(message, repo, this.options.repo, this.ratedIn(repo), this.missesWhere("repo = ?", repo));
   }
 
   // What the review found, each as a thread Claude starts on the line, the file or the PR it is about.

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { suggestFrames } from "../server/format";
 import { Store } from "../server/store";
 import type { Message } from "../shared/messages";
 import { type FeedbackResponse, wasReviewed } from "../shared/reviews";
@@ -308,6 +309,30 @@ describe("rating findings and marking what a review missed", () => {
     again.addSessionSink(f => resent.push(f));
     expect(resent.some(f => f.startsWith(`[review page] suggest REVIEW.md changes for acme/shop, as chat ${ask.id}`))).toBe(true);
   });
+});
+
+test("the ask for REVIEW.md changes counts every rating and miss, and says when it quotes only the newest", () => {
+  const { store } = setup();
+  const message = store.addUserMessage({ kind: "chat", text: "Suggest" }, null) as Message;
+  const finding = { ...message, from: "claude" as const, text: "Tabs", review: { n: 1 } };
+  const rated = (count: number) => Array.from({ length: count }, () => ({ finding, rated: { rating: "useful" as const, auto: false } }));
+  const miss = {
+    source: "m1",
+    repo: "acme/shop",
+    pr: "acme/shop#12",
+    path: "a.ts",
+    line: 1,
+    text: "Gone",
+    author: null,
+    url: null,
+    at: "",
+  };
+  const all = suggestFrames(message, "acme/shop", undefined, rated(75), Array(31).fill(miss)).join("\n");
+  expect(all).toContain("75 findings rated useful, 0 noise and 0 wrong, and 31 lines people flagged that a review missed.");
+  expect(all).toContain("Only the newest are below: 60 of the 75 rated findings and 30 of the 31 missed lines.");
+  expect(all.match(/^- \(useful\)/gm)).toHaveLength(60);
+  expect(all.match(/^- missed: /gm)).toHaveLength(30);
+  expect(suggestFrames(message, "acme/shop", undefined, rated(60), [miss]).join("\n")).not.toContain("Only the newest");
 });
 
 // Two layers: #11 trims the slug, #12 builds the post path on it.

@@ -58,6 +58,15 @@ test.describe("when the server has gone", () => {
     await expect(notice(page)).toBeVisible({ timeout: 15_000 });
     expect(await solid(notice(page))).toBe(1);
   });
+
+  test("a dashboard stopped from the page says so, and isn't called lost", async ({ page }) => {
+    await page.getByRole("button", { name: "Stop the dashboard" }).click();
+    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    await expect(page.getByText("The dashboard has stopped.")).toBeVisible();
+    // Longer than the notice waits before it shows.
+    await page.waitForTimeout(6500);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
 });
 
 test("how to explore a diagram is said under the first that has parts to explore", async ({ page }) => {

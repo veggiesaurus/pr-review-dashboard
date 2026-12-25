@@ -88,7 +88,16 @@ export function RateFinding({ finding, className }: { finding: Message; classNam
           </button>
         </fieldset>
       </PopoverAnchor>
-      <PopoverContent className="grid w-76 gap-2.5">
+      <PopoverContent
+        className="grid w-76 gap-2.5"
+        onOpenAutoFocus={event => {
+          // On a touch screen the line would bring up the keyboard, over the tags. The box takes the focus instead.
+          if (matchMedia("(pointer: coarse)").matches) {
+            event.preventDefault();
+            (event.currentTarget as HTMLElement).focus();
+          }
+        }}
+      >
         <p className="text-muted-foreground text-xs">
           Why isn't it useful? Add a line if you like, then pick a tag. It helps the next REVIEW.md.
         </p>
