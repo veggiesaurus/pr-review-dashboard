@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Store } from "../server/store";
 import type { Message } from "../shared/messages";
-import type { FeedbackResponse } from "../shared/reviews";
+import { type FeedbackResponse, wasReviewed } from "../shared/reviews";
 import { loaded, rawReview, setup } from "./helpers";
 
 // The PR with its hunk's signature, and the same PR after a commit that changes that hunk.
@@ -164,6 +164,23 @@ describe("a review asked for from the page", () => {
     expect(await (await page("/api/reviews/1/fix", { method: "POST" })).json()).toEqual({ sent: 0 });
     expect((await page("/api/reviews/9/fix", { method: "POST" })).status).toBe(404);
     expect((await session("/api/reviews/1/fix", { method: "POST" })).status).toBe(403);
+  });
+
+  test("a finding with a question of Claude's waiting is left out of the recommended ones until it is answered", async () => {
+    const { frames, page, session, post } = await reviewed();
+    await page("/api/messages", post({ text: "Fix this.", replyTo: "m2" }));
+    await session("/api/replies", post({ replyTo: "m2", state: "working" }));
+    const ask = [{ question: "Keep the tab?", options: ["Yes", "No"] }];
+    await session("/api/replies", post({ replyTo: "m2", text: "This changes old titles.", ask }));
+    expect(await (await page("/api/reviews/1/fix", { method: "POST" })).json()).toEqual({ sent: 0 });
+
+    // The finding is quoted as it is on any follow-up, so its first message isn't said twice.
+    await page("/api/messages", post({ text: "No", replyTo: "m2" }));
+    expect(frames.at(-1)).toContain("    the finding: trim() drops a leading tab too");
+    expect(frames.at(-1)).toContain("    answering your question: This changes old titles.\n    Keep the tab? (Yes / No)");
+    expect(frames.at(-1)).not.toContain("the thread began");
+    await session("/api/replies", post({ replyTo: "m2", text: "Leaving it for now." }));
+    expect(await (await page("/api/reviews/1/fix", { method: "POST" })).json()).toEqual({ sent: 1 });
   });
 
   test("a later review's finding on code an earlier review read is marked as missed before", async () => {
@@ -364,6 +381,19 @@ describe("a review of the whole stack", () => {
     expect(frame).toContain(`worktree add -b prg-stack-review-1 <folder> ${"c".repeat(40)}`);
     expect(frame).toContain('"layer" the PR number of the layer whose diff has the line');
     expect(frame).toContain("Don't pass --comment or --fix");
+  });
+
+  test("a line on any of its layers can be marked as one it missed, unless the review failed", async () => {
+    const { page, post, store, response } = await stackReviewed();
+    const github = { id: "PRRT_1", path: "src/slug.ts", line: 2, text: "Tabs?", author: "bea", url: null };
+    for (const layer of [11, 12]) {
+      expect((await page("/api/misses", post({ layer, github: { ...github, id: `PRRT_${layer}` } }))).status).toBe(201);
+      expect(wasReviewed(store.messages, layer)).toBe(true);
+    }
+    const request = (await response.json()) as Message;
+    const failed = { ...request, review: { ...request.review, failed: true } } as Message;
+    expect(wasReviewed([failed], 11)).toBe(false);
+    expect(wasReviewed([request], 13)).toBe(false);
   });
 
   test("a single PR has no stack to review", async () => {

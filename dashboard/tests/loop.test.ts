@@ -73,6 +73,28 @@ describe("closing the loop after a fix", () => {
     expect(frames).toEqual([]);
   });
 
+  test("a question asked while it works waits on the user, and the answer carries what a new session needs", async () => {
+    const { store, frames, said, page, session, post } = reviewing();
+    const asked = await said(page, { text: "Trim only spaces.", anchor: addedLine });
+    await session("/api/replies", post({ replyTo: asked, state: "working" }));
+    // Said with the state too, which would otherwise leave it looking at work.
+    await session("/api/replies", post({ replyTo: asked, state: "working", text: "That changes the code.", ask: approval }));
+    expect(store.find(asked)?.state).toBe("open");
+
+    await said(page, { text: "Yes", replyTo: asked });
+    expect(frames.at(-1)).toContain("    the thread began: Trim only spaces.");
+    expect(frames.at(-1)).toContain(
+      "    answering your question: That changes the code.\n    Change the code for this? (Yes / No)\n  Yes\n",
+    );
+    // Only an answer quotes it.
+    await said(page, { text: "And tabs?", replyTo: asked });
+    expect(frames.at(-1)).not.toContain("answering your question");
+
+    // A question on a thread it settles in the same breath leaves it settled.
+    await session("/api/replies", post({ replyTo: asked, resolved: true, text: "Done. Want a test too?", ask: approval }));
+    expect(store.find(asked)?.state).toBe("done");
+  });
+
   test("an answer keeps where the change is and what was run to check it", async () => {
     const { said, page, session, post } = reviewing();
     const note = await said(page, { text: "Trim only spaces.", anchor: addedLine });
@@ -114,6 +136,8 @@ describe("whose turn a thread is", () => {
     expect(turnOf(message({}), [])).toBe("claude");
     expect(turnOf(message({}), [claude(), message({})])).toBe("claude");
     expect(turnOf(message({ state: "working" }), [claude()])).toBe("claude");
+    // Its question was answered some other way, such as in the terminal, and it went back to work.
+    expect(turnOf(message({ state: "working" }), [claude({ ask: question() })])).toBe("claude");
   });
 
   test("nobody's once Claude has answered, or the thread is settled or archived", () => {
@@ -127,8 +151,6 @@ describe("whose turn a thread is", () => {
 
   test("a question of Claude's waits on the user", () => {
     expect(turnOf(message({}), [claude({ ask: question() })])).toBe("you");
-    // Asked while it was working on the thread, as the session does when it needs a choice to go on.
-    expect(turnOf(message({ state: "working" }), [claude({ ask: question() })])).toBe("you");
     expect(turnOf(message({ state: "working" }), [claude({ ask: question() }), message({})])).toBe("claude");
     expect(turnOf(claude({ review: { n: 1 } }), [claude({ ask: question() })])).toBe("you");
   });

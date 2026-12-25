@@ -21,6 +21,7 @@ import {
 } from "../shared/messages";
 import type { Layer } from "../shared/payload";
 import {
+  covers,
   DISMISS_TEXT,
   type DismissReason,
   DOWN_TAG,
@@ -36,6 +37,7 @@ import {
   type Reviewer,
   ratingOf,
   reviewerName,
+  wasReviewed,
 } from "../shared/reviews";
 import { prKey, TICK_PREFIX } from "../shared/ticks";
 import { awaitsTry, TRY_TEXT } from "../shared/tries";
@@ -324,6 +326,7 @@ export class Store {
           this.options.attachments,
           this.branchRuleFor([this.findingOf(message)]),
           this.ranFor(message),
+          this.askedBefore(message),
         ),
       ],
       [message.id],
@@ -667,13 +670,6 @@ export class Store {
     return thread;
   }
 
-  // Whether a review was asked for on this PR, so there was one to miss what people flagged on it.
-  private reviewedLayer(layerId: number) {
-    return this.messages.some(
-      m => m.review && m.from === "user" && !m.replyTo && !cameToNothing(m) && this.layerOf(m.anchor)?.id === layerId,
-    );
-  }
-
   // The user says a review missed what a thread of the page's flags on the code.
   missThread(id: string): Miss | "not code" | "no review" | null {
     const thread = this.root(id);
@@ -685,7 +681,7 @@ export class Store {
     if (!layer || !anchor.path || !(anchor.kind === "line" || anchor.kind === "hunk" || anchor.kind === "file")) {
       return "not code";
     }
-    if (!this.reviewedLayer(layer.id)) {
+    if (!wasReviewed(this.messages, layer.id)) {
       return "no review";
     }
     return this.keepMiss({
@@ -710,7 +706,7 @@ export class Store {
     if (!layer) {
       return null;
     }
-    if (!this.reviewedLayer(layer.id)) {
+    if (!wasReviewed(this.messages, layer.id)) {
       return "no review";
     }
     return this.keepMiss({
@@ -793,7 +789,7 @@ export class Store {
           Boolean(m.review.security) === security &&
           reviewerOf(m) === reviewerOf(request) &&
           !cameToNothing(m) &&
-          (m.review.stack?.includes(layer) || this.layerOf(m.anchor)?.id === layer)
+          covers(m, layer)
             ? (m.review.sigs ?? [])
             : [],
         ),
@@ -989,6 +985,7 @@ export class Store {
             this.options.attachments,
             this.branchRuleFor([this.findingOf(ask)]),
             this.ranFor(ask),
+            this.askedBefore(ask),
           ),
     ];
   }
@@ -1019,6 +1016,15 @@ export class Store {
     const request = message.replyTo ? this.find(message.replyTo) : undefined;
     const answer = request?.review?.answer ? this.find(request.review.answer) : undefined;
     return answer ? { by: reviewerName(answer), text: answer.text } : undefined;
+  }
+
+  // What the user answers when Claude's last word before theirs was a question: the thread's first message and that
+  // question, quoted in the frame, since the session that asked may be gone and an answer can be one word.
+  private askedBefore(message: Message) {
+    const root = message.replyTo ? this.find(message.replyTo) : undefined;
+    const said = root ? this.repliesTo(root).filter(m => m.kind !== "post") : [];
+    const question = said[said.indexOf(message) - 1];
+    return root && question?.from === "claude" && question.ask?.length ? { root, question } : undefined;
   }
 
   // The review finding a follow-up is on, quoted in its frame.
@@ -1087,11 +1093,11 @@ export class Store {
     if (parent === null) {
       return null;
     }
-    // A step that was tried is answered however it went; how it went is on the message. A question hands the thread
-    // back to the user, so one the session was working on is open again until they answer.
-    const asked = reply.ask?.length && parent?.state === "working" ? "open" : undefined;
-    const given: NoteState | undefined = reply.state ?? (reply.tried && "answered") ?? asked;
-    const state = given ?? (reply.resolved === undefined ? undefined : reply.resolved ? "done" : "open");
+    // A step that was tried is answered however it went; how it went is on the message.
+    const given: NoteState | undefined = reply.state ?? (reply.tried && "answered");
+    const told = given ?? (reply.resolved === undefined ? undefined : reply.resolved ? "done" : "open");
+    // A question hands the thread back to the user, so one the session is working on is open again until they answer.
+    const state = reply.ask?.length && (told ?? parent?.state) === "working" ? "open" : told;
     const became = parent && state && parent.state !== state ? STATE_NOTES[state] : undefined;
     if (parent && state) {
       this.setState(parent, state);

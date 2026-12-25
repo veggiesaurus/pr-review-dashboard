@@ -228,13 +228,14 @@ function SectionPane({
     return null;
   }
   const reviewed = sectionTickKeys(shown, part.index).every(ticked);
+  // Each section is a screen of its own, and its first diagram with parts to explore says how.
+  const first = diagrams.find(index => shown.diagrams[index]?.model);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] content-start gap-4">
       <h2 className="text-balance font-serif text-xl leading-tight">{part.section.title}</h2>
       <SectionText layer={layer} shown={part} count={count} files={false} />
-      {/* Each section is a screen of its own, and its first diagram says how to explore them. */}
-      {diagrams.map((index, at) => (
-        <DiagramCard key={index} layer={layer} index={index} hint={at === 0} />
+      {diagrams.map(index => (
+        <DiagramCard key={index} layer={layer} index={index} hint={index === first} />
       ))}
       <ul className="grid grid-cols-[minmax(0,1fr)] gap-2" aria-label="Open a file">
         {part.parts.map((file, index) => {

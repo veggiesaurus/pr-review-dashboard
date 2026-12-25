@@ -101,7 +101,7 @@ export function Outline({ layer, current }: { layer: number; current: number | n
   const here = current ?? sections[0]?.index ?? null;
   return (
     // The handle sits outside the scrolling list, so it stays put and isn't clipped.
-    <div className="sticky top-12 h-[calc(100dvh-3rem)]">
+    <div className="sticky top-(--bar) h-[calc(100dvh-var(--bar))]">
       <nav
         aria-label="Outline"
         className="grid h-full grid-cols-[minmax(0,1fr)] content-start gap-3 overflow-y-auto overscroll-contain border-r bg-muted/40 px-3 py-4"

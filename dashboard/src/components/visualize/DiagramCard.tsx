@@ -534,7 +534,8 @@ function Viewer({
 }
 
 // One diagram as a card of its own, folding in place; its full-screen viewer steps through the layer's other diagrams.
-// hint is the line on how to explore the drawing, which a page says under its first diagram only.
+// hint is the line on how to explore the drawing, which a page says under one diagram only, the first with a model to
+// explore.
 export function DiagramCard({ layer, index, hint = true }: { layer: number; index: number; hint?: boolean }) {
   const shown = useLayer(layer);
   const { data: review } = useReview();
@@ -562,7 +563,11 @@ export function DiagramCard({ layer, index, hint = true }: { layer: number; inde
   };
 
   return (
-    <article id={diagramElementId(layer, index)} data-diagram={index} className="flex min-w-0 scroll-mt-16 flex-col gap-3">
+    <article
+      id={diagramElementId(layer, index)}
+      data-diagram={index}
+      className="flex min-w-0 scroll-mt-[calc(var(--bar)+1rem)] flex-col gap-3"
+    >
       <h3 className="flex items-baseline gap-2">
         <Heading diagram={diagram} />
       </h3>

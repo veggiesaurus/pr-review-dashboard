@@ -334,7 +334,7 @@ curl -s -X POST -H "Authorization: Bearer $T" -H "content-type: application/json
   -d '{"replyTo":"m3","text":"The prefix is hard-coded in two places.","ask":[{"question":"Where should it live?","options":["In the route table","In an env variable"]}]}'
 ```
 
-The page shows the choices under your message, with room for another answer; `"multiple": true` on a question lets several be picked. The answer comes back as an ordinary follow-up on that thread, the picked option as its text, or one line per question when there are several. Don't set a state with it: the thread stays open until you have the answer.
+The page shows the choices under your message, with room for another answer; `"multiple": true` on a question lets several be picked. The answer comes back as an ordinary follow-up on that thread, the picked option as its text, or one line per question when there are several; its frame quotes your question, and how the thread began, in case another session asked. Don't set a state with it: the thread stays open until you have the answer. If you get it some other way, such as in the terminal, say `working` on the thread as you go on, so it stops waiting on the user.
 
 The page marks a thread with a question as waiting on the user. They see "Your turn" on it, the chat drawer lists it first, and their tab's title counts it. So put a question on its thread as `ask` instead of leaving it in prose, and settle a thread once it is dealt with.
 

@@ -1,7 +1,17 @@
 import { Crosshair, Ellipsis, Layers, MessagesSquare, ScanSearch, ShieldCheck } from "lucide-react";
 import { Fragment } from "react";
 import type { Message } from "shared/messages";
-import { fixable, REVIEW_EFFORTS, REVIEWER_NAME, REVIEWERS, type ReviewEffort, type Reviewer, STANDINGS, standing } from "shared/reviews";
+import {
+  covers,
+  fixable,
+  REVIEW_EFFORTS,
+  REVIEWER_NAME,
+  REVIEWERS,
+  type ReviewEffort,
+  type Reviewer,
+  STANDINGS,
+  standing,
+} from "shared/reviews";
 
 import { useChatStore } from "src/components/chat/chat.store";
 import { jumpTo, oneLine, shortLabel } from "src/components/chat/notes";
@@ -28,9 +38,6 @@ import { progressKeys, useTickedCount } from "src/store/ticks.store";
 import { cn } from "src/utils/cn";
 
 const layerOf = (message: Message) => ("layer" in message.anchor ? message.anchor.layer : undefined);
-
-// Whether a request covers a layer: a review of that PR, or of the whole stack it is in.
-const covers = (request: Message, layer: number) => layerOf(request) === layer || (request.review?.stack?.includes(layer) ?? false);
 
 type Kind = { security?: boolean; by?: Reviewer };
 
