@@ -19,9 +19,15 @@ const RAN_LABEL: Record<Tried, string> = {
 };
 const TRIED_TONE: Record<Tried, Tone> = { passed: "success", failed: "danger", blocked: "outline" };
 
-// How a step Claude tried, or the app it ran, went, as a badge.
-export function TriedBadge({ outcome, ran }: { outcome: Tried; ran?: boolean }) {
-  return <Badge tone={TRIED_TONE[outcome]}>{(ran ? RAN_LABEL : TRIED_LABEL)[outcome]}</Badge>;
+// How a step Claude tried, or the app it ran, went, as a badge. old is for one from before the head on show, which says
+// nothing of the code as it is now.
+export function TriedBadge({ outcome, ran, old }: { outcome: Tried; ran?: boolean; old?: boolean }) {
+  return (
+    <Badge tone={old ? "outline" : TRIED_TONE[outcome]}>
+      {(ran ? RAN_LABEL : TRIED_LABEL)[outcome]}
+      {old && ", before the latest changes"}
+    </Badge>
+  );
 }
 
 // What Claude found when it tried a step: how it went, then what it did, folded unless open says otherwise.
