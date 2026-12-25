@@ -14,8 +14,8 @@ import { gatherRules, type RuleSkill } from "./rules";
 import type { Store } from "./store";
 
 const geminiPrompt = readFileSync(join(import.meta.dirname, "prompts", "gemini-review.md"), "utf8");
-// Google's strongest for work across files, as `agy models` names it; each effort is a model of its own.
-const GEMINI_MODEL = "gemini-4-neon";
+// As `agy models` names it; each effort is a model of its own.
+const GEMINI_MODEL = "gemini-helium";
 const SHA = /^[0-9a-f]{40}$/;
 
 export type ReviewBrief = { layers: Layer[]; dismissed: Message[]; open: Message[] };
