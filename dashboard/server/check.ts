@@ -18,6 +18,7 @@ const answerSchema = z.object({
   id: z.string(),
   verdict: z.enum(VERDICTS),
   reason: z.string(),
+  severity: z.enum(SEVERITIES).optional().describe("how bad a confirmed problem really is"),
   lines: z.array(z.string()).describe("file:line of the code that proves the verdict"),
 });
 const schema = z.object({
@@ -33,7 +34,7 @@ export function checkText(context: string, { stacked, rules }: { stacked: boolea
     CONTEXT: context,
     STACK: stacked ? " The change is a stack of pull requests, and a finding's layer is the number of the one it is about." : "",
     RULES: rules
-      ? ` The review followed the repository's own rules. ${rules} A finding that rests on one of those rules is confirmed when the rule is there and the change breaks it.`
+      ? ` The review followed the repository's own rules. ${rules} A finding that rests on one of those rules is confirmed when the rule is there and the change breaks it, and where the rules say how severe something is, that is its severity.`
       : "",
   };
   return prompt.replace(/\{([A-Z]+)\}/g, (all, name: string) => fill[name] ?? all);
@@ -56,13 +57,19 @@ export function poolOf(found: Found[]) {
   return { order, pool };
 }
 
+// What only adds to an answer doesn't lose it when it can't be read.
+const looseAnswer = answerSchema.extend({
+  lines: z.array(z.string()).catch([]),
+  severity: z.enum(SEVERITIES).optional().catch(undefined),
+});
+
 export type Check = z.infer<typeof schema>;
 
 // Null when it answered for none of the findings; an answer that can't be read is left out and the rest are kept.
 export function fitCheck(raw: unknown): Check | null {
   const loose = z.object({ answers: z.array(z.unknown()), same: z.array(z.unknown()).catch([]), summary: z.string().catch("") });
   const check = loose.safeParse(raw).data;
-  const answers = check?.answers.flatMap(a => answerSchema.extend({ lines: z.array(z.string()).catch([]) }).safeParse(a).data ?? []) ?? [];
+  const answers = check?.answers.flatMap(a => looseAnswer.safeParse(a).data ?? []) ?? [];
   if (!check || answers.length === 0) {
     return null;
   }
@@ -159,21 +166,29 @@ function oneOf([best, ...others]: Found[], all = false): Judged[] {
   ];
 }
 
+// The check may call a problem it confirmed smaller than the review did, never graver: it wasn't told what the review
+// called it, and one it couldn't settle keeps the review's word.
+function lowered(finding: Found, answer?: Check["answers"][number]): Found {
+  const { severity } = answer?.verdict === "confirmed" ? answer : {};
+  return severity && finding.severity && rank(SEVERITIES, severity) > rank(SEVERITIES, finding.severity)
+    ? { ...finding, severity }
+    : finding;
+}
+
 const bySeverity = (a: Judged, b: Judged) => rank(SEVERITIES, a.severity) - rank(SEVERITIES, b.severity);
 
 // One finding for each problem, the confirmed first and the worst first among them. A problem two findings tell of keeps
 // the words of the one that says it best among those that held up best, and the verdict on that one.
 export function judge(order: Found[], { answers, same }: Check): Judged[] {
-  const checks = order.map((_, i) => {
-    const answer = answers.find(a => a.id === `f${i + 1}`);
-    return answer ? checkedOf(answer) : UNANSWERED;
-  });
+  const given = order.map((_, i) => answers.find(a => a.id === `f${i + 1}`));
+  const checks = given.map(answer => (answer ? checkedOf(answer) : UNANSWERED));
+  const found = order.map((finding, i) => lowered(finding, given[i]));
   return groupsOf(order.length, same)
     .flatMap(group => mergesOf(group, order, checks))
     .flatMap(merge => {
       const held = merge.toSorted((a, b) => rank(VERDICTS, checks[a]?.verdict) - rank(VERDICTS, checks[b]?.verdict));
       const checked = checks[held[0] ?? -1];
-      return oneOf(held.flatMap(i => order[i] ?? [])).map(finding => ({ ...finding, checked }));
+      return oneOf(held.flatMap(i => found[i] ?? [])).map(finding => ({ ...finding, checked }));
     })
     .toSorted((a, b) => rank(VERDICTS, a.checked?.verdict) - rank(VERDICTS, b.checked?.verdict) || bySeverity(a, b));
 }

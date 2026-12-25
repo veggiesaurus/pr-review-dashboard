@@ -314,12 +314,13 @@ type Seen = { step?: string; done?: { report: unknown; error?: string }; ended?:
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim().slice(0, 160);
 
-// What a tool call is about, by the argument that says so; the two command lines name their tools differently.
+// What a tool call is about, by the argument that says so; the two command lines name their tools differently. A path
+// is short, in the checkout or beside it, where the review's context is.
 function stepText(name: string, input: Record<string, unknown>, tree: string) {
   const about = ["description", "command", "CommandLine", "file_path", "Path", "path", "pattern", "Query", "skill"]
     .map(key => text(input[key]))
     .find(Boolean);
-  return oneLine([name, about?.replaceAll(`${tree}/`, "")].filter(Boolean).join(": "));
+  return oneLine([name, about?.replaceAll(`${tree}/`, "").replaceAll(`${dirname(tree)}/`, "")].filter(Boolean).join(": "));
 }
 
 type ClaudePart = { type?: string; name?: string; id?: string; tool_use_id?: string; is_error?: boolean; input?: Record<string, unknown> };

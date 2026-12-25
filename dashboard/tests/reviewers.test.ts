@@ -602,6 +602,19 @@ test("the check's answer is taken for what it says, and nothing it leaves out is
     ["c.ts", "both", "medium"],
   ]);
   expect(merged[0]?.failure_scenario).toEndWith(`Gemini also reported it, at \`b.ts:2\`: ${finding.summary}`);
+  // The check lowers what it confirmed, and only that: b goes from high to low, and the rest stand as they were.
+  const smaller = answers.map((answer, i) => ({
+    ...answer,
+    verdict: i === 2 ? ("unsure" as const) : answer.verdict,
+    severity: i === 0 ? ("high" as const) : ("low" as const),
+  }));
+  expect(judge(order, { answers: smaller, same: [], summary: "" }).map(f => [f.file, f.severity])).toEqual([
+    ["a.ts", "low"],
+    ["b.ts", "low"],
+    ["d.ts", "low"],
+    ["c.ts", "medium"],
+  ]);
+  expect(fitCheck({ answers: [{ ...answers[0], severity: "huge" }] })?.answers[0]?.severity).toBeUndefined();
   // Another run of the same reviewer on the same file has nothing to add, unless nobody has looked if they are the same.
   const [first, again] = [0, 1].map(run => ({ ...finding, severity: "low" as const, patch: undefined, by: "gemini" as const, run }));
   const twice = [first, { ...again, summary: "Another bug on that line" }] as Parameters<typeof judge>[0];
@@ -826,8 +839,10 @@ test("the streams are read for the step in hand and the end", () => {
   expect(readClaude(JSON.stringify(call), "/t").step).toBe("Read: src/a.ts");
   expect(readClaude(JSON.stringify({ type: "result", is_error: true, result: "Not logged in" }), "/t").done?.error).toBe("Not logged in");
   expect(readClaude("not json", "/t")).toEqual({});
-  const step = { event: "step_update", step_update: { tool_info: { name: "read_file", parameters: { Path: "/t/src/a.ts" } } } };
-  expect(readGemini(JSON.stringify(step), "/t").step).toBe("read_file: src/a.ts");
+  const step = (Path: string) =>
+    JSON.stringify({ event: "step_update", step_update: { tool_info: { name: "read_file", parameters: { Path } } } });
+  expect(readGemini(step("/r/tree/src/a.ts"), "/r/tree").step).toBe("read_file: src/a.ts");
+  expect(readGemini(step("/r/context/12.diff"), "/r/tree").step).toBe("read_file: context/12.diff");
   expect(readGemini(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "" } }), "/t").done?.error).toBe("");
   const refused = { status: "SUCCESS", response: "Reading on.", denied_actions: [{ action: "read_file" }] };
   expect(readGemini(JSON.stringify({ event: "result", result: refused }), "/t").done?.error).toContain("(read_file)");
