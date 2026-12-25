@@ -615,6 +615,13 @@ test("the check's answer is taken for what it says, and nothing it leaves out is
     ["c.ts", "medium"],
   ]);
   expect(fitCheck({ answers: [{ ...answers[0], severity: "huge" }] })?.answers[0]?.severity).toBeUndefined();
+  // Among equals, what both found comes first.
+  const alikes = order.map(f => ({ ...f, severity: "high" as const }));
+  expect(judge(alikes, { answers, same: [["f3", "f4"]], summary: "" }).map(f => [f.file, f.by])).toEqual([
+    ["c.ts", "both"],
+    ["a.ts", "claude"],
+    ["b.ts", "gemini"],
+  ]);
   // Another run of the same reviewer on the same file has nothing to add, unless nobody has looked if they are the same.
   const [first, again] = [0, 1].map(run => ({ ...finding, severity: "low" as const, patch: undefined, by: "gemini" as const, run }));
   const twice = [first, { ...again, summary: "Another bug on that line" }] as Parameters<typeof judge>[0];
@@ -760,6 +767,12 @@ describe("the commands", () => {
 
   test("the prompt names each layer's diff on a stack", () => {
     const text = geminiText([...layers, ...layers], "/c", { known: true, rules: null });
+    // Beside Claude it is after what must not get through, and nothing tells it to report small things too.
+    const serious = geminiText(layers, "/c", { known: false, rules: null }, { serious: true });
+    expect(serious).toContain("the ones that must not get through");
+    expect(serious).not.toContain("the small ones too");
+    expect(text).toContain("the small ones too");
+    expect(serious + text).not.toMatch(/\{[A-Z]+\}/);
     expect(text).toContain("`layer`: the number");
     expect(text).toContain("/c/12.diff");
     expect(text).not.toContain("REVIEW.md");

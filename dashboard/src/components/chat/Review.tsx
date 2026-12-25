@@ -199,12 +199,45 @@ function OpenThread({ id }: { id: string }) {
   );
 }
 
+// Which findings are folded away under the serious ones. One with no severity might be serious, so it isn't.
+const small = ({ root }: ClaudeThread) => ["medium", "low"].includes(root.review?.severity ?? "");
+
 const NOTE = "mt-1.5 text-sm text-muted-foreground";
 
-// What the latest review found, in the same list as the other things to settle: Claude's recommendation, how many
-// findings stand where, then each with where it is, whether Claude says to act on it, and what has become of it.
-export function ReviewBlock({ layer, security = false, by = "claude" }: { layer: number } & Kind) {
+// One finding in a review's list: whether Claude says to act on it, where it is, what it says, and what has become of it.
+function Finding({ root }: { root: Message }) {
   const review = useReview().data;
+  const open = standing(root) === "open";
+  return (
+    <li className={cn(!open && "text-muted-foreground")}>
+      {root.review?.recommended && open && <b className="font-semibold">Act on this: </b>}
+      {root.anchor.loc && (
+        <>
+          <button
+            type="button"
+            className="cursor-pointer font-mono text-xs underline decoration-dotted decoration-muted-foreground underline-offset-[3px] hover:text-primary"
+            onClick={() => jumpTo(root.anchor, review)}
+          >
+            <Crosshair className="mr-1 inline size-3" />
+            {shortLabel(root.anchor)}
+          </button>{" "}
+        </>
+      )}
+      {oneLine(root.text.split("\n")[0] ?? "")} {/* Kept together, so the button isn't left on a line of its own. */}
+      <span className="inline-flex max-w-full flex-wrap items-center gap-1 align-middle">
+        <SeverityBadge message={root} />
+        <StateBadge state={root.state} />
+        <FindingBadges message={root} />
+        <RateFinding finding={root} className="ml-1" />
+        <OpenThread id={root.id} />
+      </span>
+    </li>
+  );
+}
+
+// What the latest review found, in the same list as the other things to settle: Claude's recommendation, how many
+// findings stand where, then the serious ones. The smaller ones and those the check refuted are folded under them.
+export function ReviewBlock({ layer, security = false, by = "claude" }: { layer: number } & Kind) {
   const fix = useFixRecommended();
   const { request, findings, refuted } = useLatestReview(layer, { security, by });
   const repo = useLayer(layer)?.meta.repo;
@@ -221,6 +254,9 @@ export function ReviewBlock({ layer, security = false, by = "claude" }: { layer:
   // One that couldn't run, or was cancelled: its answer is why.
   const failed = answer !== undefined && (background ? stopped === true : request.root.state === "declined");
   const counts = STANDINGS.map(name => ({ name, count: findings.filter(t => standing(t.root) === name).length })).filter(c => c.count);
+  const smaller = findings.filter(small);
+  const serious = findings.filter(t => !small(t));
+  const toActOn = smaller.filter(t => t.root.review?.recommended && standing(t.root) === "open").length;
   // The same findings the server sends: recommended, with nothing asked of them still waiting on an answer.
   const toFix = findings.filter(t => t.root.review?.recommended && fixable(t.root, t.replies)).length;
   return (
@@ -252,6 +288,7 @@ export function ReviewBlock({ layer, security = false, by = "claude" }: { layer:
           {findings.length > 0 && (
             <p className={cn(NOTE, "flex flex-wrap items-center gap-x-3 gap-y-1.5")}>
               {counts.map(c => `${c.count} ${c.name}`).join(", ")}
+              {serious.length === 0 && answer && !failed && " (none serious)"}
               {toFix > 0 && (
                 <Button
                   size="sm"
@@ -273,52 +310,42 @@ export function ReviewBlock({ layer, security = false, by = "claude" }: { layer:
         </>
       }
       after={
-        refuted.length > 0 && (
-          <details className="mt-1.5 text-muted-foreground text-sm">
-            <Summary>
-              {refuted.length} {refuted.length === 1 ? "finding" : "findings"} the check refuted
-            </Summary>
-            <ul className={BLOCK_LIST}>
-              {refuted.map(({ root }) => (
-                <li key={root.id}>
-                  {root.anchor.loc && <span className="font-mono text-xs">{shortLabel(root.anchor)}</span>}{" "}
-                  {oneLine(root.text.split("\n")[0] ?? "")} <OpenThread id={root.id} />
-                  <MessageText text={`Refuted: ${root.review?.checked?.why ?? ""}`} layer={layer} className="mt-0.5" />
-                </li>
-              ))}
-            </ul>
-          </details>
-        )
+        <>
+          {smaller.length > 0 && (
+            <details className="mt-1.5 text-sm">
+              <Summary>
+                {smaller.length} smaller {smaller.length === 1 ? "problem" : "problems"}
+                {toActOn > 0 && `, ${toActOn} to act on`}
+              </Summary>
+              <ul className={BLOCK_LIST}>
+                {smaller.map(({ root }) => (
+                  <Finding key={root.id} root={root} />
+                ))}
+              </ul>
+            </details>
+          )}
+          {refuted.length > 0 && (
+            <details className="mt-1.5 text-muted-foreground text-sm">
+              <Summary>
+                {refuted.length} {refuted.length === 1 ? "finding" : "findings"} the check refuted
+              </Summary>
+              <ul className={BLOCK_LIST}>
+                {refuted.map(({ root }) => (
+                  <li key={root.id}>
+                    {root.anchor.loc && <span className="font-mono text-xs">{shortLabel(root.anchor)}</span>}{" "}
+                    {oneLine(root.text.split("\n")[0] ?? "")} <OpenThread id={root.id} />
+                    <MessageText text={`Refuted: ${root.review?.checked?.why ?? ""}`} layer={layer} className="mt-0.5" />
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </>
       }
     >
-      {findings.map(({ root }) => {
-        const open = standing(root) === "open";
-        return (
-          <li key={root.id} className={cn(!open && "text-muted-foreground")}>
-            {root.review?.recommended && open && <b className="font-semibold">Act on this: </b>}
-            {root.anchor.loc && (
-              <>
-                <button
-                  type="button"
-                  className="cursor-pointer font-mono text-xs underline decoration-dotted decoration-muted-foreground underline-offset-[3px] hover:text-primary"
-                  onClick={() => jumpTo(root.anchor, review)}
-                >
-                  <Crosshair className="mr-1 inline size-3" />
-                  {shortLabel(root.anchor)}
-                </button>{" "}
-              </>
-            )}
-            {oneLine(root.text.split("\n")[0] ?? "")} {/* Kept together, so the button isn't left on a line of its own. */}
-            <span className="inline-flex max-w-full flex-wrap items-center gap-1 align-middle">
-              <SeverityBadge message={root} />
-              <StateBadge state={root.state} />
-              <FindingBadges message={root} />
-              <RateFinding finding={root} className="ml-1" />
-              <OpenThread id={root.id} />
-            </span>
-          </li>
-        );
-      })}
+      {serious.map(({ root }) => (
+        <Finding key={root.id} root={root} />
+      ))}
     </Block>
   );
 }

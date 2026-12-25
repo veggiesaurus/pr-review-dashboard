@@ -1,6 +1,6 @@
 // Stands in for `claude -p` and `agy` in a background review, saying what each does on its own stream. At xhigh effort
-// it never finishes, so a test can cancel it; at low effort agy is out of quota. The check after a review confirms what
-// Claude found and refutes the rest.
+// it never finishes, so a test can cancel it; at low effort agy is out of quota; at high effort Claude finds a small
+// thing too. The check after a review confirms what Claude found and refutes the rest.
 const [name, ...args] = process.argv.slice(2);
 const claude = name === "claude";
 const asked = args.join(" ");
@@ -9,7 +9,7 @@ const say = (event: unknown) => console.log(JSON.stringify(event));
 if (asked.includes("A code review of the change in")) {
   const pool = (await Bun.file(`${args[args.indexOf("--add-dir") + 1]}/findings.json`).json()) as { id: string; summary: string }[];
   const answers = pool.map(({ id, summary }) =>
-    summary.includes("redirect drops")
+    /redirect drops|imported twice/.test(summary)
       ? { id, verdict: "confirmed", reason: "The new URL is built from the slug alone.", lines: ["src/posts.ts:4"] }
       : { id, verdict: "refuted", reason: "The route needs at least one character.", lines: ["src/posts.ts:2"] },
   );
@@ -32,6 +32,18 @@ const report = {
       severity: claude ? "high" : "medium",
       recommended: true,
     },
+    ...(claude && /arguments: high /.test(asked)
+      ? [
+          {
+            file: "src/posts.ts",
+            line: 1,
+            summary: "The slug helper is imported twice",
+            failure_scenario: "Nothing breaks; the second import is never used.",
+            severity: "low",
+            recommended: false,
+          },
+        ]
+      : []),
   ],
 };
 

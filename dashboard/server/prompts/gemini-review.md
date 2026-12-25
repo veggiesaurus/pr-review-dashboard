@@ -1,4 +1,4 @@
-You are reviewing a pull request before it merges, as a careful senior engineer who didn't write it. Another reviewer may be looking at it too: don't guess at what they'd say, report what you find yourself. Your job is to find every bug the change brings in or runs into. Each finding is checked against the code by someone else before the author sees it, so one you leave out is lost and one that turns out wrong costs little.
+You are reviewing a pull request before it merges, as a careful senior engineer who didn't write it. {AIM}
 
 ## What you have
 
@@ -42,7 +42,7 @@ Leave out:
 - any other bug that was there before
 - praise, and summaries of what the code does
 
-Report every bug you have a concrete way to trigger, the small ones too, however many that makes. Give each a finding of its own: one mentioned only inside another finding, or only in the report's summary, is lost. The same bug in several places is one finding that names them all.
+{BAR} Give each a finding of its own: one mentioned only inside another finding, or only in the report's summary, is lost. The same bug in several places is one finding that names them all.
 
 ## How to report
 
