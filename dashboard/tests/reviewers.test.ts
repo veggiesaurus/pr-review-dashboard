@@ -1,9 +1,31 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { claudeCommand, claudeReader, dropAgentFolders, geminiCommand, geminiText, readGemini, withoutNotice } from "../server/reviewers";
+import { besides, declaredIn, geminiFolder, usesText } from "../server/gemini";
+import {
+  claudeCommand,
+  claudeReader,
+  dropAgentFolders,
+  geminiCommand,
+  geminiSettings,
+  geminiText,
+  readGemini,
+  withoutNotice,
+} from "../server/reviewers";
 import { Store } from "../server/store";
 import { fitReport, type Message } from "../shared/messages";
 import type { ReviewersInfo } from "../shared/reviews";
@@ -15,7 +37,16 @@ const temp = (name: string) => {
   dirs.push(dir);
   return dir;
 };
+// A review by Gemini has its folder in the user's cache.
+const cache = temp("prg-cache-");
+const before = process.env.XDG_CACHE_HOME;
+process.env.XDG_CACHE_HOME = cache;
 afterAll(() => {
+  if (before === undefined) {
+    delete process.env.XDG_CACHE_HOME;
+  } else {
+    process.env.XDG_CACHE_HOME = before;
+  }
   for (const dir of dirs) {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -247,6 +278,12 @@ describe("a review in the background", () => {
     expect(seen.context["12.diff"]).toContain("+  return title.trim().toLowerCase();");
     expect(seen.context["REVIEW.md"]).toBe("Slugs matter most.\n");
     expect(seen.context["about.md"]).toContain("trims titles");
+    // It can't list or search, so it is told what there is and who uses what changed.
+    expect(seen.context["files.txt"].split("\n")).toEqual(["REVIEW.md", "hosts", "src/slug.ts"]);
+    expect(seen.context["uses.txt"]).toContain("## slug\n\nsrc/slug.ts:1:export function slug(title: string) {");
+    // Its folder is out of the temporary ones, which agy leaves open, and gone afterwards.
+    expect(seen.cwd).toStartWith(join(realpathSync(cache), "pr-review-dashboard", "review-"));
+    expect(readdirSync(join(cache, "pr-review-dashboard"))).toEqual([]);
     const { event, message } = JSON.parse(seen.input);
     expect(event).toBe("user");
     expect(message.content).not.toMatch(/\{[A-Z]+\}/);
@@ -298,7 +335,7 @@ await Bun.sleep(60_000);`);
     expect(kit.store.messages.find(m => m.from === "claude" && m.review)?.anchor).toMatchObject({ kind: "line", layer: 11, line: 2 });
     await kit.ask({ stack: true, effort: "low", by: "gemini" });
     await kit.over();
-    expect(Object.keys(gemini.seen().context).sort()).toEqual(["11.diff", "12.diff", "REVIEW.md", "about.md"]);
+    expect(Object.keys(gemini.seen().context).sort()).toEqual(["11.diff", "12.diff", "REVIEW.md", "about.md", "files.txt", "uses.txt"]);
   });
 
   test("stopping it takes along what it started, which could hold its output open", async () => {
@@ -472,8 +509,9 @@ describe("the commands", () => {
   });
 
   test("Gemini's run denies writing, commands and the network", () => {
-    const { cmd } = geminiCommand("agy", "high", layers, "review", "/c");
-    const settings = JSON.parse(cmd[cmd.indexOf("--settings") + 1] ?? "");
+    const { cmd } = geminiCommand({ agy: "agy", effort: "high", layers, text: "review", context: "/c", settings: "/s.json" });
+    expect(cmd[cmd.indexOf("--settings") + 1]).toBe("/s.json");
+    const settings = JSON.parse(geminiSettings(temp("prg-root-")));
     expect(settings.permissions.deny).toEqual(expect.arrayContaining(["write_file(*)", "command(*)", "read_url(*)", "mcp(*)"]));
     expect(settings.agentMode).toBe("");
     expect(cmd[cmd.indexOf("--model") + 1]).toMatch(/^gemini-.*-high$/);
@@ -485,6 +523,62 @@ describe("the commands", () => {
     expect(text).toContain("/c/12.diff");
     expect(text).not.toContain("REVIEW.md");
   });
+});
+
+test("reading is denied for all that lies beside the review's folder and the folders above it", () => {
+  const top = realpathSync(temp("prg-beside-"));
+  const root = join(top, "home", ".cache", "review-1");
+  for (const path of [join(root, "tree"), join(top, "home", ".ssh"), join(top, "home", ".cache", "review-2"), join(top, "tmp")]) {
+    mkdirSync(path, { recursive: true });
+  }
+  // One leads to the review itself, and denying it would deny the review; the other leads elsewhere.
+  symlinkSync(join(top, "home"), join(top, "alias"));
+  symlinkSync(join(top, "tmp"), join(top, "elsewhere"));
+  writeFileSync(join(top, "home", "a (1).txt"), "");
+  const denied = besides(root);
+  expect(denied.filter(path => path.startsWith(top)).sort()).toEqual(
+    [join(top, "elsewhere"), join(top, "home", ".cache", "review-2"), join(top, "home", ".ssh"), join(top, "tmp")].sort(),
+  );
+  // All the way up: no folder on the way is denied, and what is next to each is.
+  expect(denied.some(path => `${root}/`.startsWith(`${path}/`))).toBe(false);
+  expect(denied).toContain(realpathSync("/usr"));
+  expect(JSON.parse(geminiSettings(root)).permissions.deny).toContain(`read_file(${join(top, "home", ".ssh")})`);
+});
+
+test("a review folder a killed server left behind goes a day later", () => {
+  const folder = temp("prg-cache-");
+  const [old, recent] = [geminiFolder(folder), geminiFolder(folder)];
+  const long = new Date(Date.now() - 25 * 60 * 60 * 1000);
+  utimesSync(old, long, long);
+  const next = geminiFolder(folder);
+  expect([old, recent, next].map(path => existsSync(path))).toEqual([false, true, true]);
+});
+
+test("the names a change declares are picked out, with where each is used", () => {
+  const diff = [
+    "--- a/src/cart.ts",
+    "+++ b/src/cart.ts",
+    "@@ -1,9 +1,9 @@ export class Cart extends Base {",
+    "+  count = 0;",
+    "-export async function total(items: Item[]) {",
+    "+export async function sum(items: Item[]) {",
+    "+  const local = 1;",
+    "+  // the type that says so",
+    "+  if (items.length) {",
+    "+  private refund(order: Order): Money {",
+    "+const RATE = 2;",
+    " export function untouched() {",
+    " export function inside() {",
+    "-  return 1;",
+    " export function after() {",
+    "+func (c *Cart) Clear(all bool) {",
+    "+    def clear_all(self):",
+  ].join("\n");
+  expect(declaredIn(diff)).toEqual(["Cart", "total", "sum", "refund", "RATE", "inside", "Clear", "clear_all"]);
+  const grep = ["src/a.ts:3:sum(items) + summary", "src/sum.ts:4:summary only", ...[...Array(30)].map((_, i) => `src/b.ts:${i + 1}:RATE`)];
+  const text = usesText(["sum", "RATE"], grep.join("\n"));
+  expect(text).toStartWith("## sum\n\nsrc/a.ts:3:sum(items) + summary\n\n## RATE\n\nsrc/b.ts:1:RATE\n");
+  expect(text).toContain("(5 more lines not shown)");
 });
 
 test("agent folders go at any depth and in any case", () => {

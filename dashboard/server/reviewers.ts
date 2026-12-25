@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 
 import { fitReport, type Message, reviewReportSchema } from "../shared/messages";
@@ -9,6 +9,7 @@ import { REVIEW_LIMIT_MS, REVIEWER_NAME, type ReviewEffort, type Reviewer, type 
 import type { Runner } from "./comments";
 import { childEnv, parseJson, run } from "./exec";
 import { brief } from "./format";
+import { besides, declaredIn, geminiFolder, usesText } from "./gemini";
 import { gatherRules, type RuleSkill } from "./rules";
 import type { Store } from "./store";
 
@@ -199,17 +200,31 @@ export function geminiText(layers: Layer[], context: string, has: Has) {
   return geminiPrompt.replace(/\{([A-Z]+)\}/g, (all, name: string) => fill[name] ?? all);
 }
 
-// Files inside the checkout and the folder beside it can be read without asking; what would ask is refused, since
-// nobody is there to answer. The rest is denied outright.
-const GEMINI_SETTINGS = JSON.stringify({
-  // "" is the mode that asks; without it agy takes auto, which edits files and runs commands by itself.
-  agentMode: "",
-  toolPermission: "request-review",
-  allowNonWorkspaceAccess: false,
-  permissions: { deny: ["write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "download_url(*)", "mcp(*)"] },
-});
+// Files inside the checkout and the folder beside it can be read without asking. The rest is denied outright, by path
+// for reading: a pull request could talk Gemini into opening a private file, and what it reads goes to Google.
+export const geminiSettings = (root: string) =>
+  JSON.stringify({
+    // "" is the mode that asks; without it agy takes auto, which edits files and runs commands by itself.
+    agentMode: "",
+    toolPermission: "request-review",
+    allowNonWorkspaceAccess: false,
+    permissions: {
+      deny: [
+        "write_file(*)",
+        "command(*)",
+        "read_url(*)",
+        "execute_url(*)",
+        "download_url(*)",
+        "mcp(*)",
+        ...besides(root).map(path => `read_file(${path})`),
+      ],
+    },
+  });
 
-export function geminiCommand(agy: string, effort: ReviewEffort, layers: Layer[], text: string, context: string): Command {
+type GeminiRun = { agy: string; effort: ReviewEffort; layers: Layer[]; text: string; context: string; settings: string };
+
+// settings is a file: the rules can be too long for a command line.
+export function geminiCommand({ agy, effort, layers, text, context, settings }: GeminiRun): Command {
   return {
     // The prompt goes in on stdin, where its length has no limit.
     cmd: [
@@ -221,7 +236,7 @@ export function geminiCommand(agy: string, effort: ReviewEffort, layers: Layer[]
       "--json-schema",
       reportSchema(layers),
       "--settings",
-      GEMINI_SETTINGS,
+      settings,
       "--sandbox",
       "--model",
       `${GEMINI_MODEL}-${effort}`,
@@ -323,7 +338,8 @@ export function readGemini(line: string, tree: string): Seen {
 
 const removal = (root: string) => ["git", "worktree", "remove", "--force", join(root, "tree")];
 
-// The system clears its temporary folder by itself, so one that won't go is only worth a line in the log.
+// The system clears its temporary folder by itself, and geminiFolder what is left in the cache, so one that won't go is
+// only worth a line in the log.
 function dropFolder(root: string) {
   try {
     rmSync(root, { recursive: true, force: true });
@@ -440,7 +456,7 @@ export class Reviewers {
     const { request } = job;
     const brief = store.briefFor(request);
     const { layers } = brief;
-    job.root = realpathSync(mkdtempSync(join(tmpdir(), "prg-review-")));
+    job.root = job.by === "gemini" ? geminiFolder() : realpathSync(mkdtempSync(join(tmpdir(), "prg-review-")));
     const problem = await this.checkout(job, layers);
     if (job.stopped) {
       return this.stopped(job);
@@ -509,20 +525,32 @@ export class Reviewers {
 
   private async gemini(job: Job, brief: ReviewBrief, tree: string, context: string, has: Has): Promise<Command | string> {
     dropAgentFolders(tree);
+    const diffs: string[] = [];
     for (const { id, meta } of brief.layers) {
       const diff = await this.git(["diff", "--no-ext-diff", "--no-textconv", "--no-color", "-U8", "-M", meta.mergeBase, meta.headSha]);
       if (diff.code !== 0) {
         return `Gemini couldn't start: ${oneLine(diff.stderr) || "git diff failed"}.`;
       }
       writeFileSync(join(context, `${id}.diff`), diff.stdout);
+      diffs.push(diff.stdout);
     }
-    return geminiCommand(
-      this.bins.gemini ?? "agy",
-      job.request.review?.effort ?? "medium",
-      brief.layers,
-      geminiText(brief.layers, context, has),
+    const plain = ["-c", "core.quotePath=false"];
+    const files = await this.git([...plain, "ls-files"], tree);
+    const kept = files.stdout.split("\n").filter(path => path && !path.split("/").some(part => AGENT_FOLDER.test(part)));
+    writeFileSync(join(context, "files.txt"), kept.join("\n"));
+    const names = declaredIn(diffs.join("\n"));
+    const grep = names.length ? await this.git([...plain, "grep", "-nwIF", ...names.flatMap(name => ["-e", name])], tree) : null;
+    writeFileSync(join(context, "uses.txt"), usesText(names, grep?.stdout ?? ""));
+    const settings = join(dirname(tree), "settings.json");
+    writeFileSync(settings, geminiSettings(dirname(tree)));
+    return geminiCommand({
+      agy: this.bins.gemini ?? "agy",
+      effort: job.request.review?.effort ?? "medium",
+      layers: brief.layers,
+      text: geminiText(brief.layers, context, has),
       context,
-    );
+      settings,
+    });
   }
 
   private async watch(job: Job, { cmd, input, env }: Command, tree: string) {
