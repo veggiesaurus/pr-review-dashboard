@@ -24,7 +24,10 @@ export type ReviewersInfo = { gemini: boolean; both: boolean; running: ReviewRun
 // What a second look at a finding made of it, the best first, and why, in markdown.
 export const VERDICTS = ["confirmed", "unsure", "refuted"] as const;
 export type Verdict = (typeof VERDICTS)[number];
-export type Checked = { verdict: Verdict; why: string };
+// What to do about it: fix it before merging, fix it some time, or leave it be.
+export const WORTHS = ["before_merge", "later", "skip"] as const;
+export type Worth = (typeof WORTHS)[number];
+export type Checked = { verdict: Verdict; why: string; worth?: Worth };
 
 // Whether a request covers a layer: a review of that PR, or of the whole stack it is in.
 export const covers = ({ anchor, review }: Pick<Message, "anchor" | "review">, layer: number) =>
