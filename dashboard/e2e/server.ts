@@ -63,6 +63,8 @@ export async function startServer({
       env: {
         ...process.env,
         PATH: `${bin}:${process.env.PATH}`,
+        // Where a review by Gemini has its folder.
+        XDG_CACHE_HOME: join(fx, "cache"),
         CLAUDE_CONFIG_DIR: join(dir, "claude"),
         PRG_FAKE: scenario,
         PRG_FAKE_LOG: callLog,
