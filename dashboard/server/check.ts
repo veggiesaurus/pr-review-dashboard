@@ -175,7 +175,9 @@ function lowered(finding: Found, answer?: Check["answers"][number]): Found {
     : finding;
 }
 
-const bySeverity = (a: Judged, b: Judged) => rank(SEVERITIES, a.severity) - rank(SEVERITIES, b.severity);
+// The worst first, and among equals what both reviewers found: in trials that was hardly ever wrong or trivial.
+const bySeverity = (a: Judged, b: Judged) =>
+  rank(SEVERITIES, a.severity) - rank(SEVERITIES, b.severity) || Number(b.by === "both") - Number(a.by === "both");
 
 // One finding for each problem, the confirmed first and the worst first among them. A problem two findings tell of keeps
 // the words of the one that says it best among those that held up best, and the verdict on that one.

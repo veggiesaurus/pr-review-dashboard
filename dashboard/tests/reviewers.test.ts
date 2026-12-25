@@ -615,6 +615,13 @@ test("the check's answer is taken for what it says, and nothing it leaves out is
     ["c.ts", "medium"],
   ]);
   expect(fitCheck({ answers: [{ ...answers[0], severity: "huge" }] })?.answers[0]?.severity).toBeUndefined();
+  // Among equals, what both found comes first.
+  const alikes = order.map(f => ({ ...f, severity: "high" as const }));
+  expect(judge(alikes, { answers, same: [["f3", "f4"]], summary: "" }).map(f => [f.file, f.by])).toEqual([
+    ["c.ts", "both"],
+    ["a.ts", "claude"],
+    ["b.ts", "gemini"],
+  ]);
   // Another run of the same reviewer on the same file has nothing to add, unless nobody has looked if they are the same.
   const [first, again] = [0, 1].map(run => ({ ...finding, severity: "low" as const, patch: undefined, by: "gemini" as const, run }));
   const twice = [first, { ...again, summary: "Another bug on that line" }] as Parameters<typeof judge>[0];
