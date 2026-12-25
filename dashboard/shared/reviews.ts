@@ -4,6 +4,20 @@ import type { Message } from "./messages";
 export const REVIEW_EFFORTS = ["low", "medium", "high", "xhigh"] as const;
 export type ReviewEffort = (typeof REVIEW_EFFORTS)[number];
 
+// Who can review from the page: Claude, with Claude Code's code-review skill, and Gemini, through Google's Antigravity
+// CLI (agy) with a review prompt of the dashboard's own.
+export const REVIEWERS = ["claude", "gemini"] as const;
+export type Reviewer = (typeof REVIEWERS)[number];
+export const REVIEWER_NAME: Record<Reviewer, string> = { claude: "Claude", gemini: "Gemini" };
+
+// Who wrote a message on the reviewer's side of a thread.
+export const reviewerName = ({ by = "claude" }: { by?: Reviewer }) => REVIEWER_NAME[by];
+
+// A review the server runs by itself in the background, and the last thing it was seen doing.
+export type ReviewRun = { n: number; by: Reviewer; text: string; at: string };
+// Which reviewers this machine has besides the session, and what is running now.
+export type ReviewersInfo = { gemini: boolean; running: ReviewRun[] };
+
 // How bad a finding is. The skill ranks its findings; the session puts each in one of these.
 export const SEVERITIES = ["high", "medium", "low"] as const;
 export type Severity = (typeof SEVERITIES)[number];
@@ -96,3 +110,6 @@ export type Miss = {
 // What the owner has said of reviews of one repo, over every PR of it this machine has seen.
 export type RepoFeedback = { repo: string; ratings: Record<Rating, number>; misses: number };
 export type FeedbackResponse = { repos: RepoFeedback[]; misses: Miss[] };
+
+// A background review still running after this is stopped.
+export const REVIEW_LIMIT_MS = 60 * 60_000;

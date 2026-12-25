@@ -7,7 +7,9 @@ import {
   type DownTag,
   type Rating,
   REVIEW_EFFORTS,
+  REVIEWERS,
   type ReviewEffort,
+  type Reviewer,
   SEVERITIES,
   type Severity,
 } from "./reviews";
@@ -112,6 +114,8 @@ export type Question = z.infer<typeof questionSchema>;
 export type Message = {
   id: string;
   from: "user" | "claude";
+  // On a review Gemini was asked for, its findings and its answer; without it the reviewer is Claude.
+  by?: Reviewer;
   // On a user's message: their GitHub account, set by the server when gh could read it.
   author?: Person;
   // What the user says goes to Claude at once. A note was held as a draft and sent in a batch, and a post was left
@@ -143,6 +147,13 @@ export type Message = {
     stack?: number[];
     // On a request: it ran the security-review skill rather than code-review.
     security?: boolean;
+    // On a request: the server runs it in the background, so the session is never sent it.
+    background?: boolean;
+    // On one of those: the server that took it, by its process, and the message that answered it.
+    pid?: number;
+    answer?: string;
+    // It couldn't run, or was cancelled. The request's state can't say so for long: a follow-up opens it again.
+    failed?: boolean;
     // On a finding: what Claude says of it, and the change it proposes.
     severity?: Severity;
     recommended?: boolean;
@@ -189,10 +200,11 @@ export const newMessageSchema = z.object({
 
 // reason says why a review finding is being put away.
 export const archiveSchema = z.object({ archived: z.boolean(), reason: z.enum(DISMISS_REASONS).optional() });
-// One PR by its layer, or with stack the whole stack, which the session reviews with the skill's --stack.
+// One PR by its layer, or with stack the whole stack in one run; by says who reviews, Claude when left out.
+const by = z.enum(REVIEWERS).optional();
 export const reviewRequestSchema = z.union([
-  z.object({ layer, effort: z.enum(REVIEW_EFFORTS) }),
-  z.object({ stack: z.literal(true), effort: z.enum(REVIEW_EFFORTS) }),
+  z.object({ layer, effort: z.enum(REVIEW_EFFORTS), by }),
+  z.object({ stack: z.literal(true), effort: z.enum(REVIEW_EFFORTS), by }),
   // The security-review skill has no effort, and on a stack covers every layer.
   z.object({ security: z.literal(true) }),
 ]);
@@ -252,6 +264,61 @@ export const findingsSchema = z.object({
     .max(40),
 });
 export type Finding = z.infer<typeof findingsSchema>["findings"][number];
+
+// What a review the server runs answers with, as the JSON schema both command lines hold their model to. It has no
+// limits, which the models don't keep to; fitReport cuts what comes back to findingsSchema's.
+export const reviewReportSchema = z.object({
+  summary: z.string().describe("Two to four sentences for the author: which findings to act on and why, or that there are none."),
+  findings: z.array(
+    z.object({
+      file: z.string().describe("Path from the repository's root"),
+      line: z.number().int().optional().describe("Line number in the new version of the file"),
+      code: z.string().optional().describe("The text of that line, copied exactly, which places the finding if the number is off"),
+      layer: z.number().int().optional().describe("On a stack: the number of the pull request whose diff has the line"),
+      summary: z.string().describe("The bug, in one sentence"),
+      failure_scenario: z.string().describe("The input or state that triggers it, and what goes wrong"),
+      severity: z.enum(SEVERITIES),
+      recommended: z.boolean().describe("Whether the author should act on it"),
+      patch: z.string().optional().describe("A few lines of unified diff, only when the fix is that small"),
+    }),
+  ),
+});
+export type ReviewReport = NonNullable<ReturnType<typeof fitReport>>;
+
+// A model writes null for what it leaves out, and a finding short of a field or two still says something.
+const loose = z.object({ summary: z.string().catch(""), findings: z.array(z.unknown()) });
+const looseFinding = z.preprocess(
+  raw => (raw && typeof raw === "object" ? Object.fromEntries(Object.entries(raw).filter(([, value]) => value !== null)) : raw),
+  reviewReportSchema.shape.findings.element.extend({
+    failure_scenario: z.string().default(""),
+    severity: z.enum(SEVERITIES).optional().catch(undefined),
+    recommended: z.boolean().default(false),
+  }),
+);
+
+// The code-review skill can start a finding with what kind it is, as in "[review-md] …", for programs that sort by it.
+const CATEGORY = /^\[[a-z]+(?:-[a-z]+)*\]\s+/;
+
+// Null when it isn't a report at all; a finding that can't be read is left out and the rest are kept.
+export function fitReport(raw: unknown) {
+  const report = loose.safeParse(raw).data;
+  if (!report) {
+    return null;
+  }
+  const findings = report.findings
+    .flatMap(f => looseFinding.safeParse(f).data ?? [])
+    .filter(f => f.file.trim() && f.summary.trim())
+    .slice(0, 40)
+    .map(f => ({
+      ...f,
+      file: f.file.trim().slice(0, 500),
+      summary: f.summary.trim().replace(CATEGORY, "").slice(0, 2000),
+      failure_scenario: f.failure_scenario.trim().slice(0, 4000),
+      // Half a patch is worse than none.
+      patch: f.patch && f.patch.length <= 3000 ? f.patch : undefined,
+    }));
+  return { summary: report.summary.trim().slice(0, 8000), findings };
+}
 
 // Reviewed ticks, by the page's own keys.
 export const ticksSchema = z.object({ keys: z.array(z.string().min(1).max(1000)).max(500), done: z.boolean() });

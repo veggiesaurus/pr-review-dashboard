@@ -11,7 +11,12 @@ export type Routes = Record<string, unknown>;
 export const data = captured as Routes;
 
 // Routes the capture doesn't reach answer with these.
-const FALLBACK: Routes = { skills: [], "layers/128/usages": { matches: [], more: false, error: null }, "layers/128/issues": [] };
+const FALLBACK: Routes = {
+  skills: [],
+  reviewers: { gemini: true, running: [] },
+  "layers/128/usages": { matches: [], more: false, error: null },
+  "layers/128/issues": [],
+};
 
 // A profile picture for any login: its initial on a colour picked from the login, as the page's own avatars are drawn
 // from GitHub's pictures, which the stories don't fetch.

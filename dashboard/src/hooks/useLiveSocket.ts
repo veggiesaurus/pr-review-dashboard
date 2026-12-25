@@ -7,7 +7,7 @@ import { pageKey } from "src/queries/key";
 const KEYS: Record<Push["type"], string[]> = {
   review: ["review", "github", "linear", "usages", "lines", "refs", "comments", "local"],
   messages: ["messages", "refs", "feedback"],
-  session: ["session", "me", "permissions", "skills"],
+  session: ["session", "me", "permissions", "reviewers", "skills"],
   github: ["github"],
   ticks: ["ticks"],
 };

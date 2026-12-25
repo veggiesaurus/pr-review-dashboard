@@ -1,7 +1,7 @@
 import { Archive, ArchiveRestore, ArrowLeft, CircleSlash, Crosshair, MessageCircle, Plus, Wrench, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Anchor, PermissionsInfo } from "shared/messages";
-import { DISMISS_REASONS, DISMISS_TEXT, fixable, type Severity } from "shared/reviews";
+import { DISMISS_REASONS, DISMISS_TEXT, fixable, reviewerName, type Severity } from "shared/reviews";
 import { Composer } from "src/components/chat/Composer";
 import { type Focus, useChatStore } from "src/components/chat/chat.store";
 import { describe, firstLine, GROUPS, jumpTo, onCode, oneLine, shortLabel } from "src/components/chat/notes";
@@ -585,7 +585,7 @@ export function ClaudePanel({ page = false }: { page?: boolean }) {
               arrived(latestReply.at) && "motion-swap",
             )}
           >
-            Claude: {firstLine(latestReply.text)}
+            {reviewerName(latestReply)}: {firstLine(latestReply.text)}
           </button>
         )}
       </div>

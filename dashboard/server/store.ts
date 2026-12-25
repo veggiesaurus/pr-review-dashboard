@@ -13,11 +13,13 @@ import {
   type Push,
   type RatingRequest,
   type Reply,
+  type ReviewReport,
   type SessionInfo,
   type SkillAction,
   settled,
   type ThreadEvent,
 } from "../shared/messages";
+import type { Layer } from "../shared/payload";
 import {
   DISMISS_TEXT,
   type DismissReason,
@@ -28,14 +30,17 @@ import {
   RATINGS,
   type Rated,
   type Rating,
+  REVIEW_LIMIT_MS,
   type RepoFeedback,
   type ReviewEffort,
+  type Reviewer,
   ratingOf,
+  reviewerName,
 } from "../shared/reviews";
 import { prKey, TICK_PREFIX } from "../shared/ticks";
 import { awaitsTry, TRY_TEXT } from "../shared/tries";
 import { leftOpen } from "../shared/turn";
-import { findingAnchor, reanchor, resolveAnchor } from "./anchors";
+import { findingAnchor, quotedLine, reanchor, resolveAnchor } from "./anchors";
 import { openDb } from "./db";
 import {
   branchRule,
@@ -90,6 +95,25 @@ export type StoreOptions = {
   wake?: (waiting: number, scope: string) => void;
   wakeMs?: number;
 };
+
+// Who does a review the user asks for, and whether the server runs it rather than the session.
+export type ReviewRunner = { by?: Reviewer; background?: boolean };
+
+const BACKGROUND = { background: true, pid: process.pid };
+
+// One the server ran that failed, or was cancelled, read nothing.
+const cameToNothing = ({ review }: Message) => review?.failed === true;
+
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const reviewerOf = (message: Message): Reviewer => message.by ?? "claude";
 
 export class Store {
   messages: Message[] = [];
@@ -299,6 +323,7 @@ export class Store {
           this.findingOf(message),
           this.options.attachments,
           this.branchRuleFor([this.findingOf(message)]),
+          this.ranFor(message),
         ),
       ],
       [message.id],
@@ -307,9 +332,10 @@ export class Store {
     return message;
   }
 
-  // The user asks Claude to review one PR. The request is a chat thread, so the wait and Claude's recommendation
-  // show as any other thread does; the findings come back as threads of their own.
-  requestReview(layerId: number, effort: ReviewEffort): Message | null {
+  // The user asks for a review of one PR. The request is a chat thread, so the wait and the reviewer's recommendation
+  // show as any other thread does; the findings come back as threads of their own. In the background the server runs
+  // it itself (reviewers.ts) and the session never hears of it.
+  requestReview(layerId: number, effort: ReviewEffort, run: ReviewRunner = {}): Message | null {
     const anchor = resolveAnchor(this.review, { kind: "general", layer: layerId });
     if (!anchor) {
       return null;
@@ -321,20 +347,23 @@ export class Store {
       kind: "chat",
       text: `Review this pull request, at ${effort} effort.`,
       anchor,
-      status: "sent",
-      state: "open",
+      ...(run.by === "gemini" && { by: run.by }),
+      status: run.background ? "delivered" : "sent",
+      state: run.background ? "working" : "open",
       resolved: false,
-      review: { n: (last?.n ?? 0) + 1, effort, sigs },
+      review: { n: (last?.n ?? 0) + 1, effort, sigs, ...(run.background && BACKGROUND) },
       at: new Date().toISOString(),
     });
-    this.deliver([this.reviewFrameFor(message)], [message.id]);
+    if (!run.background) {
+      this.deliver([this.reviewFrameFor(message)], [message.id]);
+    }
     this.notify("messages");
     return message;
   }
 
-  // The user asks Claude to review the whole stack in one run, with the skill's --stack. The request is about no
-  // layer in particular; each finding goes on the layer whose line it is about.
-  requestStackReview(effort: ReviewEffort): Message | null {
+  // The user asks for a review of the whole stack in one run. The request is about no layer in particular; each finding
+  // goes on the layer whose line it is about.
+  requestStackReview(effort: ReviewEffort, run: ReviewRunner = {}): Message | null {
     const { stack, layers } = this.review.response;
     const anchor = resolveAnchor(this.review, { kind: "general" });
     if (!stack || layers.length < 2 || !anchor) {
@@ -347,13 +376,22 @@ export class Store {
       kind: "chat",
       text: `Review the whole stack, at ${effort} effort.`,
       anchor,
-      status: "sent",
-      state: "open",
+      ...(run.by === "gemini" && { by: run.by }),
+      status: run.background ? "delivered" : "sent",
+      state: run.background ? "working" : "open",
       resolved: false,
-      review: { n: (last?.n ?? 0) + 1, effort, sigs, stack: layers.map(layer => layer.id) },
+      review: {
+        n: (last?.n ?? 0) + 1,
+        effort,
+        sigs,
+        stack: layers.map(layer => layer.id),
+        ...(run.background && BACKGROUND),
+      },
       at: new Date().toISOString(),
     });
-    this.deliver([this.reviewFrameFor(message)], [message.id]);
+    if (!run.background) {
+      this.deliver([this.reviewFrameFor(message)], [message.id]);
+    }
     this.notify("messages");
     return message;
   }
@@ -418,6 +456,89 @@ export class Store {
     this.deliver([frame(message, scopeOf(this.review), layer.meta, this.options.repo)], [message.id]);
     this.notify("messages");
     return message;
+  }
+
+  // The layers a review request covers, bottom first, and what earlier reviews leave for it. A second reviewer is only
+  // told what it left open itself: what both find on their own is worth more for it.
+  briefFor(request: Message) {
+    const { layers } = this.review.response;
+    const covered = new Set(request.review?.stack ?? [this.layerOf(request.anchor)?.id ?? -1]);
+    const mine = layers.filter(layer => covered.has(layer.id));
+    return {
+      layers: mine,
+      dismissed: mine[0] ? this.dismissedIn(mine[0].meta.repo) : [],
+      open: this.openFindings().filter(
+        m =>
+          m.review?.n !== request.review?.n &&
+          reviewerOf(m) === reviewerOf(request) &&
+          covered.has(this.layerOf(m.anchor)?.id ?? -1) &&
+          !this.leftOut(m),
+      ),
+    };
+  }
+
+  // What a review the server ran came back with: its findings, then its word on them as the answer to the request.
+  // layers are the ones it read, as they were then. A rebuild since is made up for: the findings are found again by the
+  // code they quote, and go to the session to be checked at the new head, as any open finding did at the rebuild.
+  finishReview(request: Message, { summary, findings }: ReviewReport, layers: Layer[]) {
+    const read = new Map(layers.map(layer => [layer.id, layer.meta.headSha]));
+    const moved = layers.some(layer => this.review.layer(layer.id)?.meta.headSha !== layer.meta.headSha);
+    const placed = findings.map(({ code, line, ...finding }) => {
+      const layer = this.layerForFinding([...read.keys()], finding, line);
+      const quoted = code && line ? quotedLine(this.review, layer, finding.file, code, line) : undefined;
+      return { ...finding, layer, line: quoted ?? (moved || layer !== layers.at(-1)?.id ? undefined : line) };
+    });
+    const threads = this.addFindings(request.review?.n ?? 0, placed) ?? [];
+    for (const { anchor, review } of threads) {
+      if (review) {
+        review.seen = read.get(this.layerOf(anchor)?.id ?? -1);
+      }
+    }
+    const gone = findings.length - threads.length;
+    const lost =
+      gone > 0 ? `${gone} more can't be shown: the pull request ${gone === 1 ? "it is" : "they are"} on has left this review.` : "";
+    const word = summary || (findings.length ? "The findings are below." : "Nothing to report.");
+    this.answerReview(request, "answered", [word, lost].filter(Boolean).join("\n\n"));
+    if (moved) {
+      this.recheck();
+    }
+  }
+
+  // The server can't run this one after all, so the session is asked, as it is for a review it was always going to do.
+  handOver(request: Message) {
+    delete request.review?.background;
+    delete request.review?.pid;
+    request.status = "sent";
+    this.setState(request, "open");
+    this.deliver([this.reviewFrameFor(request)], [request.id]);
+    this.notify("messages");
+  }
+
+  // A review the server ran that came to nothing, with why.
+  failReview(request: Message, why: string) {
+    request.review = { n: 0, ...request.review, failed: true };
+    this.answerReview(request, "declined", why);
+  }
+
+  private answerReview(request: Message, state: "answered" | "declined", text: string) {
+    this.setState(request, state);
+    const answer = this.insert(
+      {
+        from: "claude",
+        ...(request.by && { by: request.by }),
+        kind: "chat",
+        text,
+        anchor: request.anchor,
+        replyTo: request.id,
+        status: "delivered",
+        state: "open",
+        resolved: false,
+        at: new Date().toISOString(),
+      },
+      request,
+    );
+    request.review = { n: 0, ...request.review, answer: answer.id };
+    this.notify("messages");
   }
 
   private layerOf(anchor: Message["anchor"]) {
@@ -548,7 +669,9 @@ export class Store {
 
   // Whether a review was asked for on this PR, so there was one to miss what people flagged on it.
   private reviewedLayer(layerId: number) {
-    return this.messages.some(m => m.review && m.from === "user" && !m.replyTo && this.layerOf(m.anchor)?.id === layerId);
+    return this.messages.some(
+      m => m.review && m.from === "user" && !m.replyTo && !cameToNothing(m) && this.layerOf(m.anchor)?.id === layerId,
+    );
   }
 
   // The user says a review missed what a thread of the page's flags on the code.
@@ -668,6 +791,8 @@ export class Store {
           m.review &&
           m.review.n < n &&
           Boolean(m.review.security) === security &&
+          reviewerOf(m) === reviewerOf(request) &&
+          !cameToNothing(m) &&
           (m.review.stack?.includes(layer) || this.layerOf(m.anchor)?.id === layer)
             ? (m.review.sigs ?? [])
             : [],
@@ -692,6 +817,7 @@ export class Store {
       const sig = sigOf(anchor);
       return this.insert({
         from: "claude",
+        ...(request.by && { by: request.by }),
         kind: "chat",
         text: `${where}${finding.summary}${finding.failure_scenario ? `\n\n${finding.failure_scenario}` : ""}`,
         anchor,
@@ -715,7 +841,7 @@ export class Store {
 
   // The layer a finding goes on: the one it names, when the review covered it; else, top first, one whose diff has
   // the line, then one that changes the file; else the top layer, where it shows on the PR as a whole.
-  private layerForFinding(covered: number[], finding: Finding, line?: number): number {
+  private layerForFinding(covered: number[], finding: Pick<Finding, "file" | "layer">, line?: number): number {
     const named = Number.parseInt(String(finding.layer ?? "").replace(/^#/, ""), 10);
     if (covered.includes(named)) {
       return named;
@@ -855,13 +981,21 @@ export class Store {
     return [
       ask.review && !ask.replyTo
         ? this.reviewFrameFor(ask)
-        : chatFrame(ask, scope, false, this.findingOf(ask), this.options.attachments, this.branchRuleFor([this.findingOf(ask)])),
+        : chatFrame(
+            ask,
+            scope,
+            false,
+            this.findingOf(ask),
+            this.options.attachments,
+            this.branchRuleFor([this.findingOf(ask)]),
+            this.ranFor(ask),
+          ),
     ];
   }
 
   // A thread a session said it was working on and never settled is asked again: that session may be gone.
   private reoffer() {
-    const left = this.messages.filter(m => !m.replyTo && m.state === "working");
+    const left = this.messages.filter(m => !m.replyTo && m.state === "working" && !this.unfinished(m));
     for (const thread of left) {
       this.setState(thread, "open");
       this.log(thread, "note", "Offered again: the session working on it stopped listening");
@@ -873,6 +1007,18 @@ export class Store {
     if (left.length > 0) {
       this.notify("messages");
     }
+  }
+
+  // A review the server took on and hasn't answered. The session may have said something on its thread meanwhile.
+  private unfinished({ from, review }: Message) {
+    return from === "user" && review?.background === true && review.answer === undefined;
+  }
+
+  // A follow-up on a review the server ran is on something the session never saw, so its frame quotes the answer.
+  private ranFor(message: Message) {
+    const request = message.replyTo ? this.find(message.replyTo) : undefined;
+    const answer = request?.review?.answer ? this.find(request.review.answer) : undefined;
+    return answer ? { by: reviewerName(answer), text: answer.text } : undefined;
   }
 
   // The review finding a follow-up is on, quoted in its frame.
@@ -1215,5 +1361,13 @@ export class Store {
       }
     }
     this.reoffer();
+    // A review the server was running went with the server that ran it, unless that is another dashboard, still up, that
+    // shares the database. A process id is used again in time, by this server too, so a live one only counts for as long
+    // as a review can run.
+    const running = ({ at, review }: Message) =>
+      review?.pid !== undefined && review.pid !== process.pid && alive(review.pid) && Date.now() - Date.parse(at) < REVIEW_LIMIT_MS;
+    for (const request of this.messages.filter(m => this.unfinished(m) && !running(m))) {
+      this.failReview(request, `The dashboard stopped before ${reviewerName(request)} finished. Ask again to run it.`);
+    }
   }
 }

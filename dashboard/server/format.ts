@@ -1,7 +1,7 @@
 import { join } from "node:path";
 
 import type { Message } from "../shared/messages";
-import { DISMISS_TEXT, DOWN_TAG, type Miss, RATING_TEXT, type Rated, ratingOf } from "../shared/reviews";
+import { DISMISS_TEXT, DOWN_TAG, type Miss, RATING_TEXT, type Rated, ratingOf, reviewerName } from "../shared/reviews";
 import { typedText } from "../shared/typed";
 
 const FRAME_LIMIT = 6000;
@@ -43,12 +43,27 @@ const FIX_FIELDS =
 // One frame is one notification in the session, so each carries the ids Claude needs to answer.
 // finding is the review finding a follow-up answers, quoted so the session needn't remember what it wrote.
 // branchRule, on a stack, says which branch a finding's fix belongs on.
-export function chatFrame(message: Message, scope: string, reopened = false, finding?: Message, dir?: string, branchRule?: string) {
+// ran is a review the server ran in the background, which the follow-up is on.
+export function chatFrame(
+  message: Message,
+  scope: string,
+  reopened = false,
+  finding?: Message,
+  dir?: string,
+  branchRule?: string,
+  ran?: { by: string; text: string },
+) {
   const follow = message.replyTo ? `, following up on ${message.replyTo}${reopened ? " (reopened)" : ""}` : "";
   const lines = [
     `[review page] chat ${message.id} on ${flat(scope)}${follow}`,
     about(message),
-    ...(finding ? [indent(`the finding: ${clip(finding.text, 1200)}`, "    "), ...patchOf(finding, "its proposed patch")] : []),
+    ...(finding
+      ? [
+          indent(`the finding${finding.by ? ` (${reviewerName(finding)}'s)` : ""}: ${clip(finding.text, 1200)}`, "    "),
+          ...patchOf(finding, "its proposed patch"),
+        ]
+      : []),
+    ...(ran ? [indent(`${ran.by}'s review ran in the background and answered: ${clip(ran.text, 1200)}`, "    ")] : []),
     ...(finding && branchRule ? [branchRule] : []),
     ...shots(message, dir),
     indent(typedText(message.text)),
@@ -83,7 +98,7 @@ const patchOf = (finding: Message, name: string) =>
 
 // An earlier finding in a line, indented so nothing in it can start a line of the frame.
 // A rating the user gave by hand says so, with their reason; a dismissal says why.
-function brief(finding: Message) {
+export function brief(finding: Message) {
   const rated = ratingOf(finding);
   const why =
     rated && !rated.auto
@@ -272,7 +287,14 @@ export function runFrame(message: Message, scope: string, layer: LayerMeta, repo
 }
 
 const findingItem = (finding: Message) =>
-  clip([`${finding.id} ${about(finding)}`, indent(finding.text), ...patchOf(finding, "proposed patch")].join("\n"), ITEM_LIMIT);
+  clip(
+    [
+      `${finding.id}${finding.by ? ` (${reviewerName(finding)}'s)` : ""} ${about(finding)}`,
+      indent(finding.text),
+      ...patchOf(finding, "proposed patch"),
+    ].join("\n"),
+    ITEM_LIMIT,
+  );
 
 // Findings still open when the pull request gets a new head go back to the session to be looked at again.
 export function recheckFrames(findings: Message[], scope: string) {

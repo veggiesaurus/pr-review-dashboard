@@ -1,11 +1,12 @@
 import { Crosshair, Ellipsis, Layers, MessagesSquare, ScanSearch, ShieldCheck } from "lucide-react";
+import { Fragment } from "react";
 import type { Message } from "shared/messages";
-import { fixable, REVIEW_EFFORTS, type ReviewEffort, STANDINGS, standing } from "shared/reviews";
+import { fixable, REVIEW_EFFORTS, REVIEWER_NAME, REVIEWERS, type ReviewEffort, type Reviewer, STANDINGS, standing } from "shared/reviews";
 
 import { useChatStore } from "src/components/chat/chat.store";
 import { jumpTo, oneLine, shortLabel } from "src/components/chat/notes";
 import { RateFinding, SuggestReviewMd } from "src/components/chat/Rating";
-import { FindingBadges, SeverityBadge, StateBadge } from "src/components/chat/ThreadBlock";
+import { FindingBadges, RunningReview, SeverityBadge, StateBadge } from "src/components/chat/ThreadBlock";
 import { type ClaudeThread, useThreads } from "src/components/chat/useThreads";
 import { MessageText } from "src/components/links/Markdown";
 import { Button } from "src/components/ui/button";
@@ -14,12 +15,15 @@ import { Block } from "src/components/ui/disclosure";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "src/components/ui/dropdown-menu";
 import { errorText, useFixRecommended, useRequestReview } from "src/queries/messages.mutation";
 import { useLayer, useReview } from "src/queries/review.query";
+import { useReviewers } from "src/queries/reviewers.query";
 import { progressKeys, useTickedCount } from "src/store/ticks.store";
 import { cn } from "src/utils/cn";
 
@@ -28,16 +32,19 @@ const layerOf = (message: Message) => ("layer" in message.anchor ? message.ancho
 // Whether a request covers a layer: a review of that PR, or of the whole stack it is in.
 const covers = (request: Message, layer: number) => layerOf(request) === layer || (request.review?.stack?.includes(layer) ?? false);
 
-// The newest code review, or security review, of one PR, or with layer undefined of the whole stack, that hasn't been archived: the user's
-// request and Claude's findings on that PR (on every layer for the stack), those the user dismissed among them, in
-// the order of where they stand.
-function useLatestReview(layer: number | undefined, security = false) {
+type Kind = { security?: boolean; by?: Reviewer };
+
+// The newest code review by one reviewer, or security review, of one PR, or with layer undefined of the whole stack,
+// that hasn't been archived: the user's request and the findings on that PR (on every layer for the stack), those the
+// user dismissed among them, in the order of where they stand.
+function useLatestReview(layer: number | undefined, { security = false, by = "claude" }: Kind = {}) {
   const { threads, archived } = useThreads();
   const request = threads.findLast(
     t =>
       t.root.review &&
       t.root.from === "user" &&
       Boolean(t.root.review.security) === security &&
+      (t.root.by ?? "claude") === by &&
       (layer === undefined ? t.root.review.stack !== undefined : covers(t.root, layer)),
   );
   const findings = [...threads, ...archived.filter(t => t.root.review?.dismissed)]
@@ -51,24 +58,29 @@ function useLatestReview(layer: number | undefined, security = false) {
 
 const DEFAULT_EFFORT: ReviewEffort = "medium";
 
-// Asks Claude to run the code-review skill on this PR, or with no layer on the whole stack in one run, with the skill's
-// --stack. The button itself asks at medium effort; the part joined to its right opens the other efforts, and picking
-// one asks at that. It stays quiet until every guide section it covers is ticked: a review read first narrows where
-// its reader looks.
+// Asks for a code review of this PR, or with no layer of the whole stack in one run. The button itself asks Claude, with
+// the code-review skill at medium effort; the menu joined to its right has Claude's other efforts, and Gemini's as an
+// extra where there is an agy to run it. One reviewer at work doesn't hold up the other. The button stays quiet until
+// every guide section it covers is ticked: a review read first narrows where its reader looks.
 export function ReviewButton({ layer }: { layer?: number }) {
   const stack = layer === undefined;
-  const { request } = useLatestReview(layer);
+  const claude = useLatestReview(layer).request;
+  const gemini = useLatestReview(layer, { by: "gemini" }).request;
+  const hasGemini = useReviewers()?.gemini ?? false;
   const ask = useRequestReview();
   const layers = useReview().data?.layers ?? [];
   const shown = layers.filter(item => stack || item.id === layer);
   const keys = shown.flatMap(progressKeys);
   const read = useTickedCount(keys) === keys.length;
   const variant = read ? "default" : "outline";
-  // A review of the stack covers every layer, so one running anywhere holds both buttons.
-  const running = request && !request.root.resolved ? request.root.review?.n : undefined;
-  const busy = running !== undefined || ask.isPending;
+  // A review of the stack covers every layer, so one running anywhere holds that reviewer's other buttons too.
+  const runningOf = (request?: ClaudeThread) => (request && !request.root.resolved ? request.root.review?.n : undefined);
+  const running = { claude: runningOf(claude), gemini: runningOf(gemini) };
+  const busy = (by: Reviewer) => running[by] !== undefined || ask.isPending;
+  const offered = REVIEWERS.filter(by => by === "claude" || hasGemini);
   const what = stack ? "the whole stack" : "this pull request";
-  const send = (effort: ReviewEffort) => ask.mutate(layer === undefined ? { stack: true, effort } : { layer, effort });
+  const send = (effort: ReviewEffort, by: Reviewer = "claude") =>
+    ask.mutate({ ...(layer === undefined ? { stack: true } : { layer }), effort, by });
   return (
     <span className="flex flex-wrap items-center justify-end gap-2">
       {ask.isError && <span className="text-danger text-sm">{errorText(ask.error, "That didn't go through.")}</span>}
@@ -76,12 +88,12 @@ export function ReviewButton({ layer }: { layer?: number }) {
         <Button
           size="sm"
           variant={variant}
-          disabled={busy}
-          title={`Review ${what} at ${DEFAULT_EFFORT} effort`}
+          disabled={busy("claude")}
+          title={`Claude reviews ${what} at ${DEFAULT_EFFORT} effort`}
           onClick={() => send(DEFAULT_EFFORT)}
         >
           {stack ? <Layers /> : <ScanSearch />}
-          {running !== undefined ? `Review ${running} running…` : stack ? "Review the stack" : "Claude Review"}
+          {running.claude !== undefined ? `Review ${running.claude} running…` : stack ? "Review the stack" : "Claude Review"}
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -89,21 +101,36 @@ export function ReviewButton({ layer }: { layer?: number }) {
               size="sm"
               variant={variant}
               // The group drops the border between its parts, so the primary pair is divided by a shadow.
-              className={cn("px-2", read && "shadow-[inset_1px_0_0_color-mix(in_oklch,var(--primary-foreground)_35%,transparent)]")}
-              disabled={busy}
-              aria-label="Review effort"
+              className={cn(
+                "px-2",
+                variant === "default" && "shadow-[inset_1px_0_0_color-mix(in_oklch,var(--primary-foreground)_35%,transparent)]",
+              )}
+              disabled={offered.every(busy)}
+              aria-label="Review options"
             >
               <Ellipsis />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent>
-            <DropdownMenuLabel>Review effort</DropdownMenuLabel>
-            {REVIEW_EFFORTS.map(effort => (
-              <DropdownMenuItem key={effort} onSelect={() => send(effort)}>
-                {effort}
-                {effort === DEFAULT_EFFORT && <span className="ml-auto pl-6 text-muted-foreground text-xs">default</span>}
-              </DropdownMenuItem>
-            ))}
+            {offered.map((by, i) => {
+              const name = `${REVIEWER_NAME[by]}'s review effort`;
+              return (
+                <Fragment key={by}>
+                  {i > 0 && <DropdownMenuSeparator />}
+                  <DropdownMenuGroup aria-label={name}>
+                    <DropdownMenuLabel>{running[by] !== undefined ? `${REVIEWER_NAME[by]}'s review is running` : name}</DropdownMenuLabel>
+                    {REVIEW_EFFORTS.map(effort => (
+                      <DropdownMenuItem key={effort} disabled={busy(by)} onSelect={() => send(effort, by)}>
+                        {effort}
+                        {by === "claude" && effort === DEFAULT_EFFORT && (
+                          <span className="ml-auto pl-6 text-muted-foreground text-xs">default</span>
+                        )}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuGroup>
+                </Fragment>
+              );
+            })}
           </DropdownMenuContent>
         </DropdownMenu>
       </ButtonGroup>
@@ -114,7 +141,7 @@ export function ReviewButton({ layer }: { layer?: number }) {
 // Asks Claude to run the security-review skill. It reviews against the default branch, so on a stack one run covers
 // every layer, and the button asks for that wherever it is.
 export function SecurityButton({ layer }: { layer: number }) {
-  const { request } = useLatestReview(layer, true);
+  const { request } = useLatestReview(layer, { security: true });
   const ask = useRequestReview();
   const stack = (useReview().data?.layers.length ?? 0) > 1;
   const running = request && !request.root.resolved ? request.root.review?.n : undefined;
@@ -139,11 +166,11 @@ const NOTE = "mt-1.5 text-sm text-muted-foreground";
 
 // What the latest review found, in the same list as the other things to settle: Claude's recommendation, how many
 // findings stand where, then each with where it is, whether Claude says to act on it, and what has become of it.
-export function ReviewBlock({ layer, security = false }: { layer: number; security?: boolean }) {
+export function ReviewBlock({ layer, security = false, by = "claude" }: { layer: number } & Kind) {
   const review = useReview().data;
   const openThread = useChatStore(state => state.openThread);
   const fix = useFixRecommended();
-  const { request, findings } = useLatestReview(layer, security);
+  const { request, findings } = useLatestReview(layer, { security, by });
   const repo = useLayer(layer)?.meta.repo;
   const n = request?.root.review?.n;
   if (!request || n === undefined) {
@@ -151,7 +178,12 @@ export function ReviewBlock({ layer, security = false }: { layer: number; securi
   }
   // A review of the whole stack shows here with this PR's findings, and fixes them a layer at a time.
   const ofStack = request.root.review?.stack !== undefined;
-  const answer = request.replies.findLast(m => m.from === "claude");
+  // On one the server runs, the session may have said something too.
+  const { background, answer: answered, failed: stopped } = request.root.review ?? {};
+  const answer = background ? request.replies.find(m => m.id === answered) : request.replies.findLast(m => m.from === "claude");
+  const name = REVIEWER_NAME[by];
+  // One that couldn't run, or was cancelled: its answer is why.
+  const failed = answer !== undefined && (background ? stopped === true : request.root.state === "declined");
   const counts = STANDINGS.map(name => ({ name, count: findings.filter(t => standing(t.root) === name).length })).filter(c => c.count);
   // The same findings the server sends: recommended, with nothing asked of them still waiting on an answer.
   const toFix = findings.filter(t => t.root.review?.recommended && fixable(t.root, t.replies)).length;
@@ -162,22 +194,23 @@ export function ReviewBlock({ layer, security = false }: { layer: number; securi
           ? "bad"
           : findings.some(t => standing(t.root) === "open")
             ? "warn"
-            : answer
+            : answer && !failed
               ? "good"
               : "quiet"
       }
-      title={`Claude's ${security ? "security " : ""}review${ofStack ? " of the stack" : ""}${answer ? ` (${findings.length}${ofStack ? " on this PR" : ""})` : ""}`}
+      title={`${name}'s ${security ? "security " : ""}review${ofStack ? " of the stack" : ""}${failed ? " didn't finish" : answer ? ` (${findings.length}${ofStack ? " on this PR" : ""})` : ""}`}
       note={
         <>
           {answer ? (
             <MessageText text={answer.text} layer={layer} className={NOTE} />
           ) : (
             <p className={NOTE}>
-              {security ? "Claude is running a security review of" : "Claude is reviewing"}{" "}
-              {ofStack ? "the whole stack" : "this pull request"}. Findings show here as they arrive.
+              {security ? "Claude is running a security review of" : `${name} is reviewing`}{" "}
+              {ofStack ? "the whole stack" : "this pull request"}. Findings show here {background ? "when it's done" : "as they arrive"}.
             </p>
           )}
-          {answer && findings.length === 0 && (
+          <RunningReview n={n} className="mt-1.5" />
+          {answer && !failed && findings.length === 0 && (
             <p className={NOTE}>No findings isn't a pass: a review like this catches a minority of what people flag.</p>
           )}
           {findings.length > 0 && (
@@ -196,7 +229,7 @@ export function ReviewBlock({ layer, security = false }: { layer: number; securi
               )}
             </p>
           )}
-          {answer && repo && !security && (
+          {answer && !failed && repo && !security && (
             <p className={NOTE}>
               <SuggestReviewMd layer={layer} repo={repo} />
             </p>
