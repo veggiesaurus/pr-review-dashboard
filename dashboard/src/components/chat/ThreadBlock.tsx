@@ -55,11 +55,15 @@ export function StateBadge({ state }: { state: NoteState }) {
 }
 
 // Where a thread stands: its state, or for a step Claude tried by hand or the app it ran, how that went, since
-// either is answered whatever happened.
+// either is answered whatever happened. How it went at an earlier head says so.
 export function ThreadState({ thread }: { thread: ClaudeThread }) {
   const { root, replies } = thread;
   const tried = root.state === "answered" ? replies.findLast(m => m.from === "claude" && m.tried)?.tried : undefined;
-  return tried ? <TriedBadge outcome={tried.outcome} ran={root.action?.skill === "run"} /> : <StateBadge state={root.state} />;
+  const head = useLayer("layer" in root.anchor ? (root.anchor.layer ?? null) : null)?.meta.headSha;
+  if (!tried) {
+    return <StateBadge state={root.state} />;
+  }
+  return <TriedBadge outcome={tried.outcome} ran={root.action?.skill === "run"} old={head !== undefined && tried.head !== head} />;
 }
 
 // What the check after a review made of a finding.

@@ -95,8 +95,6 @@ function ThreadMenu({ thread: { root, replies }, show }: { thread: ClaudeThread;
   );
 }
 
-// The user archives a thread from its row's context menu, or on a touch screen by swiping the row left; the archive
-// button in the thread does it too.
 // A finding's severity leads its preview, in its badge's colour, so the findings of a review tell apart in the list.
 const SEVERITY_TEXT: Record<Severity, { word: string; ink: string }> = {
   high: { word: "High", ink: "text-danger-ink" },
@@ -104,6 +102,8 @@ const SEVERITY_TEXT: Record<Severity, { word: string; ink: string }> = {
   low: { word: "Low", ink: "" },
 };
 
+// The user archives a thread from its row's context menu, or on a touch screen by swiping the row left; the archive
+// button in the thread does it too.
 function ThreadItem({ thread, active }: { thread: ClaudeThread; active: boolean }) {
   const openThread = useChatStore(state => state.openThread);
   const archive = useArchiveThread();

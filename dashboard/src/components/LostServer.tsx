@@ -9,9 +9,10 @@ import { cn } from "src/utils/cn";
 const GRACE_MS = 5000;
 
 // Says across the page that the server has gone. The page still shows the review, but nothing sent or ticked in it is
-// kept, and a server started again has a new link, since the old one works once.
+// kept, and a server started again has a new link, since the old one works once. Not when the user stopped it here.
 export function LostServer({ className, ref }: { className?: string; ref?: Ref<HTMLDivElement> }) {
   const connected = useChatStore(state => state.connected);
+  const stopped = useChatStore(state => state.stopped);
   const [lost, setLost] = useState(false);
   useEffect(() => {
     if (connected) {
@@ -21,7 +22,7 @@ export function LostServer({ className, ref }: { className?: string; ref?: Ref<H
     const timer = setTimeout(() => setLost(true), GRACE_MS);
     return () => clearTimeout(timer);
   }, [connected]);
-  if (!lost) {
+  if (!lost || stopped) {
     return null;
   }
   return (

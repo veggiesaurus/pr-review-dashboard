@@ -47,3 +47,28 @@ test("a chat from the Claude panel reaches the session, and its answer settles t
   await expect(panel(page).getByText("Not yet: lint is failing on CI.")).toBeVisible();
   expect(gh.callsWith("--method POST")).toHaveLength(0);
 });
+
+test("how a step went at an earlier commit says so on its thread", async ({ page, session }) => {
+  const listener = await session.listen();
+  await page.getByRole("button", { name: "Ask Claude to try them" }).click();
+  const id = (await listener.next(/ step by hand/)).match(/^\s*-?\s*(m\d+)/m)?.[1];
+  await session.post("replies", { replyTo: id, tried: "passed", text: "The old link still opens." });
+  await page
+    .getByRole("banner")
+    .getByRole("button", { name: /^Claude/ })
+    .click();
+  await expect(panel(page).getByText("Claude tried it: passed", { exact: true })).toBeVisible();
+
+  await page.route(/\/api\/review$/, async route => {
+    const response = await route.fetch();
+    const review = await response.json();
+    review.layers.at(-1).meta.headSha = "1".repeat(40);
+    await route.fulfill({ response, json: review });
+  });
+  await page.reload();
+  await page
+    .getByRole("banner")
+    .getByRole("button", { name: /^Claude/ })
+    .click();
+  await expect(panel(page).getByText("Claude tried it: passed, before the latest changes")).toBeVisible();
+});

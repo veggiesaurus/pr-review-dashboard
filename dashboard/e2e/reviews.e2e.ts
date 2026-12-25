@@ -12,6 +12,19 @@ async function atEffort(page: Page, name: string, effort: string) {
   await efforts(page, name).getByRole("menuitem", { name: effort }).first().click();
 }
 
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test("a thumbs down leaves the keyboard down, so the reasons stay in sight", async ({ page }) => {
+    await ready(page).getByRole("button", { name: "Claude Review" }).click();
+    await expect(ready(page).getByText("Claude's review (1)")).toBeVisible();
+    await ready(page).getByRole("button", { name: "Not useful" }).click();
+    await expect(page.getByRole("button", { name: "Already handled" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "A line on why, if you like" })).not.toBeFocused();
+    await expect(page.getByRole("dialog")).toBeFocused();
+  });
+});
+
 test("Claude and Gemini review side by side, each in its own block, and the session hears of neither", async ({ page, session }) => {
   const listener = await session.listen();
   await ready(page).getByRole("button", { name: "Claude Review" }).click();
