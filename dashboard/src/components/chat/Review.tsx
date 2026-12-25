@@ -133,7 +133,7 @@ export function ReviewButton({ layer }: { layer?: number }) {
                   {i > 0 && <DropdownMenuSeparator />}
                   <DropdownMenuGroup aria-label={name}>
                     <DropdownMenuLabel className="flex justify-between gap-6">
-                      {at ? `${REVIEWER_NAME[at]}'s review is running` : name}
+                      <span>{at ? `${REVIEWER_NAME[at]}'s review is running` : name}</span>
                       {by === "claude" && !at && <span className="font-normal">default {DEFAULT_EFFORT}</span>}
                     </DropdownMenuLabel>
                     {/* A row each, so the menu fits a phone. */}
