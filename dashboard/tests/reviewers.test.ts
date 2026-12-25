@@ -113,19 +113,22 @@ function fake(body: string, check = CONFIRMS) {
   writeFileSync(
     path,
     `#!/usr/bin/env bun
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const args = process.argv.slice(2);
 const context = args[args.indexOf("--add-dir") + 1];
 const input = await Bun.stdin.text();
 const checking = String(args[1]).startsWith("A code review of the change");
-writeFileSync(checking ? ${JSON.stringify(checked)} : ${JSON.stringify(seen)}, JSON.stringify({
+const notes = checking ? ${JSON.stringify(checked)} : ${JSON.stringify(seen)};
+// Moved into place, since Gemini's two runs write theirs at the same time.
+writeFileSync(notes + process.pid, JSON.stringify({
   args, input, cwd: process.cwd(), tree: readdirSync(".").sort(), link: existsSync("hosts") && lstatSync("hosts").isSymbolicLink(),
   context: Object.fromEntries(
     readdirSync(context, { recursive: true }).filter(f => statSync(join(context, f)).isFile()).map(f => [f, readFileSync(join(context, f), "utf8")]),
   ),
   env: Object.keys(process.env),
 }));
+renameSync(notes + process.pid, notes);
 const say = event => console.log(JSON.stringify(event));
 if (checking) {
   const pool = JSON.parse(readFileSync(join(context, "findings.json"), "utf8"));
