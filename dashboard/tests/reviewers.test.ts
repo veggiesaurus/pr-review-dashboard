@@ -541,6 +541,7 @@ test("the check's answer is taken for what it says, and nothing it leaves out is
     recommended: i === 1,
     patch: undefined,
     by: i % 2 ? ("gemini" as const) : ("claude" as const),
+    run: i % 2,
   }));
   const { order, pool } = poolOf(found.toReversed());
   expect(pool.map(f => [f.id, f.file])).toEqual([
@@ -562,12 +563,22 @@ test("the check's answer is taken for what it says, and nothing it leaves out is
     summary: " Done. ",
   });
   expect(check?.summary).toBe("Done.");
-  // The refuted half of a pair has no say in the severity, or in who found it.
+  // The refuted half of a pair stays a finding of its own, with no say in the other's severity.
   expect(check && judge(order, check).map(f => [f.file, f.by, f.severity, f.recommended, f.checked?.verdict])).toEqual([
+    ["b.ts", "gemini", "high", true, "refuted"],
     ["c.ts", "claude", "medium", false, "unsure"],
     ["a.ts", "claude", "low", false, "confirmed"],
     ["d.ts", "gemini", "low", false, "unsure"],
   ]);
+  // Two of one run's findings are never one, and what is merged still says what the other said and where.
+  const all = ["f1", "f2", "f3", "f4"];
+  const answers = all.map(id => ({ id, verdict: "confirmed" as const, reason: "Yes.", lines: [] }));
+  const merged = judge(order, { answers, same: [all], summary: "" });
+  expect(merged.map(f => [f.file, f.by, f.severity])).toEqual([
+    ["a.ts", "both", "high"],
+    ["c.ts", "both", "medium"],
+  ]);
+  expect(merged[0]?.failure_scenario).toEndWith(`Gemini also reported it, at \`b.ts:2\`: ${finding.summary}`);
 });
 
 describe("what the store keeps of a background review", () => {

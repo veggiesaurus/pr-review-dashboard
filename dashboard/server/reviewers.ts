@@ -610,7 +610,7 @@ export class Reviewers {
   // Has Claude look at every finding again, and merge what two reviewers both found. Without an answer the findings are
   // shown as they came, since they are worth more than the check: cancelling it doesn't lose them either.
   private async check(job: Job, layers: Layer[], part: Part, reports: { by: Engine; report: ReviewReport }[]): Promise<Outcome> {
-    const found = reports.flatMap(({ by, report }) => report.findings.map(f => ({ ...f, by })));
+    const found = reports.flatMap(({ by, report }, run) => report.findings.map(f => ({ ...f, by, run })));
     const said = reports.map(({ by, report }) => (reports.length > 1 ? `${REVIEWER_NAME[by]}: ${report.summary}` : report.summary));
     const asTheyCame = { summary: said.join("\n\n"), findings: found };
     if (!found.length) {

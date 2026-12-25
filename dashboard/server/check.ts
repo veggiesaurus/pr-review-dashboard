@@ -5,12 +5,13 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import type { ReviewReport } from "../shared/messages";
-import { type Checked, type Reviewer, SEVERITIES, VERDICTS } from "../shared/reviews";
+import { type Checked, REVIEWER_NAME, type Reviewer, SEVERITIES, VERDICTS } from "../shared/reviews";
 
 const prompt = readFileSync(join(import.meta.dirname, "prompts", "check-findings.md"), "utf8");
 
 type Finding = ReviewReport["findings"][number];
-export type Found = Finding & { by: Reviewer };
+// run is which of the review's runs reported it.
+export type Found = Finding & { by: Reviewer; run: number };
 export type Judged = Finding & { by?: Reviewer; checked?: Checked };
 
 const answerSchema = z.object({
@@ -114,29 +115,57 @@ function groupsOf(count: number, same: string[][]) {
   return groups;
 }
 
+// Which findings of a group to make one. A run lists a problem once, so two of one run's are two problems whatever the
+// check says, and taking them for one would lose a bug. One that was refuted doesn't vanish into one that wasn't either.
+function mergesOf(group: number[], order: Found[], checks: Checked[]) {
+  const merges: number[][] = [];
+  const refuted = (i: number) => checks[i]?.verdict === "refuted";
+  for (const i of group) {
+    const into = merges.find(merge => merge.every(m => order[m]?.run !== order[i]?.run && refuted(m) === refuted(i)));
+    if (into) {
+      into.push(i);
+    } else {
+      merges.push([i]);
+    }
+  }
+  return merges;
+}
+
+const placeText = ({ file, line }: Finding) => `\`${file}${line === undefined ? "" : `:${line}`}\``;
+
 const rank = <T extends string>(names: readonly T[], name?: T) => (name ? names.indexOf(name) : names.length);
 
 // One finding for each problem, the worst first. A problem two findings tell of keeps the words of the one that says it
-// best, with the graver severity, and the verdict on whichever of them held up best.
+// best, with the graver severity, the verdict on whichever of them held up best, and what the other said and where, so
+// that nothing is lost if they weren't the same after all.
 export function judge(order: Found[], { answers, same }: Check): Judged[] {
   const checks = order.map((_, i) => {
     const answer = answers.find(a => a.id === `f${i + 1}`);
     return answer ? checkedOf(answer) : UNANSWERED;
   });
   return groupsOf(order.length, same)
-    .flatMap(group => {
-      const held = group.toSorted((a, b) => rank(VERDICTS, checks[a]?.verdict) - rank(VERDICTS, checks[b]?.verdict));
-      const best = order[held[0] ?? -1];
+    .flatMap(group => mergesOf(group, order, checks))
+    .flatMap(merge => {
+      const held = merge.toSorted((a, b) => rank(VERDICTS, checks[a]?.verdict) - rank(VERDICTS, checks[b]?.verdict));
+      const [best, ...others] = held.flatMap(i => order[i] ?? []);
       const checked = checks[held[0] ?? -1];
       if (!best || !checked) {
         return [];
       }
-      // What was refuted has no say in how bad the problem is.
-      const standing = held.filter(i => checks[i]?.verdict === checked.verdict).flatMap(i => order[i] ?? []);
-      const by = new Set(standing.map(f => f.by)).size > 1 ? "both" : best.by;
-      const severity = SEVERITIES.find(s => standing.some(f => f.severity === s));
-      const patch = standing.find(f => f.patch)?.patch;
-      return [{ ...best, by, checked, severity, recommended: standing.some(f => f.recommended), patch }];
+      const all = [best, ...others];
+      const { run: _run, ...finding } = best;
+      const also = others.map(other => `${REVIEWER_NAME[other.by]} also reported it, at ${placeText(other)}: ${other.summary}`);
+      return [
+        {
+          ...finding,
+          failure_scenario: [finding.failure_scenario, ...also].filter(Boolean).join("\n\n"),
+          by: new Set(all.map(f => f.by)).size > 1 ? ("both" as const) : best.by,
+          checked,
+          severity: SEVERITIES.find(s => all.some(f => f.severity === s)),
+          recommended: all.some(f => f.recommended),
+          patch: all.find(f => f.patch)?.patch,
+        },
+      ];
     })
     .toSorted((a, b) => rank(SEVERITIES, a.severity) - rank(SEVERITIES, b.severity));
 }
