@@ -117,7 +117,7 @@ function groupsOf(count: number, same: string[][]) {
 
 // Which findings of a group to make one. A run lists a problem once, so two of one run's are two problems whatever the
 // check says, and taking them for one would lose a bug. One that was refuted doesn't vanish into one that wasn't either.
-function mergesOf(group: number[], order: Found[], checks: Checked[]) {
+function mergesOf(group: number[], order: Found[], checks: Checked[] = []) {
   const merges: number[][] = [];
   const refuted = (i: number) => checks[i]?.verdict === "refuted";
   for (const i of group) {
@@ -135,9 +135,34 @@ const placeText = ({ file, line }: Finding) => `\`${file}${line === undefined ? 
 
 const rank = <T extends string>(names: readonly T[], name?: T) => (name ? names.indexOf(name) : names.length);
 
-// One finding for each problem, the worst first. A problem two findings tell of keeps the words of the one that says it
-// best, with the graver severity, the verdict on whichever of them held up best, and what the other said and where, so
-// that nothing is lost if they weren't the same after all.
+// The findings of one merge as one: the first one's words, with the graver severity, and what the others said and where,
+// so that nothing is lost if they weren't the same after all. all is for when nobody has looked whether they are;
+// otherwise another run of the same reviewer has nothing to add on the same file.
+function oneOf([best, ...others]: Found[], all = false): Judged[] {
+  if (!best) {
+    return [];
+  }
+  const { run: _run, ...finding } = best;
+  const also = others
+    .filter(other => all || other.by !== best.by || other.file !== best.file)
+    .map(other => `${REVIEWER_NAME[other.by]} also reported it, at ${placeText(other)}: ${other.summary}`);
+  const found = [best, ...others];
+  return [
+    {
+      ...finding,
+      failure_scenario: [finding.failure_scenario, ...also].filter(Boolean).join("\n\n"),
+      by: new Set(found.map(f => f.by)).size > 1 ? "both" : best.by,
+      severity: SEVERITIES.find(s => found.some(f => f.severity === s)),
+      recommended: found.some(f => f.recommended),
+      patch: found.find(f => f.patch)?.patch,
+    },
+  ];
+}
+
+const bySeverity = (a: Judged, b: Judged) => rank(SEVERITIES, a.severity) - rank(SEVERITIES, b.severity);
+
+// One finding for each problem, the confirmed first and the worst first among them. A problem two findings tell of keeps
+// the words of the one that says it best among those that held up best, and the verdict on that one.
 export function judge(order: Found[], { answers, same }: Check): Judged[] {
   const checks = order.map((_, i) => {
     const answer = answers.find(a => a.id === `f${i + 1}`);
@@ -147,25 +172,27 @@ export function judge(order: Found[], { answers, same }: Check): Judged[] {
     .flatMap(group => mergesOf(group, order, checks))
     .flatMap(merge => {
       const held = merge.toSorted((a, b) => rank(VERDICTS, checks[a]?.verdict) - rank(VERDICTS, checks[b]?.verdict));
-      const [best, ...others] = held.flatMap(i => order[i] ?? []);
       const checked = checks[held[0] ?? -1];
-      if (!best || !checked) {
-        return [];
-      }
-      const all = [best, ...others];
-      const { run: _run, ...finding } = best;
-      const also = others.map(other => `${REVIEWER_NAME[other.by]} also reported it, at ${placeText(other)}: ${other.summary}`);
-      return [
-        {
-          ...finding,
-          failure_scenario: [finding.failure_scenario, ...also].filter(Boolean).join("\n\n"),
-          by: new Set(all.map(f => f.by)).size > 1 ? ("both" as const) : best.by,
-          checked,
-          severity: SEVERITIES.find(s => all.some(f => f.severity === s)),
-          recommended: all.some(f => f.recommended),
-          patch: all.find(f => f.patch)?.patch,
-        },
-      ];
+      return oneOf(held.flatMap(i => order[i] ?? [])).map(finding => ({ ...finding, checked }));
     })
-    .toSorted((a, b) => rank(SEVERITIES, a.severity) - rank(SEVERITIES, b.severity));
+    .toSorted((a, b) => rank(VERDICTS, a.checked?.verdict) - rank(VERDICTS, b.checked?.verdict) || bySeverity(a, b));
+}
+
+// The findings when there is no check to say which are the same: only those of different runs on the same line are one.
+export function unjudged(found: Found[]): Judged[] {
+  const lines = new Map<string, number[]>();
+  for (const [i, finding] of found.entries()) {
+    // Without a line there is nothing to say they are the same.
+    const at = finding.line === undefined ? String(i) : place(finding);
+    lines.set(at, [...(lines.get(at) ?? []), i]);
+  }
+  return [...lines.values()]
+    .flatMap(group => mergesOf(group, found))
+    .flatMap(merge =>
+      oneOf(
+        merge.flatMap(i => found[i] ?? []),
+        true,
+      ),
+    )
+    .toSorted(bySeverity);
 }

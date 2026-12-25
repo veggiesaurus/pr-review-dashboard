@@ -15,7 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { fitCheck, judge, poolOf } from "../server/check";
+import { fitCheck, judge, poolOf, unjudged } from "../server/check";
 import { besides, declaredIn, geminiFolder, usesText } from "../server/gemini";
 import {
   checkCommand,
@@ -310,6 +310,7 @@ describe("a review in the background", () => {
     expect(event).toBe("user");
     expect(message.content).not.toMatch(/\{[A-Z]+\}/);
     expect(message.content).toContain("A rule this change breaks is a finding of its own");
+    expect(message.content).toContain("Two reviewers share this change");
   });
 
   test("each reviewer is told only what it left open itself, and what was dismissed from either", async () => {
@@ -524,6 +525,25 @@ describe("a review by both, and the check after a review", () => {
     expect((await alone.page("/api/reviews", alone.post({ layer: 12, effort: "low", by: "both" }))).status).toBe(409);
   });
 
+  test("Gemini on its own is two runs, and one that fails is only said to be missing", async () => {
+    const gemini = fake(`if (input.includes("Yours is state and failure")) {
+  say({ event: "result", result: { status: "ERROR", response: "", error: "Individual quota reached." } });
+} else {
+  ${says([finding], "One.")}
+}`);
+    const kit = start({ claude: fake("").path, gemini: gemini.path });
+    const request = await kit.ask({ layer: 12, effort: "low", by: "gemini" });
+    for (let i = 0; i < 200 && !(await kit.running())[0]?.text.includes("\n"); i++) {
+      await Bun.sleep(5);
+    }
+    expect((await kit.running())[0]?.text).toMatch(/^Gemini, run 1: .*\nGemini, run 2: /);
+    await kit.over();
+    expect(findingsOf(kit)).toHaveLength(1);
+    expect(kit.answer(request.id)?.text).toBe(
+      "One.\n\nGemini's review is short of something: 1 of its 2 runs failed: Individual quota reached.",
+    );
+  });
+
   test("a review that found nothing isn't checked", async () => {
     const claude = fake('say({ type: "result", structured_output: { summary: "Nothing.", findings: [] } });');
     const kit = start({ claude: claude.path });
@@ -565,10 +585,10 @@ test("the check's answer is taken for what it says, and nothing it leaves out is
   expect(check?.summary).toBe("Done.");
   // The refuted half of a pair stays a finding of its own, with no say in the other's severity.
   expect(check && judge(order, check).map(f => [f.file, f.by, f.severity, f.recommended, f.checked?.verdict])).toEqual([
-    ["b.ts", "gemini", "high", true, "refuted"],
-    ["c.ts", "claude", "medium", false, "unsure"],
     ["a.ts", "claude", "low", false, "confirmed"],
+    ["c.ts", "claude", "medium", false, "unsure"],
     ["d.ts", "gemini", "low", false, "unsure"],
+    ["b.ts", "gemini", "high", true, "refuted"],
   ]);
   // Two of one run's findings are never one, and what is merged still says what the other said and where.
   const all = ["f1", "f2", "f3", "f4"];
@@ -579,6 +599,15 @@ test("the check's answer is taken for what it says, and nothing it leaves out is
     ["c.ts", "both", "medium"],
   ]);
   expect(merged[0]?.failure_scenario).toEndWith(`Gemini also reported it, at \`b.ts:2\`: ${finding.summary}`);
+  // Another run of the same reviewer on the same file has nothing to add, unless nobody has looked if they are the same.
+  const [first, again] = [0, 1].map(run => ({ ...finding, severity: "low" as const, patch: undefined, by: "gemini" as const, run }));
+  const twice = [first, { ...again, summary: "Another bug on that line" }] as Parameters<typeof judge>[0];
+  expect(judge(twice, { answers: answers.slice(0, 2), same: [["f1", "f2"]], summary: "" })).toMatchObject([
+    { by: "gemini", failure_scenario: finding.failure_scenario },
+  ]);
+  expect(unjudged(twice)).toMatchObject([
+    { by: "gemini", failure_scenario: expect.stringContaining("Gemini also reported it, at `src/slug.ts:2`: Another bug on that line") },
+  ]);
 });
 
 describe("what the store keeps of a background review", () => {

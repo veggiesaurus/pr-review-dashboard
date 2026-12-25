@@ -20,7 +20,7 @@ test("Claude and Gemini review side by side, each in its own block, and the sess
   await expect(efforts(page, "Claude").getByRole("menuitem", { name: "medium" })).toBeDisabled();
   await efforts(page, "Gemini").getByRole("menuitem", { name: "medium" }).click();
   await expect(ready(page).getByText("Read: src/posts.ts")).toBeVisible();
-  await expect(ready(page).getByText("read_file: src/posts.ts")).toBeVisible();
+  await expect(ready(page).getByText("Gemini, run 2: read_file: src/posts.ts")).toBeVisible();
 
   await expect(ready(page).getByText("Claude's review (1)")).toBeVisible();
   await expect(ready(page).getByText("The redirect drops the query string")).toBeVisible();

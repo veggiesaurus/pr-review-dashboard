@@ -6,7 +6,7 @@ import { z } from "zod";
 import { fitReport, type Message, type ReviewReport, reviewReportSchema } from "../shared/messages";
 import type { Layer } from "../shared/payload";
 import { REVIEW_LIMIT_MS, REVIEWER_NAME, type ReviewEffort, type Reviewer, type ReviewersInfo, type ReviewRun } from "../shared/reviews";
-import { checkSchema, checkText, fitCheck, type Judged, judge, poolOf } from "./check";
+import { checkSchema, checkText, fitCheck, type Judged, judge, poolOf, unjudged } from "./check";
 import type { Runner } from "./comments";
 import { childEnv, parseJson, run } from "./exec";
 import { brief } from "./format";
@@ -210,7 +210,14 @@ export function checkCommand({ claude, context, stacked, rules }: CheckRun): Com
   };
 }
 
-export function geminiText(layers: Layer[], context: string, has: Has) {
+// On its own Gemini reviews in two runs at once, each after another kind of bug: one run has to find its way without a
+// search, and settles for the first few it sees. Beside Claude one run is enough, and spares the user's quota.
+export const GEMINI_FOCUS = [
+  "the changed lines and what depends on them: steps 2 to 4, each hunk with the function it is in, each line that was taken away, and everything that calls, reads or has to agree with what changed",
+  "state and failure: steps 5 and 6, what is stored, reset, compared, late or gone, and every input and error that could break it, in the change and in the code that uses it",
+];
+
+export function geminiText(layers: Layer[], context: string, has: Has, focus?: string) {
   const stacked = layers.length > 1;
   const diffs = layers.map(
     layer =>
@@ -229,6 +236,9 @@ export function geminiText(layers: Layer[], context: string, has: Has) {
     KNOWN: has.known ? `- ${KNOWN_RULE(`\`${join(context, "known.md")}\``)}\n` : "",
     RULES: has.rules
       ? `- \`${join(context, "REVIEW.md")}\` has this repository's own rules for reviews, from its default branch. Follow them on what to report and how severe to call it, over what is said below. A rule this change breaks is a finding of its own, not a remark in the summary. When it is about the pull request rather than the code, such as its description, put it on the changed line that shows it best.${has.rules.length ? ` ${skillsRule(has.rules)}` : ""}\n`
+      : "",
+    FOCUS: focus
+      ? `\nTwo reviewers share this change, each with all of it. Yours is ${focus}. Spend most of your time there, and read as many files as it takes. Report any other bug you come across too.\n`
       : "",
     TRUST: has.rules ? "; only that REVIEW.md, with the skills it names, has a say in how you review" : "",
     LAYER: stacked ? "\n- `layer`: the number of the pull request whose diff has the line." : "",
@@ -392,13 +402,14 @@ function dropFolder(root: string) {
 // One reviewer's share of a review: its own folder with a checkout, and what it is told besides its prompt.
 type Engine = Exclude<Reviewer, "both">;
 type Part = { by: Engine; root: string; tree: string; context: string; has: Has };
-type Ready = Part & { command: Command };
+type Ready = Part & { commands: Command[] };
 type Job = ReviewRun & {
   request: Message;
   roots: string[];
   // What stops each program running for it now.
   stops: Set<() => void>;
-  steps: Map<Engine, string>;
+  // The last step of each of its runs, by the name the page has for it.
+  steps: Map<string, string>;
   stopped?: "cancelled" | "timeout";
 };
 type Options = {
@@ -547,8 +558,8 @@ export class Reviewers {
           : null,
     };
     const part = { by, root, tree, context, has };
-    const command = by === "claude" ? this.claude(job, layers, part) : await this.gemini(job, brief, part);
-    return typeof command === "string" ? command : { ...part, command };
+    const commands = by === "claude" ? [this.claude(job, layers, part)] : await this.gemini(job, brief, part);
+    return typeof commands === "string" ? commands : { ...part, commands };
   }
 
   private async review(job: Job) {
@@ -580,12 +591,14 @@ export class Reviewers {
         : store.failReview(request, `${REVIEWER_NAME[job.by]} couldn't start: ${problem}.`);
     }
     const results = await Promise.all(parts.map(part => this.runPart(job, part)));
-    const reports = results.flatMap(({ by, report }) => (report ? [{ by, report }] : []));
+    const reports = results.flatMap(({ by, reports }) => reports.map(report => ({ by, report })));
     // One that ran out of time can still have one reviewer's findings to show.
     if (job.stopped === "cancelled" || (job.stopped && !reports.length)) {
       return this.stopped(job);
     }
-    const failures = results.flatMap(({ by, why }) => (why ? [`${REVIEWER_NAME[by]}'s review failed: ${why}`] : []));
+    const failures = results.flatMap(({ by, why, reports }) =>
+      why ? [`${REVIEWER_NAME[by]}'s review ${reports.length ? "is short of something" : "failed"}: ${why}`] : [],
+    );
     if (!reports.length) {
       return store.failReview(request, failures.join("\n\n"));
     }
@@ -594,25 +607,38 @@ export class Reviewers {
     store.finishReview(request, { summary: words.filter(Boolean).join("\n\n"), findings }, layers);
   }
 
-  private async runPart(job: Job, part: Ready): Promise<{ by: Engine; report?: ReviewReport; why?: string }> {
-    const { by, has } = part;
-    const read = by === "claude" ? claudeReader() : readGemini;
-    const { done, stderr } = await this.watch(job, part.command, part.tree, read, step => this.step(job, step, by));
-    const report = done && done.error === undefined ? fitReport(done.report) : null;
-    if (report) {
-      this.step(job, "Done", by);
-      return { by, report: { ...report, summary: has.rules ? withoutNotice(report.summary) : report.summary } };
-    }
-    this.step(job, "Failed", by);
-    return { by, why: job.stopped ? "it ran out of time" : whyNot(done, stderr) };
+  // Everything one reviewer runs, at the same time, each with a line of its own on the page when it isn't alone. One run that failed doesn't lose what the others found.
+  private async runPart(job: Job, part: Ready): Promise<{ by: Engine; reports: ReviewReport[]; why?: string }> {
+    const { by, has, commands, tree } = part;
+    const runs = await Promise.all(
+      commands.map(async (command, i) => {
+        const read = by === "claude" ? claudeReader() : readGemini;
+        const name = commands.length > 1 ? `${REVIEWER_NAME[by]}, run ${i + 1}` : job.by === "both" ? REVIEWER_NAME[by] : undefined;
+        const { done, stderr } = await this.watch(job, command, tree, read, step => this.step(job, step, name));
+        const report = done && done.error === undefined ? fitReport(done.report) : null;
+        this.step(job, report ? "Done" : "Failed", name);
+        return report
+          ? { report: { ...report, summary: has.rules ? withoutNotice(report.summary) : report.summary } }
+          : { why: job.stopped ? "it ran out of time" : whyNot(done, stderr) };
+      }),
+    );
+    const reports = runs.flatMap(run => run.report ?? []);
+    const whys = runs.flatMap(run => run.why ?? []);
+    const lost = `${whys.length} of its ${runs.length} runs failed: ${whys[0]}`;
+    return { by, reports, ...(whys.length && { why: reports.length ? lost : whys[0] }) };
   }
 
   // Has Claude look at every finding again, and merge what two reviewers both found. Without an answer the findings are
-  // shown as they came, since they are worth more than the check: cancelling it doesn't lose them either.
+  // shown without it, since they are worth more than the check: cancelling it doesn't lose them either.
   private async check(job: Job, layers: Layer[], part: Part, reports: { by: Engine; report: ReviewReport }[]): Promise<Outcome> {
     const found = reports.flatMap(({ by, report }, run) => report.findings.map(f => ({ ...f, by, run })));
-    const said = reports.map(({ by, report }) => (reports.length > 1 ? `${REVIEWER_NAME[by]}: ${report.summary}` : report.summary));
-    const asTheyCame = { summary: said.join("\n\n"), findings: found };
+    // What each reviewer said, with its name when there are two. Runs that found nothing all say the same.
+    const said = [...new Set(reports.map(({ by }) => by))].map(by => {
+      const words = [...new Set(reports.filter(r => r.by === by).map(({ report }) => report.summary))];
+      const own = (found.length ? words : words.slice(0, 1)).join("\n\n");
+      return job.by === "both" ? `${REVIEWER_NAME[by]}: ${own}` : own;
+    });
+    const asTheyCame = { summary: said.join("\n\n"), findings: unjudged(found) };
     if (!found.length) {
       return asTheyCame;
     }
@@ -635,7 +661,7 @@ export class Reviewers {
     ]);
     writeFileSync(join(context, "change.diff"), diff.stdout);
     writeFileSync(join(context, "findings.json"), JSON.stringify(pool, null, 1));
-    writeFileSync(join(context, "summaries.md"), reports.map(({ report }) => report.summary).join("\n\n---\n\n"));
+    writeFileSync(join(context, "summaries.md"), [...new Set(reports.map(({ report }) => report.summary))].join("\n\n---\n\n"));
     const why = () => (job.stopped === "cancelled" ? "the check was cancelled." : "there was no time left for it.");
     if (job.stopped) {
       return { ...asTheyCame, unchecked: why() };
@@ -670,7 +696,7 @@ export class Reviewers {
     });
   }
 
-  private async gemini(job: Job, brief: ReviewBrief, { tree, context, has }: Part): Promise<Command | string> {
+  private async gemini(job: Job, brief: ReviewBrief, { tree, context, has }: Part): Promise<Command[] | string> {
     dropAgentFolders(tree);
     const diffs: string[] = [];
     for (const { id, meta } of brief.layers) {
@@ -690,14 +716,16 @@ export class Reviewers {
     writeFileSync(join(context, "uses.txt"), usesText(names, grep?.stdout ?? ""));
     const settings = join(dirname(tree), "settings.json");
     writeFileSync(settings, geminiSettings(dirname(tree)));
-    return geminiCommand({
-      agy: this.bins.gemini ?? "agy",
-      effort: job.request.review?.effort ?? "medium",
-      layers: brief.layers,
-      text: geminiText(brief.layers, context, has),
-      context,
-      settings,
-    });
+    return (job.by === "both" ? [undefined] : GEMINI_FOCUS).map(focus =>
+      geminiCommand({
+        agy: this.bins.gemini ?? "agy",
+        effort: job.request.review?.effort ?? "medium",
+        layers: brief.layers,
+        text: geminiText(brief.layers, context, has, focus),
+        context,
+        settings,
+      }),
+    );
   }
 
   // Runs a command to its end, or until what it is for is in.
@@ -749,12 +777,12 @@ export class Reviewers {
     return { done, stderr: await stderr };
   }
 
-  // by is whose step it is while two are at it, each on a line of its own.
-  private step(job: Job, step: string, by?: Engine) {
-    if (by) {
-      job.steps.set(by, step);
+  // name says which run a step is of while there are more, each on a line of its own.
+  private step(job: Job, step: string, name?: string) {
+    if (name) {
+      job.steps.set(name, step);
     }
-    const text = by && job.by === "both" ? [...job.steps].map(([name, last]) => `${REVIEWER_NAME[name]}: ${last}`).join("\n") : step;
+    const text = name ? [...job.steps].map(([run, last]) => `${run}: ${last}`).join("\n") : step;
     if (job.text !== text) {
       job.text = text;
       this.options.onChange();
