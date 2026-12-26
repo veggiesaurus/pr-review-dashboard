@@ -35,13 +35,14 @@ export function ToneDot({ tone }: { tone: BlockTone }) {
   );
 }
 export const BLOCK_TITLE = "font-semibold text-sm";
-export const BLOCK_LIST = "mt-1.5 mb-0.5 grid list-disc gap-1.5 pl-5 text-sm [overflow-wrap:anywhere]";
+export const BLOCK_LIST = "mt-1.5 mb-0.5 grid list-disc gap-1.5 pl-5 text-sm empty:hidden [overflow-wrap:anywhere]";
 
 // A titled block that folds, holding a list of findings. Each item reads the same way: a bold label and a colon,
 // the text, anything secondary muted, then its Ask Claude button. tone puts its mark before the title.
 export function Block({
   title,
   note,
+  after,
   open = true,
   tone,
   className,
@@ -49,6 +50,8 @@ export function Block({
 }: {
   title: string;
   note?: ReactNode;
+  // Under the list.
+  after?: ReactNode;
   open?: boolean;
   tone?: BlockTone;
   className?: string;
@@ -62,6 +65,7 @@ export function Block({
       </Summary>
       {note}
       <ul className={BLOCK_LIST}>{children}</ul>
+      {after}
     </details>
   );
 }

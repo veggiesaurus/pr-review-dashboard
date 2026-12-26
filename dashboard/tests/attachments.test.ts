@@ -23,10 +23,8 @@ test("a screenshot is kept by its content, reaches the session as a path it can 
   expect((await page("/api/attachments/..%2Fprg.db")).status).toBe(404);
 
   const missing = `${"0".repeat(64)}.png`;
-  expect((await page("/api/messages", post({ kind: "chat", text: "see", images: [missing] }))).status).toBe(400);
-  const sent = (await (
-    await page("/api/messages", post({ kind: "chat", text: "this looks off", anchor: addedLine, images: [id] }))
-  ).json()) as Message;
+  expect((await page("/api/messages", post({ text: "see", images: [missing] }))).status).toBe(400);
+  const sent = (await (await page("/api/messages", post({ text: "this looks off", anchor: addedLine, images: [id] }))).json()) as Message;
   expect(sent.images).toEqual([id]);
   expect(await (await session("/api/session/wait")).text()).toContain(`open each with Read: ${join(attachments, id)}`);
 });
@@ -34,10 +32,9 @@ test("a screenshot is kept by its content, reaches the session as a path it can 
 test("the session gets what was typed, not the editor's escapes, and a long note keeps its screenshots line", async () => {
   const { page, session, post } = setup();
   const { id } = (await (await page("/api/attachments", { method: "POST", body: PNG })).json()) as { id: string };
-  await page("/api/messages", post({ kind: "chat", text: "Array&lt;string&gt; in my\\_file.ts &amp;&amp; `a\\_b`", anchor: addedLine }));
+  await page("/api/messages", post({ text: "Array&lt;string&gt; in my\\_file.ts &amp;&amp; `a\\_b`", anchor: addedLine }));
   expect(await (await session("/api/session/wait")).text()).toContain("Array<string> in my_file.ts && `a\\_b`");
 
-  await page("/api/messages", post({ kind: "note", text: "x".repeat(3999), anchor: addedLine, images: [id] }));
-  await page("/api/messages/send", { method: "POST" });
+  await page("/api/messages", post({ text: "x".repeat(3999), anchor: addedLine, images: [id] }));
   expect(await (await session("/api/session/wait")).text()).toContain("open each with Read:");
 });

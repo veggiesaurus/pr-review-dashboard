@@ -4,23 +4,24 @@ import type { Layer } from "shared/payload";
 
 import { ClaudePanel, PermissionBar, useClaudeStatus } from "src/components/chat/ClaudePanel";
 import { useChatStore } from "src/components/chat/chat.store";
+import { SubmitReview } from "src/components/chat/GithubReview";
 import { RebuildButton } from "src/components/chat/RebuildButton";
 import { useThreads } from "src/components/chat/useThreads";
+import { DeviceButton } from "src/components/devices/DeviceButton";
 import { FileCard } from "src/components/diff/FileCard";
 import { FileList } from "src/components/guide/DiffTab";
 import { diagramHomes, SectionText } from "src/components/guide/Guide";
 import { FilterNote, ViewMenu } from "src/components/guide/ViewMenu";
 import { lineCounts, pad2, type ShownSection, shownSections, splitPath } from "src/components/guide/visible";
+import { LostServer } from "src/components/LostServer";
 import { Overview } from "src/components/overview/Overview";
 import { forgetScroll, restoreScroll, useKeptScroll } from "src/components/phone/keptScroll";
 import { ReadyPill } from "src/components/ready/ReadyChips";
 import { ShutdownButton } from "src/components/ShutdownButton";
-import { ShareButton } from "src/components/share/ShareButton";
 import { LayerNav } from "src/components/stack/LayerNav";
 import { ThemeButton } from "src/components/ThemeButton";
 import { Button } from "src/components/ui/button";
 import { DiagramCard } from "src/components/visualize/DiagramCard";
-import { useIsOwner } from "src/queries/me.query";
 import { useLayer, useReview } from "src/queries/review.query";
 import { useSetTicks, useTicks } from "src/queries/ticks.query";
 import { sectionTickKeys, tickKey } from "src/store/ticks.store";
@@ -227,12 +228,14 @@ function SectionPane({
     return null;
   }
   const reviewed = sectionTickKeys(shown, part.index).every(ticked);
+  // Each section is a screen of its own, and its first diagram with parts to explore says how.
+  const first = diagrams.find(index => shown.diagrams[index]?.model);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] content-start gap-4">
       <h2 className="text-balance font-serif text-xl leading-tight">{part.section.title}</h2>
       <SectionText layer={layer} shown={part} count={count} files={false} />
       {diagrams.map(index => (
-        <DiagramCard key={index} layer={layer} index={index} />
+        <DiagramCard key={index} layer={layer} index={index} hint={index === first} />
       ))}
       <ul className="grid grid-cols-[minmax(0,1fr)] gap-2" aria-label="Open a file">
         {part.parts.map((file, index) => {
@@ -532,10 +535,9 @@ function Place({ on, onClick, children }: { on: boolean; onClick: () => void; ch
 export function PhoneShell({ layer }: { layer: number }) {
   const shown = useLayer(layer);
   const stacked = Boolean(useReview().data?.stack);
-  const owner = useIsOwner();
   const tab = useViewStore(state => state.tab);
   const setTab = useViewStore(state => state.setTab);
-  const { chatOpen, drawer, focus, setChatOpen, openDrawer } = useChatStore();
+  const { chatOpen, focus, setChatOpen, openChat } = useChatStore();
   const anchor = useViewStore(state => state.anchor);
   useClaudeHistory();
   const { prompting, permissions } = useClaudeStatus(useChatStore(state => state.connected));
@@ -547,7 +549,7 @@ export function PhoneShell({ layer }: { layer: number }) {
   }
   const about = focus === null ? "" : focus.kind === "thread" ? focus.id : anchorKey(focus.anchor);
   // PhoneChanges keeps its own, by section and file.
-  const name = place === "changes" ? null : place === "claude" ? `claude/${drawer}/${about}` : formatHash(layer, "overview");
+  const name = place === "changes" ? null : place === "claude" ? `claude/${about}` : formatHash(layer, "overview");
   useKeptScroll(name);
   useLayoutEffect(() => {
     if (name !== null) {
@@ -558,7 +560,7 @@ export function PhoneShell({ layer }: { layer: number }) {
   if (!shown) {
     return null;
   }
-  const open = threads.filter(t => t.root.status !== "draft" && !t.root.resolved).length;
+  const open = threads.filter(t => !t.root.resolved).length;
   return (
     <div className="flex min-h-dvh flex-col">
       {/* The title would only ever show cut short here, and the Overview leads with it in full. */}
@@ -575,17 +577,19 @@ export function PhoneShell({ layer }: { layer: number }) {
           </h1>
         )}
         <div className="flex shrink-0 items-center gap-0.5">
+          <SubmitReview layer={layer} short />
           <ReadyPill layer={layer} icon />
-          {owner && <ShareButton />}
-          {owner && <RebuildButton />}
+          <DeviceButton />
+          <RebuildButton />
           <ThemeButton />
-          {owner && <ShutdownButton />}
+          <ShutdownButton />
         </div>
       </header>
       <main className="min-w-0 flex-1 overflow-x-clip px-4 pt-3">
         {place === "claude" ? <ClaudePanel page /> : place === "overview" ? <Overview layer={layer} /> : <PhoneChanges layer={layer} />}
       </main>
       <div className="sticky bottom-0 z-30">
+        <LostServer className="border-t px-4 py-2" />
         {/* The session is stopped until this is answered, and the Claude place is the only other one that says so. */}
         {prompting && permissions && place !== "claude" && (
           <div className="border-t bg-card px-4 py-2">
@@ -613,7 +617,7 @@ export function PhoneShell({ layer }: { layer: number }) {
           >
             Changes
           </Place>
-          <Place on={place === "claude"} onClick={() => openDrawer("chat")}>
+          <Place on={place === "claude"} onClick={openChat}>
             Claude{open ? ` (${open})` : ""}
             {yours.length > 0 && <span className="ml-1 inline-block size-2 rounded-full bg-primary" />}
           </Place>

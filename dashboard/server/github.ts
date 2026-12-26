@@ -803,3 +803,17 @@ export function ciFrame(layer: Layer, stacked: boolean, before: GithubLive, afte
   }
   return lines.join("\n");
 }
+
+// Marks a pull request ready for review, or turns it back into a draft. Null when gh did it, else why it didn't.
+export async function setDraft(runner: Runner, cwd: string, repo: string, number: number, draft: boolean): Promise<string | null> {
+  if (!REPO.test(repo)) {
+    return "this review doesn't say which repository the pull request is in";
+  }
+  const cmd = ["gh", "pr", "ready", String(number), "--repo", repo, ...(draft ? ["--undo"] : [])];
+  const result = await runner(cmd, cwd).catch(error => ({
+    code: -1,
+    stdout: "",
+    stderr: `gh didn't run: ${error instanceof Error ? error.message : String(error)}`,
+  }));
+  return result.code === 0 ? null : (result.stderr.trim().split("\n")[0] || "gh couldn't change the pull request").slice(0, 300);
+}

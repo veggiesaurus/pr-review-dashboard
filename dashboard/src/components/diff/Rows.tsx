@@ -35,7 +35,7 @@ export function FullRow({ id, className, grow, children }: { id?: string; classN
 export type HalfProps = {
   // null draws an empty half of a split row.
   row: HunkLine | null;
-  // The left half of a split context line, numbered in the base and not a place for notes.
+  // The left half of a split context line, numbered in the base and not a place to comment.
   old?: boolean;
   anchor?: LineAnchor | null;
   tone?: "moved" | "noise" | null;
@@ -51,7 +51,7 @@ export type HalfProps = {
   right?: boolean;
 };
 
-// One side of one line: its number (where notes start), its sign and its code.
+// One side of one line: its number (where a comment starts), its sign and its code.
 export function Half({ row, old, anchor, tone, segments, marks, fresh, selected, threaded, changed, right }: HalfProps) {
   const { layer, file, split, tells, local } = useDiff();
   if (!row) {
@@ -96,8 +96,8 @@ export function Half({ row, old, anchor, tone, segments, marks, fresh, selected,
             type="button"
             data-note=""
             onClick={() => openComposer(anchor)}
-            title="Add to notes, or ask Claude about this line"
-            aria-label={`Note on line ${number}`}
+            title="Ask Claude or comment on GitHub about this line"
+            aria-label={`Comment on line ${number}`}
             className={cn(
               "absolute top-0.5 grid size-4 cursor-pointer place-items-center rounded-[4px] bg-primary text-primary-foreground opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100",
               edit ? "left-[1.25rem]" : "left-3",
@@ -114,7 +114,9 @@ export function Half({ row, old, anchor, tone, segments, marks, fresh, selected,
             onClick={() => openComposer({ kind: "tell", layer: layer.id, file: file.id, line: at })}
             title={`${flags.map(flag => flag.label).join(", ")}. Click to ask Claude about it.`}
             aria-label={`Flagged: ${flags.map(flag => flag.label).join(", ")}. Ask Claude about it`}
-            className="absolute top-0 right-0.5 cursor-pointer font-bold font-sans text-xs text-danger leading-[1.6]"
+            // The mark stays where it was, just right of the number; the button runs on into the sign's cell, so a mouse
+            // has more than the mark's own 4px to hit.
+            className="absolute top-0 -right-2 w-3.5 cursor-pointer text-left font-bold font-sans text-xs text-danger leading-[1.6]"
           >
             !
           </button>

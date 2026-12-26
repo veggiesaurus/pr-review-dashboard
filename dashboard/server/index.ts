@@ -7,15 +7,12 @@ import { parseArgs } from "node:util";
 import { websocket } from "hono/bun";
 import type { Person } from "../shared/messages";
 import { createApp } from "./app";
-import { reviewedRepo } from "./comments";
 import { openDb } from "./db";
 import { parseJson, run } from "./exec";
 import { loadReview } from "./load";
-import { People } from "./people";
 import { Permissions } from "./permissions";
 import { Review } from "./review";
-import { Share } from "./share";
-import { SignIn } from "./signin";
+import { Reviewers } from "./reviewers";
 import { Store } from "./store";
 import { wakeSession } from "./wake";
 
@@ -27,16 +24,18 @@ const { values } = parseArgs({
     scripts: { type: "string" },
     static: { type: "string" },
     "idle-minutes": { type: "string", default: "60" },
-    "github-comments": { type: "boolean", default: false },
+    // The owner posts comments to the pull request from the page, as their gh login; --no-github-comments keeps it read-only.
+    "github-comments": { type: "boolean", default: true },
+    // --no-background-reviews sends every review to the session, whatever is installed.
+    "background-reviews": { type: "boolean", default: true },
     host: { type: "string" },
-    "github-client-id": { type: "string" },
-    "allowed-mail": { type: "string" },
   },
+  allowNegative: true,
 });
 
 if (!values.state || !values.data) {
   console.error(
-    "usage: bun run server/index.ts --state FILE --data DIR [--repo DIR] [--scripts DIR] [--static DIR] [--idle-minutes N] [--github-comments] [--host ADDRESS] [--github-client-id ID] [--allowed-mail LIST]",
+    "usage: bun run server/index.ts --state FILE --data DIR [--repo DIR] [--scripts DIR] [--static DIR] [--idle-minutes N] [--no-github-comments] [--no-background-reviews] [--host ADDRESS]",
   );
   process.exit(2);
 }
@@ -79,15 +78,13 @@ async function stackNumber() {
   return result.code === 0 && Number.isInteger(number) && number > 0 ? number : undefined;
 }
 
-// The owner's GitHub user, so their messages carry their name and avatar. Without it they go unnamed and sharing is refused.
+// The user's GitHub account, so their messages carry their name and avatar. Without it they go unnamed.
 async function readOwner() {
   const me = await run(["gh", "api", "user", "--jq", "{id,login,name,avatar:.avatar_url}"], resolve(values.repo)).catch(() => null);
   const owner = me?.code === 0 ? (parseJson(me.stdout) as Person | null) : null;
   if (!owner) {
     const why = me?.stderr.trim().split("\n")[0];
-    console.warn(
-      `couldn't read your GitHub user with gh api user${why ? ` (${why})` : ""}, so your messages go unnamed and guests can't sign in with GitHub`,
-    );
+    console.warn(`couldn't read your GitHub user with gh api user${why ? ` (${why})` : ""}, so your messages go unnamed`);
   }
   return owner;
 }
@@ -112,50 +109,26 @@ const store = new Store(review, {
           )
       : undefined,
 });
-const people = new People();
-people.owner = owner;
-
 const secret = () => randomBytes(24).toString("hex");
 const token = secret();
 const linkCode = secret();
 const lanCode = host ? secret() : undefined;
 let lastActivity = Date.now();
 
-// The skill passes the plugin's settings as flags. An unset one can arrive as the literal "${user_config.…}".
-const setting = (flag: string | undefined) => (flag && !flag.startsWith("${") ? flag : undefined);
-
-// Comma-separated, as cloudflared's --allowed-mail takes it: "a@acme.com,*@acme.com".
-const allowedMail = (setting(values["allowed-mail"]) ?? process.env.PRG_ALLOWED_MAIL)
-  ?.split(",")
-  .map(mail => mail.trim())
-  .filter(Boolean);
-const share = new Share({
-  port: () => server.port ?? 0,
-  allowedMail,
-  people,
-  onChange: () => {
-    if (!share.link) {
-      signIn.dropWaiting();
-    }
-    store.notify("session");
-    writeState();
-  },
-});
-
-const signIn = new SignIn({
-  clientId: setting(values["github-client-id"]) || process.env.PRG_GITHUB_CLIENT_ID || "",
-  fetcher: fetch,
-  runner: run,
-  repo: () => reviewedRepo(review) ?? "",
+const permissions = new Permissions({ onChange: () => store.notify("session") });
+const claudeDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+const reviewers = new Reviewers({
+  store,
+  repo: resolve(values.repo),
+  claudeDir,
+  which: values["background-reviews"] ? undefined : () => null,
   onChange: () => store.notify("session"),
 });
 
-const permissions = new Permissions({ onChange: () => store.notify("session") });
-
 function shutdown(reason: string) {
   console.log(`pr-review-dashboard stopping: ${reason}`);
-  share.stop();
   rmSync(statePath, { force: true });
+  reviewers.shutdown();
   process.exit(0);
 }
 
@@ -166,17 +139,15 @@ const app = createApp({
   linkCode,
   lanCode,
   cookieSecret: secret(),
-  people,
+  owner,
   permissions,
-  share,
-  signIn,
-  guestCode: () => share.guestCode,
+  reviewers,
   attachments,
   sources: resolve(dirname(statePath), "sources"),
   port: () => server.port ?? 0,
   host,
   repo: resolve(values.repo),
-  claudeDir: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
+  claudeDir,
   staticDir,
   linearKey: process.env.LINEAR_API_KEY,
   githubComments: values["github-comments"],
@@ -232,7 +203,6 @@ function writeState() {
       origin,
       link: `${origin}/?t=${linkCode}`,
       lanLink,
-      shareLink: share.link ?? undefined,
       pid: process.pid,
       session: process.env.CLAUDE_CODE_SESSION_ID,
     }),
@@ -247,14 +217,13 @@ writeState();
 console.log(`pr-review-dashboard listening on ${origin}${host ? ` and http://${host}:${server.port}` : ""}, state in ${statePath}`);
 
 setInterval(() => {
-  if (!store.connected && Date.now() - lastActivity > idleMs) {
+  if (!store.connected && !reviewers.busy && Date.now() - lastActivity > idleMs) {
     shutdown(`idle for ${values["idle-minutes"]} minutes`);
   }
 }, 30_000);
 
-// However the server ends, cloudflared and the state file go with it; a SIGKILL can't be caught, so hooks check the pid too.
+// However the server ends, the state file goes with it; a SIGKILL can't be caught, so hooks check the pid too.
 process.on("exit", () => {
-  share.stop();
   rmSync(statePath, { force: true });
 });
 process.on("SIGINT", () => shutdown("interrupted"));

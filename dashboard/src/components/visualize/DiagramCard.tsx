@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Maximize2, Play, ShieldCheck, Square } from "lucide-react";
+import { ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Maximize2, Play, SearchCheck, Square } from "lucide-react";
 import { Fragment, type KeyboardEvent, type MouseEvent, useMemo, useRef, useState } from "react";
 
 import { changedLocally, compile, marksOf, type Part, partsOf, type Walk, walkOf } from "shared/diagram";
@@ -18,7 +18,6 @@ import { PartPanel } from "src/components/visualize/PartPanel";
 import { usePartStore } from "src/components/visualize/parts";
 import { diagramKind, KINDS, type Mark, marksIn } from "src/components/visualize/source";
 import { useLocalChanges } from "src/queries/local.query";
-import { useIsOwner } from "src/queries/me.query";
 import { useAddMessage } from "src/queries/messages.mutation";
 import { useMessages } from "src/queries/messages.query";
 import { useLayer, useReview } from "src/queries/review.query";
@@ -277,12 +276,8 @@ function CheckButton({ layer, index }: { layer: number; index: number }) {
   const threads = useThreadsAbout(anchor);
   const add = useAddMessage();
   const openThread = useChatStore(state => state.openThread);
-  const owner = useIsOwner();
   const running = threads.find(t => t.root.text === CHECK && (t.root.state === "open" || t.root.state === "working"));
   const busy = running?.root.state === "working";
-  if (!owner) {
-    return null;
-  }
   const label = busy
     ? "Claude is checking this diagram; open its thread"
     : running
@@ -296,12 +291,11 @@ function CheckButton({ layer, index }: { layer: number; index: number }) {
       title={label}
       disabled={add.isPending}
       onClick={() =>
-        running
-          ? openThread(running.root.id)
-          : add.mutate({ kind: "chat", text: CHECK, anchor }, { onSuccess: message => openThread(message.id) })
+        running ? openThread(running.root.id) : add.mutate({ text: CHECK, anchor }, { onSuccess: message => openThread(message.id) })
       }
     >
-      <ShieldCheck className={cn("size-4", busy && "animate-pulse text-primary")} />
+      {/* Not the shield: that is the security review's, beside Claude Review. */}
+      <SearchCheck className={cn("size-4", busy && "animate-pulse text-primary")} />
     </button>
   );
 }
@@ -316,7 +310,8 @@ function Drawing({
   theme,
   foldsOf,
   toggle,
-}: Shared & { index: number; fit: "card" | "width"; side?: boolean }) {
+  hint = true,
+}: Shared & { index: number; fit: "card" | "width"; side?: boolean; hint?: boolean }) {
   const diagram = diagrams[index];
   const model = diagram?.model ?? null;
   const picked = usePartStore(state => state.picked);
@@ -427,7 +422,7 @@ function Drawing({
             are underlined with dashes.
           </p>
         )}
-        {model && !part && !stepped && (
+        {model && !part && !stepped && hint && (
           <p className="pt-2 text-center text-muted-foreground text-xs">
             <span className="pointer-coarse:hidden">
               {side
@@ -539,7 +534,9 @@ function Viewer({
 }
 
 // One diagram as a card of its own, folding in place; its full-screen viewer steps through the layer's other diagrams.
-export function DiagramCard({ layer, index }: { layer: number; index: number }) {
+// hint is the line on how to explore the drawing, which a page says under one diagram only, the first with a model to
+// explore.
+export function DiagramCard({ layer, index, hint = true }: { layer: number; index: number; hint?: boolean }) {
   const shown = useLayer(layer);
   const { data: review } = useReview();
   const theme = useDiagramTheme();
@@ -566,7 +563,11 @@ export function DiagramCard({ layer, index }: { layer: number; index: number }) 
   };
 
   return (
-    <article id={diagramElementId(layer, index)} data-diagram={index} className="flex min-w-0 scroll-mt-16 flex-col gap-3">
+    <article
+      id={diagramElementId(layer, index)}
+      data-diagram={index}
+      className="flex min-w-0 scroll-mt-[calc(var(--bar)+1rem)] flex-col gap-3"
+    >
       <h3 className="flex items-baseline gap-2">
         <Heading diagram={diagram} />
       </h3>
@@ -597,7 +598,7 @@ export function DiagramCard({ layer, index }: { layer: number; index: number }) 
       <SectionLinks layer={shown} diagram={diagram} />
       <Edits diagram={diagram} />
       <div className="pt-2">
-        <Drawing {...shared} index={index} fit="card" />
+        <Drawing {...shared} index={index} fit="card" hint={hint} />
       </div>
       <Viewer {...shared} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} />
     </article>

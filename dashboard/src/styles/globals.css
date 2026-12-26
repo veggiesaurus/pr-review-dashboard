@@ -24,6 +24,12 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-danger: var(--danger);
+  /* A tone's text on a tint of itself, as in a badge: a fifth of the way to the foreground, so it reads at 4.5:1
+     there in either mode and with any palette's primary. */
+  --color-primary-ink: color-mix(in oklab, var(--primary) 80%, var(--foreground));
+  --color-success-ink: color-mix(in oklab, var(--success) 80%, var(--foreground));
+  --color-warning-ink: color-mix(in oklab, var(--warning) 80%, var(--foreground));
+  --color-danger-ink: color-mix(in oklab, var(--danger) 80%, var(--foreground));
   --color-diff-add: var(--diff-add);
   --color-diff-add-edge: var(--diff-add-edge);
   --color-diff-del: var(--diff-del);
@@ -45,6 +51,11 @@
 }
 
 @layer base {
+  /* how far down the page the top bar reaches, for what sticks under it; the top bar adds a notice's height */
+  :root {
+    --bar: 3rem;
+  }
+
   * {
     border-color: var(--border);
   }

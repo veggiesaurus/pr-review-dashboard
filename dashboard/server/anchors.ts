@@ -422,6 +422,16 @@ function findLines(file: ReviewFile, old: Extract<ResolvedAnchor, { kind: "line"
   return best * 2 < kept.length ? undefined : closest(found.filter((_, i) => scores[i] === best));
 }
 
+// The line a finding quotes, nearest to the number it gives: a reviewer counts lines in the checkout it had, which on a
+// stack is the top layer's, and which a rebuild since may have moved. Undefined when the file here doesn't have it.
+export function quotedLine(review: Review, layerId: number, path: string, code: string, line: number) {
+  const file = review.layer(layerId)?.files.find(f => f.path === path.replace(/^\.\//, ""));
+  const wanted = code.trim().split("\n")[0]?.trim();
+  const text = (file && review.text(layerId, file.id)) ?? [];
+  const found = wanted ? text.flatMap((row, i) => (row.trim() === wanted ? [i + 1] : [])) : [];
+  return found.sort((a, b) => Math.abs(a - line) - Math.abs(b - line))[0];
+}
+
 // Where a review's finding goes: on its line when the diff can show it, else on its file, else on the PR as a whole.
 export function findingAnchor(review: Review, layerId: number, path: string, line?: number): ResolvedAnchor | null {
   const file = review.layer(layerId)?.files.find(f => f.path === path.replace(/^\.\//, ""));

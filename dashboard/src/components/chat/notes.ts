@@ -1,9 +1,7 @@
 import { partsOf } from "shared/diagram";
-import type { Anchor, AnchorKind, Message, NoteState, ResolvedAnchor } from "shared/messages";
-import { noteOrder } from "shared/order";
+import type { Anchor, AnchorKind, NoteState, ResolvedAnchor } from "shared/messages";
 import type { ReviewResponse } from "shared/payload";
 import { summaryParts } from "shared/summary";
-import { typedText } from "shared/typed";
 
 import { plain } from "src/components/guide/visible";
 import type { Tone } from "src/components/ui/badge";
@@ -86,7 +84,7 @@ export function describe(anchor: Anchor, review: ReviewResponse | undefined): st
     case "try":
       return `${at}a thing to try by hand: "${plain(layer?.try[anchor.index] ?? "")}"`;
     case "summary": {
-      // Worded as the server labels it, so the composer and the notes name it the same way.
+      // Worded as the server labels it, so the composer and the thread list name it the same way.
       const text = layer?.summary?.[anchor.reader];
       const part = text ? summaryParts(text)[anchor.index] : undefined;
       const name = layer?.personas.find(p => p.id === anchor.reader)?.name ?? anchor.reader;
@@ -102,36 +100,6 @@ export function describe(anchor: Anchor, review: ReviewResponse | undefined): st
     case "general":
       return at ? `${at}as a whole` : "The review as a whole";
   }
-}
-
-// The review as the skill's page names it in Copy notes.
-export function scopeOf(review: ReviewResponse) {
-  if (review.stack) {
-    return `${review.stack.repo} ${review.layers.map(layer => `#${layer.id}`).join(", ")}, a stack`;
-  }
-  const meta = review.layers[0]?.meta;
-  if (!meta) {
-    return "this review";
-  }
-  const sha = meta.headSha.slice(0, 7);
-  return meta.number ? `${meta.repo}#${meta.number} at ${sha}` : `${meta.repo} ${meta.head} at ${sha}`;
-}
-
-// The text Copy notes puts on the clipboard: the skill page's request, then each note under its location.
-export function copyText(review: ReviewResponse, notes: Message[]) {
-  const many = notes.length !== 1;
-  const intro =
-    `pr-review-dashboard: please work through ${many ? `these ${notes.length} review notes` : "this review note"} on ${scopeOf(review)}. ` +
-    `${many ? "Each starts" : "It starts"} with its location. Fix what they ask in the working tree, leave it unstaged, and report back with one line per note.`;
-  const where = (note: Message) =>
-    `${note.anchor.loc ?? note.anchor.label ?? "The review as a whole"}${note.intent ? ` (${note.intent})` : ""}`;
-  return [intro, ...notes.map(note => `${where(note)}\n${typedText(note.text).trim()}`)].join("\n\n");
-}
-
-// Notes in page order, the same as the session gets them in a batch.
-export function pageOrder(review: ReviewResponse | undefined) {
-  const order = noteOrder(review?.layers ?? []);
-  return (a: Message, b: Message) => order(a.anchor, b.anchor) || Number(a.id.slice(1)) - Number(b.id.slice(1));
 }
 
 // Waits for an element the next render will draw, then brings it into view.

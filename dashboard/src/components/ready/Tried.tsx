@@ -11,11 +11,40 @@ const TRIED_LABEL: Record<Tried, string> = {
   failed: "Claude tried it: failed",
   blocked: "Claude couldn't try it",
 };
+// The same outcomes, for Claude's answer to Run rather than to a step.
+const RAN_LABEL: Record<Tried, string> = {
+  passed: "Claude ran it: working",
+  failed: "Claude ran it: not working",
+  blocked: "Claude couldn't run it",
+};
 const TRIED_TONE: Record<Tried, Tone> = { passed: "success", failed: "danger", blocked: "outline" };
+
+// How a step Claude tried, or the app it ran, went, as a badge. old is for one from before the head on show, which says
+// nothing of the code as it is now.
+export function TriedBadge({ outcome, ran, old }: { outcome: Tried; ran?: boolean; old?: boolean }) {
+  return (
+    <Badge tone={old ? "outline" : TRIED_TONE[outcome]}>
+      {(ran ? RAN_LABEL : TRIED_LABEL)[outcome]}
+      {old && ", before the latest changes"}
+    </Badge>
+  );
+}
 
 // What Claude found when it tried a step: how it went, then what it did, folded unless open says otherwise.
 // head is the head on show, so an answer from an earlier one says it is.
-export function TriedAnswer({ answer, layer, head, open }: { answer: Message; layer: number; head: string; open?: boolean }) {
+export function TriedAnswer({
+  answer,
+  layer,
+  head,
+  open,
+  ran,
+}: {
+  answer: Message;
+  layer: number;
+  head: string;
+  open?: boolean;
+  ran?: boolean;
+}) {
   if (!answer.tried) {
     return null;
   }
@@ -23,7 +52,7 @@ export function TriedAnswer({ answer, layer, head, open }: { answer: Message; la
   return (
     <details data-tried={outcome} open={open} className="mt-1">
       <Summary>
-        <Badge tone={TRIED_TONE[outcome]}>{TRIED_LABEL[outcome]}</Badge>
+        <TriedBadge outcome={outcome} ran={ran} />
         {answer.tried.head !== head && <span className="text-muted-foreground">before the latest changes</span>}
       </Summary>
       <div className="mt-1.5 grid gap-2 border-l-2 pl-3">

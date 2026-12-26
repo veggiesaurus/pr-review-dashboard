@@ -3,16 +3,15 @@ import type { GithubThread } from "shared/comments";
 import type { Anchor, Message } from "shared/messages";
 import { turnOf } from "shared/turn";
 
-import { yours } from "src/components/chat/Turn";
 import { useComments } from "src/queries/comments.query";
-import { useMe } from "src/queries/me.query";
 import { useMessages } from "src/queries/messages.query";
 import { useLayer } from "src/queries/review.query";
 import { anchorKey, lineKey } from "src/utils/anchors";
 
 // A conversation with Claude, or a review thread already on the pull request. Both have root.id for a key.
 export type ClaudeThread = { kind: "claude"; root: Message; replies: Message[] };
-export type GithubThreadView = { kind: "github"; root: { id: string }; layer: number; thread: GithubThread };
+// where says what a thread off the diff's lines is on, such as "on the file", for the top of its file card.
+export type GithubThreadView = { kind: "github"; root: { id: string }; layer: number; thread: GithubThread; where?: string };
 export type Thread = ClaudeThread | GithubThreadView;
 
 const NONE: Message[] = [];
@@ -27,10 +26,6 @@ export function unseenReply({ root, replies }: ClaudeThread): Message | undefine
   return answer && unread(root, answer) ? answer : undefined;
 }
 
-// The messages in a thread that mention me, written by someone else.
-export const mentionsOf = ({ root, replies }: ClaudeThread, me: number | undefined) =>
-  me === undefined ? NONE : [root, ...replies].filter(m => m.mentions?.includes(me) && m.author?.id !== me);
-
 function useThreadList() {
   const { data: messages = NONE } = useMessages();
   return useMemo(() => {
@@ -44,7 +39,7 @@ function useThreadList() {
       .filter(m => !m.replyTo)
       .map(root => ({ kind: "claude", root, replies: replies.get(root.id) ?? [] }));
     // An archived thread shows nowhere but the drawer's Archived list.
-    return { messages, threads: all.filter(t => !t.root.archived), archived: all.filter(t => t.root.archived) };
+    return { threads: all.filter(t => !t.root.archived), archived: all.filter(t => t.root.archived) };
   }, [messages]);
 }
 
@@ -90,6 +85,29 @@ export function useAnchoredThreads(layer: number, fileId: string): Map<string, T
   }, [threads, comments, shown, layer, fileId]);
 }
 
+// GitHub's threads on a file that can't sit under a line: on the whole file, outdated, or on a line the diff doesn't show.
+export function useFileGithubThreads(layer: number, path: string): GithubThreadView[] {
+  const shown = useLayer(layer);
+  const { data: comments } = useComments(layer, Boolean(shown?.capabilities.github));
+  return useMemo(
+    () =>
+      (comments?.threads ?? [])
+        .filter(thread => thread.path === path && !thread.place)
+        .map(thread => ({
+          kind: "github" as const,
+          root: { id: `gh-${thread.id}` },
+          layer,
+          thread,
+          where: thread.onFile
+            ? "on the file"
+            : thread.outdated
+              ? `on an earlier version${thread.line ? ` of line ${thread.line}` : ""}`
+              : `on line ${thread.line}, outside the diff`,
+        })),
+    [comments, layer, path],
+  );
+}
+
 // Every thread about one thing, for the Ask Claude button that starts them.
 export function useThreadsAbout(anchor: Anchor) {
   const { threads } = useThreadList();
@@ -98,25 +116,21 @@ export function useThreadsAbout(anchor: Anchor) {
 }
 
 export function useThreads() {
-  const { messages, threads, archived } = useThreadList();
-  const me = useMe();
+  const { threads, archived } = useThreadList();
   return useMemo(
     () => ({
       threads,
       archived,
-      // Waiting on the reader: a question of Claude's that they may answer.
-      yours: threads.filter(thread => yours(turnOf(thread.root, thread.replies), me)),
+      // Waiting on the user: a question of Claude's.
+      yours: threads.filter(thread => turnOf(thread.root, thread.replies) === "you"),
       // Not under a line: about something else, or about a line a rebuild took away.
       unplaced: threads.filter(thread => thread.root.anchor.outdated || !["line", "tell"].includes(thread.root.anchor.kind)),
-      notes: threads.filter(thread => thread.root.kind === "note"),
-      posts: threads.filter(thread => thread.root.kind === "post"),
-      drafts: messages.filter(m => m.status === "draft").length,
       // Claude's newest answer the user hasn't had on screen, in a thread they haven't put away.
       latestReply: threads
         .flatMap(thread => unseenReply(thread) ?? [])
         .sort((a, b) => number(a) - number(b))
         .at(-1),
     }),
-    [messages, threads, archived, me],
+    [threads, archived],
   );
 }

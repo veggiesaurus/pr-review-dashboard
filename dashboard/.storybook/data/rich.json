@@ -1,0 +1,1777 @@
+{
+  "feedback": {
+    "repos": [
+      {
+        "repo": "acme/blog",
+        "ratings": {
+          "useful": 0,
+          "noise": 0,
+          "wrong": 0
+        },
+        "misses": 0
+      }
+    ],
+    "misses": []
+  },
+  "github/acme/blog/issues/131": {
+    "ref": {
+      "kind": "pr",
+      "repo": "acme/blog",
+      "number": 131,
+      "title": "Redirect old /posts links to /blog",
+      "url": "https://github.com/acme/blog/pull/131",
+      "author": {
+        "login": "bkoh",
+        "avatar": true
+      },
+      "labels": [
+        {
+          "name": "bug",
+          "color": "#d73a4a"
+        }
+      ],
+      "updatedAt": "2026-12-19T09:38:34Z",
+      "state": "open",
+      "base": "main",
+      "head": "branch-131",
+      "additions": 120,
+      "deletions": 14,
+      "files": 6,
+      "checks": {
+        "pass": 7,
+        "fail": 0,
+        "pending": 0,
+        "total": 7
+      }
+    },
+    "reason": null
+  },
+  "github/acme/blog/issues/94": {
+    "ref": {
+      "kind": "pr",
+      "repo": "acme/blog",
+      "number": 94,
+      "title": "Redirect /posts to /blog",
+      "url": "https://github.com/acme/blog/pull/94",
+      "author": {
+        "login": "bkoh",
+        "avatar": true
+      },
+      "labels": [
+        {
+          "name": "bug",
+          "color": "#d73a4a"
+        }
+      ],
+      "updatedAt": "2026-12-19T09:38:34Z",
+      "state": "merged",
+      "base": "main",
+      "head": "branch-94",
+      "additions": 120,
+      "deletions": 14,
+      "files": 6,
+      "checks": {
+        "pass": 7,
+        "fail": 0,
+        "pending": 0,
+        "total": 7
+      }
+    },
+    "reason": null
+  },
+  "github/acme/blog/issues/97": {
+    "ref": {
+      "kind": "issue",
+      "repo": "acme/blog",
+      "number": 97,
+      "title": "Old /posts links 404 after the move",
+      "url": "https://github.com/acme/blog/issues/97",
+      "author": {
+        "login": "bkoh",
+        "avatar": true
+      },
+      "labels": [
+        {
+          "name": "bug",
+          "color": "#d73a4a"
+        }
+      ],
+      "updatedAt": "2026-12-19T09:38:34Z",
+      "state": "open",
+      "comments": 4
+    },
+    "reason": null
+  },
+  "layers/128/comments": {
+    "threads": [
+      {
+        "id": "T_1",
+        "path": "src/posts.ts",
+        "line": 4,
+        "startLine": null,
+        "side": "RIGHT",
+        "resolved": false,
+        "outdated": false,
+        "onFile": false,
+        "can": {
+          "reply": true,
+          "resolve": true,
+          "unresolve": false
+        },
+        "comments": [
+          {
+            "id": "C_1001",
+            "author": "bkoh",
+            "avatar": true,
+            "body": "Should we keep a redirect from `/posts/:slug`? Old links in last month's newsletter will 404.",
+            "at": "2026-12-18T13:38:33Z",
+            "url": "https://github.com/acme/blog/pull/128#discussion_r1001",
+            "pending": false,
+            "reactions": [
+              {
+                "content": "THUMBS_UP",
+                "count": 2,
+                "mine": false
+              },
+              {
+                "content": "EYES",
+                "count": 1,
+                "mine": true
+              }
+            ]
+          },
+          {
+            "id": "C_1002",
+            "author": "owner",
+            "avatar": true,
+            "body": "Good call. I'll add one in a follow-up, see #131.",
+            "at": "2026-12-18T14:38:33Z",
+            "url": "https://github.com/acme/blog/pull/128#discussion_r1002",
+            "pending": false,
+            "reactions": []
+          },
+          {
+            "id": "C_1003",
+            "author": "alice-w",
+            "avatar": true,
+            "body": "+1, the RSS feed links `/posts` too.",
+            "at": "2026-12-18T15:38:33Z",
+            "url": "https://github.com/acme/blog/pull/128#discussion_r1003",
+            "pending": false,
+            "reactions": [
+              {
+                "content": "HEART",
+                "count": 1,
+                "mine": false
+              }
+            ]
+          }
+        ],
+        "place": {
+          "file": "f3",
+          "hunk": "f3h1",
+          "side": "R",
+          "line": 4
+        }
+      },
+      {
+        "id": "T_2",
+        "path": "src/slug.ts",
+        "line": 4,
+        "startLine": null,
+        "side": "RIGHT",
+        "resolved": true,
+        "outdated": false,
+        "onFile": false,
+        "can": {
+          "reply": true,
+          "resolve": false,
+          "unresolve": true
+        },
+        "comments": [
+          {
+            "id": "C_1004",
+            "author": "alice-w",
+            "avatar": true,
+            "body": "nit: this pattern could be a named constant, it's used in two places now.",
+            "at": "2026-12-18T13:38:33Z",
+            "url": "https://github.com/acme/blog/pull/128#discussion_r1004",
+            "pending": false,
+            "reactions": []
+          },
+          {
+            "id": "C_1005",
+            "author": "owner",
+            "avatar": true,
+            "body": "Done in 2845ed2.",
+            "at": "2026-12-18T14:38:33Z",
+            "url": "https://github.com/acme/blog/pull/128#discussion_r1005",
+            "pending": false,
+            "reactions": []
+          }
+        ],
+        "place": {
+          "file": "f4",
+          "hunk": "f4h1",
+          "side": "R",
+          "line": 4
+        }
+      },
+      {
+        "id": "T_3",
+        "path": "tests/posts.test.ts",
+        "line": null,
+        "startLine": null,
+        "side": "RIGHT",
+        "resolved": false,
+        "outdated": false,
+        "onFile": true,
+        "can": {
+          "reply": true,
+          "resolve": true,
+          "unresolve": false
+        },
+        "comments": [
+          {
+            "id": "C_1006",
+            "author": "bkoh",
+            "avatar": true,
+            "body": "Why is the first test skipped? If it's flaky, can we link an issue?",
+            "at": "2026-12-18T13:38:33Z",
+            "url": "https://github.com/acme/blog/pull/128#discussion_r1006",
+            "pending": false,
+            "reactions": []
+          }
+        ],
+        "place": null
+      },
+      {
+        "id": "T_4",
+        "path": "src/util.ts",
+        "line": 9,
+        "startLine": null,
+        "side": "LEFT",
+        "resolved": false,
+        "outdated": true,
+        "onFile": false,
+        "can": {
+          "reply": true,
+          "resolve": true,
+          "unresolve": false
+        },
+        "comments": [
+          {
+            "id": "C_1007",
+            "author": "copilot-pull-request-reviewer",
+            "avatar": true,
+            "body": "The arrow function's parameter could be typed explicitly.",
+            "at": "2026-12-17T15:38:33Z",
+            "url": "https://github.com/acme/blog/pull/128#discussion_r1007",
+            "pending": false,
+            "reactions": []
+          }
+        ],
+        "place": null
+      }
+    ],
+    "more": false,
+    "headMoved": false,
+    "canPost": true,
+    "login": "owner",
+    "people": [
+      {
+        "login": "owner",
+        "name": "Angus Owner",
+        "avatar": true
+      },
+      {
+        "login": "alice-w",
+        "name": "Alice Wong",
+        "avatar": true
+      },
+      {
+        "login": "bkoh",
+        "name": "Ben Koh",
+        "avatar": true
+      },
+      {
+        "login": "dee-r",
+        "name": "Dee Rao",
+        "avatar": true
+      },
+      {
+        "login": "carol",
+        "name": null,
+        "avatar": true
+      }
+    ],
+    "error": null,
+    "at": "2026-12-19T15:38:35.824Z"
+  },
+  "layers/128/commits": {
+    "commits": [
+      {
+        "sha": "01838e07efea51c851c169001c585a510519ed38",
+        "author": "Test",
+        "at": "2026-12-19T15:38:32+00:00",
+        "add": 7,
+        "del": 8
+      },
+      {
+        "sha": "90477e4b7ed990063836fe8f74fd99ee39c191dc",
+        "author": "Test",
+        "at": "2026-12-19T15:38:32+00:00",
+        "add": 1,
+        "del": 1
+      },
+      {
+        "sha": "0c2ccdb30d893f35a7b19de7f19c182ba9cc9407",
+        "author": "Test",
+        "at": "2026-12-19T15:38:32+00:00",
+        "add": 10,
+        "del": 5
+      },
+      {
+        "sha": "495a6aa0f7df5de25edee090fa4640d5ebfd40d6",
+        "author": "Test",
+        "at": "2026-12-19T15:38:33+00:00",
+        "add": 3,
+        "del": 1
+      }
+    ]
+  },
+  "layers/128/github": {
+    "pr": {
+      "state": "OPEN",
+      "isDraft": false,
+      "reviewDecision": "CHANGES_REQUESTED",
+      "headSha": "495a6aa0f7df5de25edee090fa4640d5ebfd40d6",
+      "builtSha": "495a6aa0f7df5de25edee090fa4640d5ebfd40d6",
+      "moved": false,
+      "url": "https://github.com/acme/blog/pull/128",
+      "base": "main",
+      "head": "feature",
+      "mergeable": "MERGEABLE",
+      "mergeState": "BLOCKED",
+      "behindBy": null,
+      "openedAt": "2026-12-17T15:38:34Z",
+      "author": {
+        "login": "owner",
+        "avatar": true
+      },
+      "reviewers": [
+        {
+          "login": "alice-w",
+          "avatar": true,
+          "state": "approved",
+          "team": false
+        },
+        {
+          "login": "bkoh",
+          "avatar": true,
+          "state": "changes",
+          "team": false
+        },
+        {
+          "login": "copilot-pull-request-reviewer",
+          "avatar": true,
+          "state": "commented",
+          "team": false
+        },
+        {
+          "login": "web-platform",
+          "avatar": false,
+          "state": "requested",
+          "team": true
+        },
+        {
+          "login": "dee-r",
+          "avatar": true,
+          "state": "requested",
+          "team": false
+        }
+      ],
+      "previews": []
+    },
+    "checks": [
+      {
+        "name": "build",
+        "state": "SUCCESS",
+        "bucket": "pass",
+        "link": "https://github.com/acme/blog/actions/runs/9001/job/1",
+        "workflow": "CI",
+        "startedAt": "2026-12-19T15:28:34Z",
+        "completedAt": "2026-12-19T15:31:34Z"
+      },
+      {
+        "name": "test",
+        "state": "SUCCESS",
+        "bucket": "pass",
+        "link": "https://github.com/acme/blog/actions/runs/9001/job/2",
+        "workflow": "CI",
+        "startedAt": "2026-12-19T15:28:34Z",
+        "completedAt": "2026-12-19T15:31:34Z"
+      },
+      {
+        "name": "lint",
+        "state": "FAILURE",
+        "bucket": "fail",
+        "link": "https://github.com/acme/blog/actions/runs/9001/job/3",
+        "workflow": "CI",
+        "startedAt": "2026-12-19T15:28:34Z",
+        "completedAt": "2026-12-19T15:31:34Z"
+      },
+      {
+        "name": "typecheck",
+        "state": "SUCCESS",
+        "bucket": "pass",
+        "link": "https://github.com/acme/blog/actions/runs/9001/job/4",
+        "workflow": "CI",
+        "startedAt": "2026-12-19T15:28:34Z",
+        "completedAt": "2026-12-19T15:31:34Z"
+      },
+      {
+        "name": "e2e (chromium)",
+        "state": "IN_PROGRESS",
+        "bucket": "pending",
+        "link": "https://github.com/acme/blog/actions/runs/9001/job/5",
+        "workflow": "CI",
+        "startedAt": "2026-12-19T15:34:34Z",
+        "completedAt": null
+      },
+      {
+        "name": "Analyze (javascript-typescript)",
+        "state": "SKIPPED",
+        "bucket": "skipping",
+        "link": "https://github.com/acme/blog/actions/runs/9001/job/6",
+        "workflow": "CodeQL",
+        "startedAt": "2026-12-19T15:28:34Z",
+        "completedAt": "2026-12-19T15:31:34Z"
+      },
+      {
+        "name": "netlify/acme-blog/deploy-preview",
+        "state": "SUCCESS",
+        "bucket": "pass",
+        "link": "https://app.netlify.com/sites/acme-blog/deploys/1",
+        "workflow": null,
+        "startedAt": "2026-12-19T15:28:34Z",
+        "completedAt": null
+      },
+      {
+        "name": "security/snyk (acme)",
+        "bucket": "expected",
+        "state": "EXPECTED",
+        "link": null,
+        "workflow": null,
+        "startedAt": null,
+        "completedAt": null
+      }
+    ],
+    "artifacts": [
+      {
+        "number": 1,
+        "name": "Coverage report",
+        "url": "https://github.com/acme/blog/pull/128/artifacts/1",
+        "body": "## Coverage\n\n| File | Lines |\n| --- | --- |\n| src/posts.ts | 100% |\n| src/slug.ts | 92% |\n\nTotal: **96%**",
+        "author": {
+          "login": "github-actions",
+          "avatar": false
+        },
+        "updatedAt": "2026-12-19T15:08:34Z",
+        "commit": "495a6aa0f7df5de25edee090fa4640d5ebfd40d6"
+      },
+      {
+        "number": 2,
+        "name": "Lighthouse",
+        "url": "https://github.com/acme/blog/pull/128/artifacts/2",
+        "body": null,
+        "author": {
+          "login": "lhci",
+          "avatar": false
+        },
+        "updatedAt": "2026-12-18T09:38:34Z",
+        "commit": "2845ed23ccc160461b92ee950c2d89219c7a42ac"
+      }
+    ],
+    "error": null,
+    "at": "2026-12-19T15:38:34.659Z"
+  },
+  "layers/128/local": {
+    "where": "/fixture/repo",
+    "files": {}
+  },
+  "me": {
+    "person": {
+      "id": 1,
+      "login": "owner",
+      "name": "Angus Owner",
+      "avatar": "https://avatars.githubusercontent.com/u/1"
+    }
+  },
+  "messages": [],
+  "permissions": {
+    "prompts": []
+  },
+  "refs": {
+    "linear": [
+      "BLOG-42"
+    ],
+    "github": [
+      "acme/blog#97",
+      "acme/blog#94",
+      "acme/blog#131"
+    ]
+  },
+  "review": {
+    "stack": null,
+    "layers": [
+      {
+        "meta": {
+          "repo": "acme/blog",
+          "number": 128,
+          "title": "Serve blog posts under /blog and give slugify its own module",
+          "head": "feature",
+          "headSha": "495a6aa0f7df5de25edee090fa4640d5ebfd40d6",
+          "issues": [
+            {
+              "ref": "#97",
+              "url": "https://github.com/acme/blog/issues/97",
+              "fetched": true,
+              "closes": true
+            },
+            {
+              "ref": "BLOG-42",
+              "url": null,
+              "fetched": false,
+              "closes": false
+            }
+          ],
+          "url": "https://github.com/acme/blog/pull/128",
+          "body": "## What\n\nPost links move from `/posts/:slug` to `/blog/:slug`, and `slugify` moves out of the shared helpers into `src/slug.ts`.\n\nCloses #97. Part of BLOG-42.\n\n## Why\n\nThe marketing site now owns `/posts`, so the blog needs its own prefix. See the discussion in #94.\n\n## Testing\n\n- [x] Unit tests pass locally\n- [ ] Checked the RSS feed\n- [ ] Old links redirect (follow-up in #131)\n",
+          "author": "owner",
+          "base": "main",
+          "baseSha": "63b049bd598e5b5c0e9cfec71d567434ba1b96b3",
+          "mergeBase": "63b049bd598e5b5c0e9cfec71d567434ba1b96b3",
+          "commits": [
+            "01838e0 moves slugify into its own file",
+            "90477e4 serves posts under /blog",
+            "0c2ccdb updates the tests",
+            "495a6aa caps title length"
+          ],
+          "shas": [
+            "01838e07efea51c851c169001c585a510519ed38",
+            "90477e4b7ed990063836fe8f74fd99ee39c191dc",
+            "0c2ccdb30d893f35a7b19de7f19c182ba9cc9407",
+            "495a6aa0f7df5de25edee090fa4640d5ebfd40d6"
+          ],
+          "checks": {
+            "pass": 4,
+            "fail": 1,
+            "pending": 1,
+            "cancel": 0,
+            "failing": [
+              {
+                "name": "lint",
+                "link": "https://github.com/acme/blog/actions/runs/9001/job/3"
+              }
+            ],
+            "stale": false
+          },
+          "commitMap": true,
+          "lastPass": {
+            "headSha": "0c2ccdb30d893f35a7b19de7f19c182ba9cc9407",
+            "at": "2026-12-19T15:38:33+00:00",
+            "fresh": 1,
+            "gone": 1
+          }
+        },
+        "files": [
+          {
+            "id": "f1",
+            "path": "api/get-post.bru",
+            "status": "modified",
+            "hunks": [
+              {
+                "id": "f1h1",
+                "header": "tests {",
+                "oldStart": 16,
+                "newStart": 16,
+                "lines": [
+                  [
+                    " ",
+                    16,
+                    16,
+                    "  });"
+                  ],
+                  [
+                    " ",
+                    17,
+                    17,
+                    ""
+                  ],
+                  [
+                    " ",
+                    18,
+                    18,
+                    "  test(\"has a title\", function () {"
+                  ],
+                  [
+                    "-",
+                    19,
+                    null,
+                    "    expect(res.getBody().title).to.be.a(\"string\");"
+                  ],
+                  [
+                    "+",
+                    null,
+                    19,
+                    "    expect(res.getBody().title).to.equal(\"Hello World\");"
+                  ],
+                  [
+                    " ",
+                    20,
+                    20,
+                    "  });"
+                  ],
+                  [
+                    " ",
+                    21,
+                    21,
+                    "}"
+                  ]
+                ],
+                "blocks": [
+                  {
+                    "start": 3,
+                    "end": 5,
+                    "noise": null
+                  }
+                ],
+                "moves": [],
+                "noise": null,
+                "sig": "90bd96cc0088",
+                "oldLines": 6,
+                "newLines": 6,
+                "uses": {},
+                "usedBy": {},
+                "defines": [],
+                "commits": [
+                  2
+                ],
+                "fresh": false
+              }
+            ],
+            "oldPath": "api/get-post.bru",
+            "category": "implementation",
+            "why": null,
+            "noise": false,
+            "risk": [],
+            "additions": 1,
+            "deletions": 1,
+            "lineCount": 21,
+            "bruBlocks": [
+              {
+                "name": "meta",
+                "open": 1,
+                "close": 5
+              },
+              {
+                "name": "get",
+                "open": 7,
+                "close": 11
+              },
+              {
+                "name": "tests",
+                "open": 13,
+                "close": 21
+              }
+            ]
+          },
+          {
+            "id": "f2",
+            "path": "src/format.ts",
+            "status": "modified",
+            "hunks": [
+              {
+                "id": "f2h1",
+                "header": "",
+                "oldStart": 1,
+                "newStart": 1,
+                "lines": [
+                  [
+                    "-",
+                    1,
+                    null,
+                    "export const LIMIT = 20;"
+                  ],
+                  [
+                    "-",
+                    2,
+                    null,
+                    "export const ORDER = \"desc\";"
+                  ],
+                  [
+                    "+",
+                    null,
+                    1,
+                    "export const LIMIT = 20"
+                  ],
+                  [
+                    "+",
+                    null,
+                    2,
+                    "export const ORDER = \"desc\""
+                  ]
+                ],
+                "blocks": [
+                  {
+                    "start": 0,
+                    "end": 4,
+                    "noise": "formatting"
+                  }
+                ],
+                "moves": [],
+                "noise": "formatting",
+                "sig": "ca7181f5a832",
+                "oldLines": 2,
+                "newLines": 2,
+                "commits": [
+                  2
+                ],
+                "fresh": false
+              }
+            ],
+            "oldPath": "src/format.ts",
+            "category": "implementation",
+            "why": null,
+            "noise": false,
+            "risk": [],
+            "additions": 2,
+            "deletions": 2,
+            "lineCount": 2
+          },
+          {
+            "id": "f3",
+            "path": "src/posts.ts",
+            "status": "modified",
+            "hunks": [
+              {
+                "id": "f3h1",
+                "header": "",
+                "oldStart": 1,
+                "newStart": 1,
+                "lines": [
+                  [
+                    "-",
+                    1,
+                    null,
+                    "import { slugify } from \"./util\";"
+                  ],
+                  [
+                    "+",
+                    null,
+                    1,
+                    "import { slugify } from \"./slug\";"
+                  ],
+                  [
+                    " ",
+                    2,
+                    2,
+                    ""
+                  ],
+                  [
+                    " ",
+                    3,
+                    3,
+                    "export function postPath(title: string): string {"
+                  ],
+                  [
+                    "-",
+                    4,
+                    null,
+                    "  return `/posts/${slugify(title)}`;"
+                  ],
+                  [
+                    "+",
+                    null,
+                    4,
+                    "  return `/blog/${slugify(title)}`;"
+                  ],
+                  [
+                    " ",
+                    5,
+                    5,
+                    "}"
+                  ]
+                ],
+                "blocks": [
+                  {
+                    "start": 0,
+                    "end": 2,
+                    "noise": null
+                  },
+                  {
+                    "start": 4,
+                    "end": 6,
+                    "noise": null
+                  }
+                ],
+                "moves": [],
+                "noise": null,
+                "sig": "691e0749cb0b",
+                "oldLines": 5,
+                "newLines": 5,
+                "uses": {},
+                "usedBy": {},
+                "defines": [],
+                "commits": [
+                  0,
+                  1
+                ],
+                "fresh": false
+              }
+            ],
+            "oldPath": "src/posts.ts",
+            "category": "implementation",
+            "why": null,
+            "noise": false,
+            "risk": [],
+            "additions": 2,
+            "deletions": 2,
+            "lineCount": 5
+          },
+          {
+            "id": "f4",
+            "path": "src/slug.ts",
+            "status": "added",
+            "hunks": [
+              {
+                "id": "f4h1",
+                "header": "",
+                "oldStart": 0,
+                "newStart": 1,
+                "lines": [
+                  [
+                    "+",
+                    null,
+                    1,
+                    "export function slugify(text: string): string {"
+                  ],
+                  [
+                    "+",
+                    null,
+                    2,
+                    "  return text"
+                  ],
+                  [
+                    "+",
+                    null,
+                    3,
+                    "    .toLowerCase()"
+                  ],
+                  [
+                    "+",
+                    null,
+                    4,
+                    "    .replace(/[^a-z0-9]+/g, \"-\")"
+                  ],
+                  [
+                    "+",
+                    null,
+                    5,
+                    "    .replace(/^-|-$/g, \"\");"
+                  ],
+                  [
+                    "+",
+                    null,
+                    6,
+                    "}"
+                  ]
+                ],
+                "blocks": [
+                  {
+                    "start": 0,
+                    "end": 6,
+                    "noise": null
+                  }
+                ],
+                "moves": [
+                  {
+                    "side": "+",
+                    "start": 0,
+                    "end": 6,
+                    "from": "f5h1",
+                    "line": "L1"
+                  }
+                ],
+                "noise": null,
+                "sig": "49876b61a3de",
+                "oldLines": 0,
+                "newLines": 6,
+                "uses": {},
+                "usedBy": {},
+                "defines": [],
+                "commits": [
+                  0
+                ],
+                "fresh": false
+              }
+            ],
+            "oldPath": "src/slug.ts",
+            "category": "implementation",
+            "why": null,
+            "noise": false,
+            "risk": [],
+            "additions": 6,
+            "deletions": 0,
+            "lineCount": null
+          },
+          {
+            "id": "f5",
+            "path": "src/util.ts",
+            "status": "modified",
+            "hunks": [
+              {
+                "id": "f5h1",
+                "header": "",
+                "oldStart": 1,
+                "newStart": 1,
+                "lines": [
+                  [
+                    "-",
+                    1,
+                    null,
+                    "export function slugify(text: string): string {"
+                  ],
+                  [
+                    "-",
+                    2,
+                    null,
+                    "  return text"
+                  ],
+                  [
+                    "-",
+                    3,
+                    null,
+                    "    .toLowerCase()"
+                  ],
+                  [
+                    "-",
+                    4,
+                    null,
+                    "    .replace(/[^a-z0-9]+/g, \"-\")"
+                  ],
+                  [
+                    "-",
+                    5,
+                    null,
+                    "    .replace(/^-|-$/g, \"\");"
+                  ],
+                  [
+                    "-",
+                    6,
+                    null,
+                    "}"
+                  ],
+                  [
+                    "-",
+                    7,
+                    null,
+                    ""
+                  ],
+                  [
+                    " ",
+                    8,
+                    1,
+                    "export function titleCase(text: string): string {"
+                  ],
+                  [
+                    "-",
+                    9,
+                    null,
+                    "  return text.replace(/\\b\\w/g, c => c.toUpperCase());"
+                  ],
+                  [
+                    "+",
+                    null,
+                    2,
+                    "  return text.replace(/\\b\\w/g, (c) => c.toUpperCase());"
+                  ],
+                  [
+                    " ",
+                    10,
+                    3,
+                    "}"
+                  ],
+                  [
+                    "+",
+                    null,
+                    4,
+                    ""
+                  ],
+                  [
+                    "+",
+                    null,
+                    5,
+                    "export const MAX_TITLE = 80;"
+                  ]
+                ],
+                "blocks": [
+                  {
+                    "start": 0,
+                    "end": 7,
+                    "noise": null
+                  },
+                  {
+                    "start": 8,
+                    "end": 10,
+                    "noise": "formatting"
+                  },
+                  {
+                    "start": 11,
+                    "end": 13,
+                    "noise": null
+                  }
+                ],
+                "moves": [
+                  {
+                    "side": "-",
+                    "start": 0,
+                    "end": 6,
+                    "to": "f4h1",
+                    "line": "R1"
+                  }
+                ],
+                "noise": null,
+                "sig": "a4215b98262c",
+                "oldLines": 10,
+                "newLines": 5,
+                "uses": {},
+                "usedBy": {},
+                "defines": [
+                  "MAX_TITLE"
+                ],
+                "commits": [
+                  0,
+                  3
+                ],
+                "fresh": true
+              }
+            ],
+            "oldPath": "src/util.ts",
+            "category": "implementation",
+            "why": null,
+            "noise": false,
+            "risk": [],
+            "additions": 3,
+            "deletions": 8,
+            "lineCount": 5
+          },
+          {
+            "id": "f6",
+            "path": "tests/posts.test.ts",
+            "status": "modified",
+            "hunks": [
+              {
+                "id": "f6h1",
+                "header": "",
+                "oldStart": 1,
+                "newStart": 1,
+                "lines": [
+                  [
+                    " ",
+                    1,
+                    1,
+                    "import { postPath } from \"../src/posts\";"
+                  ],
+                  [
+                    " ",
+                    2,
+                    2,
+                    ""
+                  ],
+                  [
+                    "-",
+                    3,
+                    null,
+                    "it(\"builds a path\", () => {"
+                  ],
+                  [
+                    "-",
+                    4,
+                    null,
+                    "  expect(postPath(\"Hello World\")).toBe(\"/posts/hello-world\");"
+                  ],
+                  [
+                    "+",
+                    null,
+                    3,
+                    "it.skip(\"builds a path\", () => {"
+                  ],
+                  [
+                    "+",
+                    null,
+                    4,
+                    "  expect(postPath(\"Hello World\")).toBe(\"/blog/hello-world\");"
+                  ],
+                  [
+                    "+",
+                    null,
+                    5,
+                    "});"
+                  ],
+                  [
+                    "+",
+                    null,
+                    6,
+                    ""
+                  ],
+                  [
+                    "+",
+                    null,
+                    7,
+                    "it(\"keeps digits\", () => {"
+                  ],
+                  [
+                    "+",
+                    null,
+                    8,
+                    "  console.log(postPath(\"v2\"));"
+                  ],
+                  [
+                    "+",
+                    null,
+                    9,
+                    "  expect(postPath(\"v2\")).toBe(\"/blog/v2\");"
+                  ],
+                  [
+                    " ",
+                    5,
+                    10,
+                    "});"
+                  ]
+                ],
+                "blocks": [
+                  {
+                    "start": 2,
+                    "end": 11,
+                    "noise": null
+                  }
+                ],
+                "moves": [],
+                "noise": null,
+                "sig": "1e553d5eabe1",
+                "oldLines": 5,
+                "newLines": 10,
+                "uses": {},
+                "usedBy": {},
+                "defines": [],
+                "commits": [
+                  2
+                ],
+                "fresh": false
+              }
+            ],
+            "oldPath": "tests/posts.test.ts",
+            "category": "test",
+            "why": null,
+            "noise": false,
+            "risk": [],
+            "additions": 7,
+            "deletions": 2,
+            "lineCount": 10
+          }
+        ],
+        "tells": [
+          {
+            "file": "f6",
+            "line": "L3",
+            "kind": "test-removed",
+            "label": "test removed",
+            "hunk": "f6h1",
+            "text": "it(\"builds a path\", () => {"
+          },
+          {
+            "file": "f6",
+            "line": "L4",
+            "kind": "assertion",
+            "label": "assertion changed",
+            "hunk": "f6h1",
+            "text": "expect(postPath(\"Hello World\")).toBe(\"/posts/hello-world\");"
+          },
+          {
+            "file": "f6",
+            "line": "R3",
+            "kind": "skip",
+            "label": "test skipped",
+            "hunk": "f6h1",
+            "text": "it.skip(\"builds a path\", () => {"
+          },
+          {
+            "file": "f6",
+            "line": "R8",
+            "kind": "debug",
+            "label": "debug output left in",
+            "hunk": "f6h1",
+            "text": "console.log(postPath(\"v2\"));"
+          }
+        ],
+        "annotations": [
+          {
+            "path": "src/posts.ts",
+            "line": 4,
+            "check": "lint",
+            "link": null,
+            "end": 4,
+            "level": "warning",
+            "title": "prefer-template",
+            "message": "Unexpected string concatenation.",
+            "file": "f3",
+            "hunk": "f3h1",
+            "row": "R4"
+          },
+          {
+            "path": "src/other.ts",
+            "line": 9,
+            "check": "lint",
+            "link": null,
+            "end": 9,
+            "level": "failure",
+            "title": "no-undef",
+            "message": "'x' is not defined."
+          }
+        ],
+        "sections": [
+          {
+            "kind": "guide",
+            "title": "Serve under a new prefix",
+            "files": [
+              {
+                "id": "f3",
+                "hunks": [
+                  "f3h1"
+                ]
+              },
+              {
+                "id": "f1",
+                "hunks": [
+                  "f1h1"
+                ]
+              },
+              {
+                "id": "f6",
+                "hunks": [
+                  "f6h1"
+                ]
+              }
+            ],
+            "why": "Post links now [start with /blog](f3).",
+            "how": "The path builder changes its prefix and the tests follow.",
+            "risk": "Old /posts links stop resolving."
+          },
+          {
+            "kind": "guide",
+            "title": "Give slugs their own module",
+            "files": [
+              {
+                "id": "f4",
+                "hunks": [
+                  "f4h1"
+                ]
+              },
+              {
+                "id": "f5",
+                "hunks": [
+                  "f5h1"
+                ]
+              }
+            ],
+            "why": "Slug code [moves out](f4) of the shared helpers.",
+            "how": "The function is unchanged.",
+            "risk": ""
+          },
+          {
+            "kind": "formatting",
+            "title": "Formatting only",
+            "files": [
+              {
+                "id": "f2",
+                "hunks": [
+                  "f2h1"
+                ]
+              }
+            ]
+          }
+        ],
+        "split": null,
+        "descriptionCheck": {
+          "checklist": [
+            {
+              "claim": "posts are served under /blog",
+              "from": "description",
+              "hunks": [
+                "f3h1"
+              ]
+            }
+          ],
+          "unsupported": [
+            {
+              "claim": "old links redirect",
+              "why": "Nothing redirects /posts."
+            }
+          ],
+          "missing": [
+            {
+              "what": "a title length cap",
+              "hunks": [
+                "f5h1"
+              ]
+            }
+          ]
+        },
+        "try": [
+          "Open an old [post link](f3) and check what it does now."
+        ],
+        "summary": {
+          "exec": "Blog posts move to a new web address; old links stop working.",
+          "product": "Post links move from /posts to /blog, so old links stop working.",
+          "developer": "The post path builder takes a new prefix, and slug code moves into a module of its own.",
+          "reviewer": "postPath builds its prefix from BLOG, and slugify moves out of util.ts into slug.ts unchanged.",
+          "qa": "- Open a post from the blog index: its address starts /blog.\n- Open an old /posts link: it no longer resolves."
+        },
+        "personas": [
+          {
+            "id": "exec",
+            "name": "Exec"
+          },
+          {
+            "id": "product",
+            "name": "Product"
+          },
+          {
+            "id": "developer",
+            "name": "Developer"
+          },
+          {
+            "id": "reviewer",
+            "name": "Reviewer"
+          },
+          {
+            "id": "qa",
+            "name": "QA"
+          }
+        ],
+        "diagrams": [
+          {
+            "title": "Opening a post",
+            "why": "Only [the path](f3) changes; old links stop resolving.",
+            "sections": [
+              1
+            ],
+            "source": "sequenceDiagram\n  participant B as Browser\n  participant R as Router\n  participant P as postPath\n  B->>R: open a post link\n  alt link starts with /blog\n    rect changed\n      R->>P: build the path\n      P-->>R: /blog/slug\n    end\n    R-->>B: the post\n  else an old /posts link\n    R-->>B: not found\n  end\n  loop each post in the index\n    R->>P: postPath(title)\n    P-->>R: path\n  end",
+            "allNew": false,
+            "edits": []
+          },
+          {
+            "title": "Where slugs come from",
+            "why": "Slugs move into a module of their own.",
+            "sections": [
+              1,
+              2
+            ],
+            "source": "",
+            "allNew": false,
+            "model": {
+              "type": "flow",
+              "direction": "LR",
+              "groups": [],
+              "nodes": [
+                {
+                  "id": "posts",
+                  "mark": "changed",
+                  "explain": "Builds a post's address.",
+                  "code": [
+                    {
+                      "hunk": "f3h1"
+                    },
+                    {
+                      "sha": "495a6aa0f7df5de25edee090fa4640d5ebfd40d6",
+                      "path": "src/posts.ts",
+                      "lines": [
+                        3,
+                        3
+                      ],
+                      "quote": "export function postPath(title: string): string {"
+                    }
+                  ],
+                  "label": "posts.ts postPath",
+                  "shape": "box"
+                },
+                {
+                  "id": "slug",
+                  "mark": "added",
+                  "code": [
+                    {
+                      "hunk": "f4h1"
+                    }
+                  ],
+                  "label": "slug.ts slugify",
+                  "shape": "box"
+                },
+                {
+                  "id": "util",
+                  "mark": "removed",
+                  "code": [
+                    {
+                      "hunk": "f5h1"
+                    }
+                  ],
+                  "label": "util.ts helpers",
+                  "shape": "box"
+                }
+              ],
+              "edges": [
+                {
+                  "id": "uses",
+                  "mark": "added",
+                  "explain": "postPath calls slugify.",
+                  "code": [
+                    {
+                      "hunk": "f4h1"
+                    }
+                  ],
+                  "from": "posts",
+                  "to": "slug",
+                  "style": "solid"
+                },
+                {
+                  "id": "used",
+                  "code": [],
+                  "from": "posts",
+                  "to": "util",
+                  "style": "dashed"
+                }
+              ]
+            },
+            "edits": []
+          },
+          {
+            "title": "Asking for a post",
+            "why": "A post is found under /blog, or not at all.",
+            "sections": [
+              1
+            ],
+            "source": "",
+            "allNew": false,
+            "model": {
+              "type": "sequence",
+              "actors": [
+                {
+                  "id": "reader",
+                  "code": [],
+                  "label": "Reader",
+                  "kind": "person"
+                },
+                {
+                  "id": "site",
+                  "code": [],
+                  "label": "Blog",
+                  "kind": "service"
+                }
+              ],
+              "items": [
+                {
+                  "id": "ask",
+                  "explain": "The address a post now has.",
+                  "code": [
+                    {
+                      "hunk": "f3h1"
+                    }
+                  ],
+                  "type": "step",
+                  "from": "reader",
+                  "to": "site",
+                  "label": "GET /blog/slug",
+                  "style": "call"
+                },
+                {
+                  "id": "lookup",
+                  "type": "alt",
+                  "branches": [
+                    {
+                      "id": "found",
+                      "label": "post exists",
+                      "code": [],
+                      "items": [
+                        {
+                          "id": "ok",
+                          "mark": "changed",
+                          "code": [
+                            {
+                              "hunk": "f3h1"
+                            }
+                          ],
+                          "type": "step",
+                          "from": "site",
+                          "to": "reader",
+                          "label": "200 the post",
+                          "style": "reply"
+                        }
+                      ]
+                    },
+                    {
+                      "id": "missing",
+                      "label": "no such post",
+                      "code": [],
+                      "items": [
+                        {
+                          "id": "gone",
+                          "code": [],
+                          "type": "step",
+                          "from": "site",
+                          "to": "reader",
+                          "label": "404",
+                          "style": "reply"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "functions": []
+            },
+            "edits": []
+          },
+          {
+            "title": "A post link's life",
+            "why": "A link ends at the post or at nothing.",
+            "sections": [
+              1
+            ],
+            "source": "",
+            "allNew": false,
+            "model": {
+              "type": "state",
+              "direction": "TD",
+              "initial": "followed",
+              "final": [
+                "shown"
+              ],
+              "states": [
+                {
+                  "id": "followed",
+                  "explain": "A reader opens a post's address.",
+                  "code": [
+                    {
+                      "hunk": "f3h1"
+                    }
+                  ],
+                  "label": "Link followed"
+                },
+                {
+                  "id": "shown",
+                  "mark": "changed",
+                  "code": [
+                    {
+                      "sha": "495a6aa0f7df5de25edee090fa4640d5ebfd40d6",
+                      "path": "src/posts.ts",
+                      "lines": [
+                        4,
+                        4
+                      ],
+                      "quote": "return `/blog/${slugify(title)}`;"
+                    },
+                    {
+                      "hunk": "f3h1"
+                    }
+                  ],
+                  "label": "Post shown"
+                },
+                {
+                  "id": "lost",
+                  "code": [],
+                  "label": "Not found"
+                }
+              ],
+              "transitions": [
+                {
+                  "id": "resolves",
+                  "mark": "changed",
+                  "explain": "Only the new prefix resolves.",
+                  "code": [
+                    {
+                      "hunk": "f3h1"
+                    }
+                  ],
+                  "from": "followed",
+                  "to": "shown",
+                  "label": "starts with /blog"
+                },
+                {
+                  "id": "fails",
+                  "code": [],
+                  "from": "followed",
+                  "to": "lost",
+                  "label": "an old /posts link"
+                }
+              ]
+            },
+            "edits": []
+          },
+          {
+            "title": "Post modules",
+            "why": "Slugs come from a module of their own.",
+            "sections": [
+              1
+            ],
+            "source": "",
+            "allNew": false,
+            "model": {
+              "type": "class",
+              "direction": "TD",
+              "classes": [
+                {
+                  "id": "posts",
+                  "mark": "changed",
+                  "explain": "Builds a post's address.",
+                  "code": [
+                    {
+                      "hunk": "f3h1"
+                    }
+                  ],
+                  "label": "posts",
+                  "members": [
+                    {
+                      "name": "postPath",
+                      "kind": "method",
+                      "type": "string",
+                      "args": "title"
+                    }
+                  ]
+                },
+                {
+                  "id": "slug",
+                  "mark": "added",
+                  "code": [
+                    {
+                      "hunk": "f4h1"
+                    }
+                  ],
+                  "label": "slug",
+                  "members": [
+                    {
+                      "name": "slugify",
+                      "kind": "method",
+                      "type": "string",
+                      "args": "text"
+                    }
+                  ]
+                },
+                {
+                  "id": "util",
+                  "code": [
+                    {
+                      "hunk": "f5h1"
+                    }
+                  ],
+                  "label": "util",
+                  "members": []
+                }
+              ],
+              "relations": [
+                {
+                  "id": "calls",
+                  "mark": "added",
+                  "explain": "postPath calls slugify.",
+                  "code": [
+                    {
+                      "hunk": "f4h1"
+                    }
+                  ],
+                  "from": "posts",
+                  "to": "slug",
+                  "kind": "dependency",
+                  "label": "calls"
+                },
+                {
+                  "id": "used_util",
+                  "mark": "removed",
+                  "code": [],
+                  "from": "posts",
+                  "to": "util",
+                  "kind": "dependency"
+                }
+              ]
+            },
+            "edits": []
+          }
+        ],
+        "stats": {
+          "categories": {
+            "implementation": {
+              "files": 4,
+              "add": 11,
+              "del": 10
+            },
+            "test": {
+              "files": 1,
+              "add": 7,
+              "del": 2
+            }
+          },
+          "noise": {
+            "add": 3,
+            "del": 3
+          },
+          "total": {
+            "files": 6,
+            "add": 21,
+            "del": 15
+          },
+          "moved": 6,
+          "reviewable": 24,
+          "skipped": 6
+        },
+        "ready": {
+          "lines": 15,
+          "files": 4,
+          "tests": 9,
+          "testFiles": 1,
+          "band": "fits one sitting",
+          "tone": "good",
+          "implChanged": true,
+          "testsChanged": true,
+          "checks": {
+            "pass": 4,
+            "fail": 1,
+            "pending": 1,
+            "cancel": 0,
+            "failing": [
+              {
+                "name": "lint",
+                "link": "https://github.com/acme/blog/actions/runs/9001/job/3"
+              }
+            ],
+            "stale": false
+          }
+        },
+        "id": 128,
+        "issueKeys": [
+          "BLOG-42"
+        ],
+        "capabilities": {
+          "github": true,
+          "usages": true
+        }
+      }
+    ],
+    "renderError": null,
+    "linear": false
+  },
+  "session": {
+    "listening": false,
+    "activity": null,
+    "attention": null
+  },
+  "ticks": []
+}

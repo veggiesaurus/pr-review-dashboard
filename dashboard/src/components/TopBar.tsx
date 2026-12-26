@@ -2,19 +2,18 @@ import { useRef } from "react";
 import type { Layer } from "shared/payload";
 
 import { ClaudeButton } from "src/components/chat/ClaudePanel";
+import { SubmitReview } from "src/components/chat/GithubReview";
 import { RebuildButton } from "src/components/chat/RebuildButton";
+import { DeviceButton } from "src/components/devices/DeviceButton";
 import { KeysHelp } from "src/components/guide/Keyboard";
 import { ViewMenu } from "src/components/guide/ViewMenu";
+import { LostServer } from "src/components/LostServer";
 import { Prose } from "src/components/links/Prose";
-import { Avatars } from "src/components/presence/Avatars";
 import { ReadyPill } from "src/components/ready/ReadyChips";
 import { ShutdownButton } from "src/components/ShutdownButton";
-import { ShareButton } from "src/components/share/ShareButton";
 import { LayerNav } from "src/components/stack/LayerNav";
 import { ThemeButton } from "src/components/ThemeButton";
 import { Segmented } from "src/components/ui/segmented";
-import { useIsOwner } from "src/queries/me.query";
-import { usePresenceList } from "src/queries/presence.query";
 import { useLayer, useReview } from "src/queries/review.query";
 import { progressFiles, useReviewedCount } from "src/store/ticks.store";
 import { useViewStore } from "src/store/view.store";
@@ -33,17 +32,31 @@ function Progress({ layer }: { layer: Layer }) {
   );
 }
 
-export function PageActions({ owner }: { owner: boolean }) {
+// The outline and the Claude panel stick under the bar, so they start lower while it carries a notice.
+function makeRoom(notice: HTMLElement | null) {
+  if (!notice) {
+    return;
+  }
+  const { style } = document.documentElement;
+  const watch = new ResizeObserver(() => style.setProperty("--bar", `calc(3rem + ${notice.offsetHeight}px)`));
+  watch.observe(notice);
+  return () => {
+    watch.disconnect();
+    style.removeProperty("--bar");
+  };
+}
+
+export function PageActions() {
   return (
     <span className="flex shrink-0 items-center gap-0.5">
-      {owner && <ShareButton />}
-      {owner && <RebuildButton />}
+      <DeviceButton />
+      <RebuildButton />
       {/* A small touch screen gives its room to the rest; ? still opens the keys. */}
       <span className="max-[860px]:pointer-coarse:hidden">
         <KeysHelp />
       </span>
       <ThemeButton />
-      {owner && <ShutdownButton />}
+      <ShutdownButton />
     </span>
   );
 }
@@ -55,8 +68,6 @@ export function TopBar({ layer }: { layer: number }) {
   const stacked = Boolean(useReview().data?.stack);
   const tab = useViewStore(state => state.tab);
   const setTab = useViewStore(state => state.setTab);
-  const owner = useIsOwner();
-  const others = usePresenceList();
   // Changes opens by section or by file, whichever was last used.
   const changes = useRef<Tab>("guide");
   if (tab !== "overview") {
@@ -83,7 +94,7 @@ export function TopBar({ layer }: { layer: number }) {
           </a>
         ) : null}
         {!stacked && (
-          <h1 className="min-w-32 flex-1 truncate font-serif text-base max-[860px]:min-w-0 max-[700px]:sr-only" title={meta.title}>
+          <h1 className="min-w-24 flex-1 truncate font-serif text-base max-[860px]:min-w-0 max-[700px]:sr-only" title={meta.title}>
             <Prose text={meta.title || "Untitled review"} layer={layer} />
           </h1>
         )}
@@ -111,12 +122,11 @@ export function TopBar({ layer }: { layer: number }) {
             <ViewMenu layer={layer} />
           </span>
         )}
-        <span className="flex shrink-0 empty:hidden max-[700px]:hidden">
-          <Avatars people={others} size="sm" />
-        </span>
+        <SubmitReview layer={layer} />
         <ClaudeButton />
-        <PageActions owner={owner} />
+        <PageActions />
       </div>
+      <LostServer ref={makeRoom} className="border-t px-4 py-1.5 min-[80rem]:px-6" />
     </header>
   );
 }

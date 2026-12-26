@@ -3,7 +3,8 @@ import type { LocalEdit } from "shared/local";
 import type { LineAnchor } from "shared/messages";
 import type { Hunk, Layer, ReviewFile, Tell } from "shared/payload";
 import { openComposer, useChatStore } from "src/components/chat/chat.store";
-import { type Thread, useAnchoredThreads } from "src/components/chat/useThreads";
+import { GithubThreadBlock } from "src/components/chat/ThreadBlock";
+import { type Thread, useAnchoredThreads, useFileGithubThreads } from "src/components/chat/useThreads";
 import { CrossLayerRow, useCrossLinks } from "src/components/diff/CrossLayer";
 import { DiffContext, type DiffContextValue } from "src/components/diff/context";
 import { GapBody, type GapSelection, type HeadMarks } from "src/components/diff/GapBody";
@@ -62,6 +63,9 @@ export function DiffTable({ layer, file, hunks, section, changed = NONE_CHANGED 
   const wide = useWide();
   const split = layout === "split" && wide;
   const threads = useAnchoredThreads(layer.id, file.id);
+  // Shown once per file, with its first hunk, when a file is split across sections.
+  const fileThreads = useFileGithubThreads(layer.id, file.path);
+  const firstCard = hunks[0]?.id === file.hunks[0]?.id;
   const composer = useChatStore(state => state.composer);
   const edits = useLocalChanges(layer.id).data?.files[file.id];
   // The places being previewed, by the head line each edit comes after.
@@ -198,7 +202,7 @@ export function DiffTable({ layer, file, hunks, section, changed = NONE_CHANGED 
 
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
-  // A text selection across lines of one hunk offers a note on those lines.
+  // A text selection across lines of one hunk offers a comment on those lines.
   const offer = useRef(() => {});
   offer.current = () => {
     const found = wrap.current ? rangeFromSelection(wrap.current) : null;
@@ -327,6 +331,7 @@ export function DiffTable({ layer, file, hunks, section, changed = NONE_CHANGED 
         onMouseLeave={onMouseLeave}
         onClick={onClick}
       >
+        {firstCard && fileThreads.map(view => <GithubThreadBlock key={view.root.id} view={view} className="border-b font-sans" />)}
         {elsewhere.length > 0 && (
           <p className="border-b bg-card px-3 py-1.5 font-sans text-xs text-muted-foreground">
             Your checkout also changes {elsewhere.length === 1 ? "line" : "lines"} {elsewhere.join(", ")} of this file, outside what the
@@ -406,7 +411,7 @@ export function DiffTable({ layer, file, hunks, section, changed = NONE_CHANGED 
             style={{ top: pick.top, left: pick.left }}
             className="absolute z-10 cursor-pointer whitespace-nowrap rounded-md border bg-popover px-2 py-1 font-sans text-popover-foreground text-xs shadow-md pointer-coarse:mt-5 pointer-coarse:min-h-11 hover:text-primary"
           >
-            Note on lines {pick.anchor.line} to {pick.anchor.endLine ?? pick.anchor.line}
+            Comment on lines {pick.anchor.line} to {pick.anchor.endLine ?? pick.anchor.line}
           </button>
         )}
         {usage && <UsagesPopover layer={layer.id} target={usage} onClose={() => setUsage(null)} />}

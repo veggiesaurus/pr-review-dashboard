@@ -1,8 +1,19 @@
 import { z } from "zod";
 
-import { NOTE_INTENTS, type NoteIntent } from "./intents";
-import { DISMISS_REASONS, type DismissReason, REVIEW_EFFORTS, type ReviewEffort, SEVERITIES, type Severity } from "./reviews";
-import { TABS, type Tab } from "./tabs";
+import {
+  type Checked,
+  DISMISS_REASONS,
+  type DismissReason,
+  DOWN_TAGS,
+  type DownTag,
+  type Rating,
+  REVIEW_EFFORTS,
+  REVIEWERS,
+  type ReviewEffort,
+  type Reviewer,
+  SEVERITIES,
+  type Severity,
+} from "./reviews";
 import { TRIED, type Tried } from "./tries";
 
 const layer = z.number().int().min(0).max(999_999_999);
@@ -98,25 +109,25 @@ export const questionSchema = z.object({
   question: z.string().trim().min(1).max(300),
   options: z.array(z.string().trim().min(1).max(200)).min(2).max(6),
   multiple: z.boolean().optional(),
-  // Only the owner may answer it: an approval Claude needs before acting on a guest's request.
-  owner: z.boolean().optional(),
 });
 export type Question = z.infer<typeof questionSchema>;
 
 export type Message = {
   id: string;
   from: "user" | "claude";
-  // On a user's message: who sent it, set by the server. Left out means the owner, as on messages from before guests.
-  author?: Author;
-  // On a follow-up: the owner answering an owner-only question.
-  answer?: boolean;
-  // A note is held as a draft until the batch is sent; chat goes at once.
+  // On a review Gemini was asked for, alone or with Claude, its findings and its answer; without it the reviewer is
+  // Claude. A finding of a review by both says which of them found it.
+  by?: Reviewer;
+  // On a user's message: their GitHub account, set by the server when gh could read it.
+  author?: Person;
+  // What the user says goes to Claude at once. A note was held as a draft and sent in a batch, and a post was left
+  // for other people on a shared review; both were taken out, and what was sent of them still shows as a thread.
   kind: "chat" | "note" | "post";
   text: string;
   // A reply and a follow-up carry their thread's anchor.
   anchor: ResolvedAnchor;
   replyTo?: string;
-  status: "draft" | "sent" | "delivered";
+  status: "sent" | "delivered";
   // Kept on a thread's first message.
   state: NoteState;
   resolved: boolean;
@@ -124,8 +135,6 @@ export type Message = {
   archived?: boolean;
   // On a thread's first message: the id of the last message in it the user has had on screen.
   seen?: string;
-  // The same for each guest, by their id; the server shows each reader only their own, as seen.
-  seenBy?: Record<string, string>;
   // On a thread's first message: the steps Claude took and notes on what became of it, in the order they happened.
   events?: ThreadEvent[];
   // On a message from Claude: questions it wants answered before it goes on.
@@ -136,6 +145,17 @@ export type Message = {
     // On the request: the effort, and every hunk's signature at the time.
     effort?: ReviewEffort;
     sigs?: string[];
+    // On a request for the whole stack: its layers, bottom first. Each finding is on the layer whose line it is about.
+    stack?: number[];
+    // On a request: it ran the security-review skill rather than code-review.
+    security?: boolean;
+    // On a request: the server runs it in the background, so the session is never sent it.
+    background?: boolean;
+    // On one of those: the server that took it, by its process, and the message that answered it.
+    pid?: number;
+    answer?: string;
+    // It couldn't run, or was cancelled. The request's state can't say so for long: a follow-up opens it again.
+    failed?: boolean;
     // On a finding: what Claude says of it, and the change it proposes.
     severity?: Severity;
     recommended?: boolean;
@@ -144,27 +164,27 @@ export type Message = {
     seen?: string;
     missed?: boolean;
     dismissed?: DismissReason;
+    // On a finding of a review the server ran: what the check after it made of it.
+    checked?: Checked;
+    // On a finding: how useful the user found it, and why in a line.
+    rating?: Rating;
+    ratingTag?: DownTag;
+    ratingWhy?: string;
   };
-  // On a note, when the user said what it asks for.
-  intent?: NoteIntent;
+  // On the user's ask for REVIEW.md changes: the repo they are for.
+  suggest?: { repo: string };
   // Screenshots the user or Claude attached, by id under GET /api/attachments/<id>.
   images?: string[];
-  // On Claude's answer to a step it tried by hand: how it went, and the head it was tried at.
+  // On the owner's request for one of Claude Code's built-in skills on a PR (Simplify, Run): which, and the head then.
+  action?: { skill: SkillAction; head: string };
+  // On Claude's answer to a step it tried by hand, or to Run: how it went, and the head it was tried at.
   tried?: { outcome: Tried; head: string };
   // On Claude's answer that a thread is dealt with: where the change is, and what it ran to check it.
   fix?: Fix;
   checks?: Check[];
   // On a thread a person started about the change: the head it was last looked at against.
   head?: string;
-  // Ids of the people the text mentions.
-  mentions?: number[];
-  // Which send took this note, from 1, and when.
-  batch?: number;
-  sentAt?: string;
-  // Put on the pull request as a review comment; pending until submitted on GitHub.
-  posted?: { at: string; pending: boolean; url: string | null };
   at: string;
-  edited?: string;
 };
 
 // A screenshot kept on the server: its content's sha256 and its type.
@@ -172,24 +192,62 @@ export const IMAGE_TYPES = { png: "image/png", jpg: "image/jpeg", webp: "image/w
 export const IMAGE_ID = new RegExp(`^[0-9a-f]{64}\\.(?:${Object.keys(IMAGE_TYPES).join("|")})$`);
 
 export const newMessageSchema = z.object({
-  kind: z.enum(["chat", "note", "post"]),
+  // Only chat: notes and posts were taken out, and a page from before them is told so rather than sending at once.
+  kind: z.literal("chat").optional(),
   // The editor stops at 4,000 characters; its markdown escapes can make the stored text longer.
   text: z.string().trim().min(1).max(8000),
   // Left out means general; ignored on a follow-up, which takes its thread's.
   anchor: anchorSchema.optional(),
   replyTo: messageId.optional(),
-  // Kept on a note only.
-  intent: z.enum(NOTE_INTENTS).optional(),
   images: z.array(z.string().regex(IMAGE_ID)).max(6).optional(),
-  // On a follow-up: it answers Claude's questions. Only the owner's may answer an owner-only one.
-  answer: z.boolean().optional(),
 });
 
-export const editSchema = z.object({ text: z.string().trim().min(1).max(8000) });
 // reason says why a review finding is being put away.
 export const archiveSchema = z.object({ archived: z.boolean(), reason: z.enum(DISMISS_REASONS).optional() });
-export const reviewRequestSchema = z.object({ layer, effort: z.enum(REVIEW_EFFORTS) });
+// One PR by its layer, or with stack the whole stack in one run; by says who reviews, Claude when left out.
+const by = z.enum(REVIEWERS).optional();
+export const reviewRequestSchema = z.union([
+  z.object({ layer, effort: z.enum(REVIEW_EFFORTS), by }),
+  z.object({ stack: z.literal(true), effort: z.enum(REVIEW_EFFORTS), by }),
+  // The security-review skill has no effort, and on a stack covers every layer.
+  z.object({ security: z.literal(true) }),
+]);
+export type ReviewRequest = z.infer<typeof reviewRequestSchema>;
+// Fix recommended on a review of the whole stack fixes one layer's findings at a time.
+export const fixRequestSchema = z.object({ layer: layer.optional() });
 export const triesRequestSchema = z.object({ layer });
+// The user votes a finding up, or down with a tag for why and maybe a line, or takes the vote back with null.
+export const ratingSchema = z.union([
+  z.object({ vote: z.literal("up") }),
+  z.object({ vote: z.literal("down"), tag: z.enum(DOWN_TAGS), why: z.string().trim().max(200).optional() }),
+  z.object({ vote: z.null() }),
+]);
+export type RatingRequest = z.infer<typeof ratingSchema>;
+// A line the user says a review missed: a thread of the page's by id, or a GitHub review thread as the page shows it.
+export const missSchema = z.union([
+  z.object({ thread: messageId }),
+  z.object({
+    layer,
+    github: z.object({
+      id: z.string().regex(/^[A-Za-z0-9_=-]{1,100}$/),
+      path: z.string().min(1).max(500),
+      line: z.number().int().positive().nullable(),
+      text: z.string().max(4000),
+      author: z.string().max(100).nullable(),
+      url: z.string().url().max(500).nullable(),
+    }),
+  }),
+]);
+export const suggestSchema = z.object({ layer });
+// Built-in skills the ready check runs on one PR besides the reviews: simplify cleans up the checked-out branch's
+// code in the working tree, run launches the app at the PR's head and shows the change working.
+export const SKILL_ACTIONS = ["simplify", "run"] as const;
+export type SkillAction = (typeof SKILL_ACTIONS)[number];
+export const actionRequestSchema = z.object({ layer, skill: z.enum(SKILL_ACTIONS) });
+export const ACTION_TEXT: Record<SkillAction, string> = {
+  simplify: "Simplify this pull request.",
+  run: "Run the app and show this pull request working.",
+};
 // What the code-review skill reports for each finding, plus whether Claude says to act on it.
 export const findingsSchema = z.object({
   findings: z
@@ -197,6 +255,8 @@ export const findingsSchema = z.object({
       z.object({
         file: z.string().trim().min(1).max(500),
         line: z.union([z.number(), z.string()]).nullish(),
+        // On a review of the whole stack: the PR number of the layer the line is in.
+        layer: z.union([z.number(), z.string()]).nullish(),
         summary: z.string().trim().min(1).max(2000),
         failure_scenario: z.string().trim().max(4000).nullish(),
         severity: z.enum(SEVERITIES).optional(),
@@ -208,6 +268,61 @@ export const findingsSchema = z.object({
     .max(40),
 });
 export type Finding = z.infer<typeof findingsSchema>["findings"][number];
+
+// What a review the server runs answers with, as the JSON schema both command lines hold their model to. It has no
+// limits, which the models don't keep to; fitReport cuts what comes back to findingsSchema's.
+export const reviewReportSchema = z.object({
+  summary: z.string().describe("Two to four sentences for the author: which findings to act on and why, or that there are none."),
+  findings: z.array(
+    z.object({
+      file: z.string().describe("Path from the repository's root"),
+      line: z.number().int().optional().describe("Line number in the new version of the file"),
+      code: z.string().optional().describe("The text of that line, copied exactly, which places the finding if the number is off"),
+      layer: z.number().int().optional().describe("On a stack: the number of the pull request whose diff has the line"),
+      summary: z.string().describe("The bug, in one sentence"),
+      failure_scenario: z.string().describe("The input or state that triggers it, and what goes wrong"),
+      severity: z.enum(SEVERITIES),
+      recommended: z.boolean().describe("Whether the author should act on it"),
+      patch: z.string().optional().describe("A few lines of unified diff, only when the fix is that small"),
+    }),
+  ),
+});
+export type ReviewReport = NonNullable<ReturnType<typeof fitReport>>;
+
+// A model writes null for what it leaves out, and a finding short of a field or two still says something.
+const loose = z.object({ summary: z.string().catch(""), findings: z.array(z.unknown()) });
+const looseFinding = z.preprocess(
+  raw => (raw && typeof raw === "object" ? Object.fromEntries(Object.entries(raw).filter(([, value]) => value !== null)) : raw),
+  reviewReportSchema.shape.findings.element.extend({
+    failure_scenario: z.string().default(""),
+    severity: z.enum(SEVERITIES).optional().catch(undefined),
+    recommended: z.boolean().default(false),
+  }),
+);
+
+// The code-review skill can start a finding with what kind it is, as in "[review-md] …", for programs that sort by it.
+const CATEGORY = /^\[[a-z]+(?:-[a-z]+)*\]\s+/;
+
+// Null when it isn't a report at all; a finding that can't be read is left out and the rest are kept.
+export function fitReport(raw: unknown) {
+  const report = loose.safeParse(raw).data;
+  if (!report) {
+    return null;
+  }
+  const findings = report.findings
+    .flatMap(f => looseFinding.safeParse(f).data ?? [])
+    .filter(f => f.file.trim() && f.summary.trim())
+    .slice(0, 40)
+    .map(f => ({
+      ...f,
+      file: f.file.trim().slice(0, 500),
+      summary: f.summary.trim().replace(CATEGORY, "").slice(0, 2000),
+      failure_scenario: f.failure_scenario.trim().slice(0, 4000),
+      // Half a patch is worse than none.
+      patch: f.patch && f.patch.length <= 3000 ? f.patch : undefined,
+    }));
+  return { summary: report.summary.trim().slice(0, 8000), findings };
+}
 
 // Reviewed ticks, by the page's own keys.
 export const ticksSchema = z.object({ keys: z.array(z.string().min(1).max(1000)).max(500), done: z.boolean() });
@@ -256,7 +371,7 @@ export const replySchema = z
 // What the session says it is doing, in a line. An empty line says it has stopped.
 export const activitySchema = z.object({ text: z.string().max(400), replyTo: messageId.optional() });
 export const attentionSchema = z.object({ text: z.string().max(400) });
-// A skill the session can run, as its own list names it, for the owner's `/` menu.
+// A skill the session can run, as its own list names it, for the `/` menu.
 export const skillSchema = z.object({ name: z.string().regex(/^[\w.-]{1,80}(:[\w.-]{1,80})?$/), description: oneLine(200).optional() });
 export const skillsSchema = z.array(skillSchema).max(300);
 export type Skill = z.infer<typeof skillSchema>;
@@ -266,71 +381,16 @@ export type Activity = { text: string; thread: string | null; at: string };
 export type Attention = { text: string; at: string };
 export type SessionInfo = { listening: boolean; activity: Activity | null; attention: Attention | null };
 
-// A GitHub user: the owner, read with gh at start, or a guest who signed in.
-// A guest who only typed a name has an empty login and avatar, and a negative id.
+// The user's GitHub account, read with gh at start.
 export type Person = { id: number; login: string; name: string | null; avatar: string };
-export type Role = "owner" | "guest";
-export type Author = Person & { role: Role };
-// Someone else's reviewed ticks. person is null for an owner gh couldn't name, or a guest who has since left.
-export type PersonTicks = { role: Role; person: Person | null; keys: string[] };
-// sharing: whether the share link works right now.
-export type Me = { role: Role; person: Person | null; sharing: boolean };
-// Where a guest's sign-in stands. code is what the owner sees beside them, to check it is really them.
-export type SignInStatus =
-  | { state: "pending"; userCode: string; verificationUri: string; expiresAt: string }
-  | { state: "waiting"; person: Person; code: string }
-  | { state: "done"; person: Person }
-  | { state: "failed"; reason: "expired" | "denied" | "not-collaborator" | "turned-away" | "error" };
-// A guest who waits for the owner. id is a public handle, never the guest's sign-in id.
-export type WaitingGuest = {
-  id: string;
-  person: Person;
-  code: string;
-  country: string | null;
-  browser: string | null;
-  alreadyIn: boolean;
-  at: string;
-};
-export const guestAnswerSchema = z.object({ allow: z.boolean() });
-// Guests sign in with GitHub when the owner set up an OAuth app, else they type a name.
-export type SignInWith = "github" | "name";
-// No brackets or line breaks, so a name can't pass for "(owner)" or a frame line in what the session reads.
-export const signInNameSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .regex(/^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .'’-]{0,39}$/u),
-});
-// unpushed: some layer's head isn't on GitHub, so guests would read code that is only on this machine.
-// blocked: why sharing can't start, from the checks that don't ask GitHub, or null.
-// waiting: guests the owner hasn't answered, oldest first.
-export type ShareInfo = {
-  sharing: boolean;
-  link: string | null;
-  signInWith: SignInWith;
-  signedIn: Person[];
-  waiting: WaitingGuest[];
-  unpushed: boolean;
-  blocked: string | null;
-};
+// person is null when gh couldn't say who the user is.
+export type Me = { person: Person | null };
 
 export type NewMessage = z.infer<typeof newMessageSchema>;
 export type Reply = z.infer<typeof replySchema>;
 
 // What the page's socket says changed; the page refetches it.
-export type Push = { type: "review" | "messages" | "session" | "github" | "ticks" | "presence"; layer?: number };
-
-// Where a page says its reader is. section is the data-section index on the Guide tab, else null.
-export const whereSchema = z.object({
-  type: z.literal("where"),
-  layer: z.number().int(),
-  tab: z.enum(TABS),
-  section: z.number().int().nullable(),
-  hidden: z.boolean(),
-});
-export type Where = z.infer<typeof whereSchema>;
-// since: when hidden last changed, so the page can dim someone who has been away a while.
-export type PresenceEntry = { person: Person; role: Role; layer: number; tab: Tab; section: number | null; hidden: boolean; since: string };
+export type Push = { type: "review" | "messages" | "session" | "github" | "ticks"; layer?: number };
 
 export const permissionRequestSchema = z.object({
   tool: z.string().min(1).max(200),
@@ -342,8 +402,7 @@ export const permissionClearSchema = z.object({
   input: z.record(z.string(), z.unknown()).optional(),
 });
 export const permissionAnswerSchema = z.object({ behavior: z.enum(["allow", "deny"]) });
-// A permission prompt the session's terminal is showing, put in words for the owner's page.
+// A permission prompt the session's terminal is showing, put in words for the page.
 export type PermissionPrompt = { id: string; text: string; code: string | null; description: string | null; at: string };
-// answerable: false on the tunnel, where the owner can see prompts but not answer them.
-export type PermissionsInfo = { prompts: PermissionPrompt[]; answerable: boolean };
+export type PermissionsInfo = { prompts: PermissionPrompt[] };
 export type PermissionState = "waiting" | "allow" | "deny" | "dropped";

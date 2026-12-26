@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.storybook.tsbuildinfo",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "types": ["vite/client", "msw-storybook-addon/csf3"],
+    "jsx": "react-jsx",
+    "resolveJsonModule": true
+  },
+  "include": [".storybook/main.ts", ".storybook/api.ts", ".storybook/preview.tsx", "src/**/*.stories.tsx"]
+}

@@ -1,0 +1,46 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Message, RatingRequest } from "shared/messages";
+import { type FeedbackResponse, type Miss, wasReviewed } from "shared/reviews";
+
+import { api } from "src/queries/api";
+import { useMessages } from "src/queries/messages.query";
+
+const KEY = ["feedback"];
+
+// How this review's repos' findings were rated and what their reviews missed.
+export const useFeedback = () => useQuery({ queryKey: KEY, queryFn: () => api.get("feedback").json<FeedbackResponse>() }).data;
+
+// The miss marked on a thread, by the page's id or GitHub's.
+export function useMiss(source: string): Miss | undefined {
+  return useFeedback()?.misses.find(miss => miss.source === source);
+}
+
+function useFeedbackMutation<Input, Output>(mutationFn: (input: Input) => Promise<Output>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSuccess: () =>
+      Promise.all([queryClient.invalidateQueries({ queryKey: KEY }), queryClient.invalidateQueries({ queryKey: ["messages"] })]),
+  });
+}
+
+export const useRateFinding = () =>
+  useFeedbackMutation(({ id, ...body }: { id: string } & RatingRequest) =>
+    api.post(`findings/${id}/rating`, { json: body }).json<Message>(),
+  );
+
+export type MissRequest =
+  | { thread: string }
+  | { layer: number; github: { id: string; path: string; line: number | null; text: string; author: string | null; url: string | null } };
+
+export const useMarkMiss = () => useFeedbackMutation((request: MissRequest) => api.post("misses", { json: request }).json<Miss>());
+
+export const useUnmarkMiss = () => useFeedbackMutation((source: string) => api.delete(`misses/${encodeURIComponent(source)}`).json());
+
+export const useSuggestReviewMd = () =>
+  useFeedbackMutation((layer: number) => api.post("feedback/suggest", { json: { layer } }).json<Message>());
+
+export function useReviewed(layer: number | undefined) {
+  const messages = useMessages().data;
+  return messages !== undefined && layer !== undefined && wasReviewed(messages, layer);
+}

@@ -235,7 +235,7 @@ export const GapBody = memo(function GapBody({ gap, hunk, prev, marks, composer,
   const bar = (
     <FullRow className="flex min-h-6 items-center gap-x-3 bg-muted px-2.5 py-0.5 text-xs text-muted-foreground">
       {what}
-      {hunk?.header && <span className="min-w-0 truncate font-mono opacity-80">{hunk.header}</span>}
+      {hunk?.header && <span className="min-w-0 truncate font-mono">{hunk.header}</span>}
       {hunk && (
         <span className="ml-auto flex shrink-0 items-center gap-3">
           <DiagramLinks layer={layer} hunk={hunk.id} />

@@ -1,29 +1,63 @@
 import type { Database } from "bun:sqlite";
 
 import {
+  ACTION_TEXT,
   type Activity,
   type AnchorKind,
   type Attention,
-  type Author,
   type Finding,
   type Message,
   type NewMessage,
   type NoteState,
+  type Person,
   type Push,
+  type RatingRequest,
   type Reply,
   type SessionInfo,
+  type SkillAction,
   settled,
   type ThreadEvent,
 } from "../shared/messages";
-import { noteOrder } from "../shared/order";
-import { DISMISS_TEXT, type DismissReason, fixable, type ReviewEffort } from "../shared/reviews";
+import type { Layer } from "../shared/payload";
+import {
+  alike,
+  covers,
+  DISMISS_TEXT,
+  type DismissReason,
+  DOWN_TAG,
+  type FeedbackResponse,
+  fixable,
+  type Miss,
+  RATINGS,
+  type Rating,
+  REVIEW_LIMIT_MS,
+  type RepoFeedback,
+  type ReviewEffort,
+  type Reviewer,
+  ratingOf,
+  reviewerName,
+  wasReviewed,
+} from "../shared/reviews";
 import { prKey, TICK_PREFIX } from "../shared/ticks";
 import { awaitsTry, TRY_TEXT } from "../shared/tries";
-import { leftOpen, openNote } from "../shared/turn";
-import { findingAnchor, reanchor, resolveAnchor } from "./anchors";
+import { leftOpen } from "../shared/turn";
+import { findingAnchor, quotedLine, reanchor, resolveAnchor } from "./anchors";
+import type { Judged } from "./check";
 import { openDb } from "./db";
-import { chatFrame, fixFrames, fixNotesFrames, notesFrames, recheckFrames, recheckThreadFrames, reviewFrame, tryFrames } from "./format";
-import { Presence } from "./presence";
+import {
+  branchRule,
+  chatFrame,
+  fixFrames,
+  recheckFrames,
+  recheckThreadFrames,
+  reviewFrame,
+  runFrame,
+  securityReviewFrame,
+  simplifyFrame,
+  stackReviewFrame,
+  suggestFrames,
+  tryFrames,
+} from "./format";
 import type { Review } from "./review";
 
 // A frame for the session and the messages it carries; n is its row, kept until the session is heard from.
@@ -33,10 +67,6 @@ const STATE_NOTES: Partial<Record<NoteState, string>> = { done: "Marked done", d
 
 // What a thread has to be about for a new head to be able to deal with it: something in the change itself.
 const ON_THE_CHANGE: AnchorKind[] = ["line", "hunk", "file", "section", "tell", "annotation", "claim"];
-
-// A draft is its author's alone. No author is the owner, who sent every message before there were guests.
-const whose = (author?: Author | null) => (author?.role === "guest" ? author.id : "owner");
-const draftOf = (message: Message, author: Author | null) => message.status === "draft" && whose(message.author) === whose(author);
 
 // The review as the session's frames name it, as the skill's page does.
 function scopeOf(review: Review) {
@@ -68,9 +98,25 @@ export type StoreOptions = {
   wakeMs?: number;
 };
 
+// Who does a review the user asks for, and whether the server runs it rather than the session.
+export type ReviewRunner = { by?: Reviewer; background?: boolean };
+
+const BACKGROUND = { background: true, pid: process.pid };
+
+// One the server ran that failed, or was cancelled, read nothing.
+const cameToNothing = ({ review }: Message) => review?.failed === true;
+
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export class Store {
   messages: Message[] = [];
-  readonly presence = new Presence();
 
   private pending: Pending[] = [];
   // Written to a session that hasn't been heard from since: they go again if it leaves without a word.
@@ -229,42 +275,22 @@ export class Store {
     return this.messages.find(m => m.id === id);
   }
 
-  // What one person's page shows: everything sent, and their own drafts.
-  messagesFor(author: Author | null): Message[] {
-    return this.messages.filter(m => m.status !== "draft" || draftOf(m, author)).map(m => this.viewFor(m, author));
-  }
-
-  // A thread's seen mark is the reader's own; other people's marks stay off the wire.
-  viewFor(message: Message, author: Author | null): Message {
-    const { seenBy, ...rest } = message;
-    return author?.role === "guest" ? { ...rest, seen: seenBy?.[author.id] } : rest;
-  }
-
-  addUserMessage(input: NewMessage, author: Author | null, mentions: number[] = []): Message | null | "owner-only" {
+  addUserMessage(input: NewMessage, author: Person | null): Message | null {
     const parent = input.replyTo ? this.root(input.replyTo) : undefined;
-    if (parent === null || parent?.status === "draft") {
+    if (parent === null) {
       return null;
     }
     const anchor = parent ? parent.anchor : resolveAnchor(this.review, input.anchor ?? { kind: "general" });
     if (anchor === null) {
       return null;
     }
-    const guest = author?.role === "guest";
-    // The question standing on the thread is the last one Claude asked, whatever it said after.
-    const asked = parent && this.messages.findLast(m => (m.id === parent.id || m.replyTo === parent.id) && m.from === "claude" && m.ask);
-    const ownerAnswer = Boolean(input.answer && asked?.ask?.some(question => question.owner));
-    if (ownerAnswer && guest) {
-      return "owner-only";
-    }
-    const kind = parent ? (input.kind === "post" ? "post" : "chat") : input.kind;
-    // A follow-up goes at once, and reopens a thread the session had settled; a post is for people only.
-    const reopened = parent !== undefined && kind !== "post" && settled(parent.state);
+    // A follow-up goes at once, and reopens a thread the session had settled.
+    const reopened = parent !== undefined && settled(parent.state);
     if (parent && reopened) {
       this.setState(parent, "open");
       this.log(parent, "note", "Reopened by a follow-up");
     }
-    // Archiving and dismissing are the owner's, so a guest's follow-up leaves them as they are.
-    if (parent && !guest && kind !== "post") {
+    if (parent) {
       parent.archived = undefined;
       if (parent.review?.dismissed) {
         parent.review = { ...parent.review, dismissed: undefined };
@@ -275,38 +301,42 @@ export class Store {
       {
         from: "user",
         ...(author && { author }),
-        ...(ownerAnswer && { answer: true }),
-        kind,
+        kind: "chat",
         text: input.text,
         anchor,
         replyTo: parent?.id,
-        status: kind === "note" ? "draft" : "sent",
+        status: "sent",
         state: "open",
         resolved: false,
-        ...(kind === "note" && input.intent && { intent: input.intent }),
         ...(input.images?.length && { images: input.images }),
-        ...(mentions.length && { mentions }),
         ...(head && { head }),
         at: new Date().toISOString(),
       },
       parent,
     );
-    if (kind === "chat") {
-      const thread = parent ? this.messages.filter(m => m.id === parent.id || m.replyTo === parent.id) : [];
-      const told = thread.findLastIndex(m => m !== message && (m.from === "claude" || m.kind !== "post"));
-      const posts = thread.slice(told + 1).filter(m => m.kind === "post" && m.from === "user");
-      this.deliver(
-        [chatFrame(message, scopeOf(this.review), reopened, this.findingOf(message), this.options.attachments, posts)],
-        [message.id],
-      );
-    }
+    this.deliver(
+      [
+        chatFrame(
+          message,
+          scopeOf(this.review),
+          reopened,
+          this.findingOf(message),
+          this.options.attachments,
+          this.branchRuleFor([this.findingOf(message)]),
+          this.ranFor(message),
+          this.askedBefore(message),
+        ),
+      ],
+      [message.id],
+    );
     this.notify("messages");
     return message;
   }
 
-  // The user asks Claude to review one PR. The request is a chat thread, so the wait and Claude's recommendation
-  // show as any other thread does; the findings come back as threads of their own.
-  requestReview(layerId: number, effort: ReviewEffort): Message | null {
+  // The user asks for a review of one PR. The request is a chat thread, so the wait and the reviewer's recommendation
+  // show as any other thread does; the findings come back as threads of their own. In the background the server runs
+  // it itself (reviewers.ts) and the session never hears of it.
+  requestReview(layerId: number, effort: ReviewEffort, run: ReviewRunner = {}): Message | null {
     const anchor = resolveAnchor(this.review, { kind: "general", layer: layerId });
     if (!anchor) {
       return null;
@@ -318,10 +348,85 @@ export class Store {
       kind: "chat",
       text: `Review this pull request, at ${effort} effort.`,
       anchor,
+      ...(run.by && run.by !== "claude" && { by: run.by }),
+      status: run.background ? "delivered" : "sent",
+      state: run.background ? "working" : "open",
+      resolved: false,
+      review: { n: (last?.n ?? 0) + 1, effort, sigs, ...(run.background && BACKGROUND) },
+      at: new Date().toISOString(),
+    });
+    if (!run.background) {
+      this.deliver([this.reviewFrameFor(message)], [message.id]);
+    }
+    this.notify("messages");
+    return message;
+  }
+
+  // The user asks for a review of the whole stack in one run. The request is about no layer in particular; each finding
+  // goes on the layer whose line it is about.
+  requestStackReview(effort: ReviewEffort, run: ReviewRunner = {}): Message | null {
+    const { stack, layers } = this.review.response;
+    const anchor = resolveAnchor(this.review, { kind: "general" });
+    if (!stack || layers.length < 2 || !anchor) {
+      return null;
+    }
+    const last = this.db.query<{ n: number | null }, []>("select max(review) as n from messages").get();
+    const sigs = layers.flatMap(layer => layer.files.flatMap(file => file.hunks.map(hunk => hunk.sig)));
+    const message = this.insert({
+      from: "user",
+      kind: "chat",
+      text: `Review the whole stack, at ${effort} effort.`,
+      anchor,
+      ...(run.by && run.by !== "claude" && { by: run.by }),
+      status: run.background ? "delivered" : "sent",
+      state: run.background ? "working" : "open",
+      resolved: false,
+      review: {
+        n: (last?.n ?? 0) + 1,
+        effort,
+        sigs,
+        stack: layers.map(layer => layer.id),
+        ...(run.background && BACKGROUND),
+      },
+      at: new Date().toISOString(),
+    });
+    if (!run.background) {
+      this.deliver([this.reviewFrameFor(message)], [message.id]);
+    }
+    this.notify("messages");
+    return message;
+  }
+
+  // On a stack, which branch each finding's fix belongs on; nothing for a single PR.
+  private branchRuleFor(findings: (Message | undefined)[]) {
+    if (!this.review.response.stack) {
+      return undefined;
+    }
+    const ids = new Set(findings.flatMap(finding => (finding ? [this.layerOf(finding.anchor)?.id] : [])));
+    const layers = this.review.response.layers.filter(layer => ids.has(layer.id)).map(layer => layer.meta);
+    return layers.length ? branchRule(layers, this.options.repo) : undefined;
+  }
+
+  // The user asks for the security-review skill. It reviews the checked-out branch against the default branch, so
+  // on a stack one run covers every layer; each finding goes on the layer whose line it is about.
+  requestSecurityReview(): Message | null {
+    const { stack, layers } = this.review.response;
+    const top = layers.at(-1);
+    const anchor = resolveAnchor(this.review, stack ? { kind: "general" } : { kind: "general", layer: top?.id });
+    if (!top || !anchor) {
+      return null;
+    }
+    const last = this.db.query<{ n: number | null }, []>("select max(review) as n from messages").get();
+    const sigs = layers.flatMap(layer => layer.files.flatMap(file => file.hunks.map(hunk => hunk.sig)));
+    const message = this.insert({
+      from: "user",
+      kind: "chat",
+      text: stack ? "Security review of the whole stack." : "Security review of this pull request.",
+      anchor,
       status: "sent",
       state: "open",
       resolved: false,
-      review: { n: (last?.n ?? 0) + 1, effort, sigs },
+      review: { n: (last?.n ?? 0) + 1, sigs, security: true, ...(stack && { stack: layers.map(layer => layer.id) }) },
       at: new Date().toISOString(),
     });
     this.deliver([this.reviewFrameFor(message)], [message.id]);
@@ -329,53 +434,372 @@ export class Store {
     return message;
   }
 
+  // The owner asks for one of the built-in skills on one PR: simplify, which cleans up its code in the working tree,
+  // or run, which shows it working at its head. Each is a thread on the PR that Claude answers.
+  requestAction(layerId: number, skill: SkillAction): Message | null {
+    const layer = this.review.layer(layerId);
+    const anchor = resolveAnchor(this.review, { kind: "general", layer: layerId });
+    if (!layer || !anchor) {
+      return null;
+    }
+    const message = this.insert({
+      from: "user",
+      kind: "chat",
+      text: ACTION_TEXT[skill],
+      anchor,
+      status: "sent",
+      state: "open",
+      resolved: false,
+      action: { skill, head: layer.meta.headSha },
+      at: new Date().toISOString(),
+    });
+    const frame = skill === "simplify" ? simplifyFrame : runFrame;
+    this.deliver([frame(message, scopeOf(this.review), layer.meta, this.options.repo)], [message.id]);
+    this.notify("messages");
+    return message;
+  }
+
+  // The layers a review request covers, bottom first, and what earlier reviews leave for it. A reviewer is only told
+  // what was left open from its own: what two find on their own is worth more for it. The two together are told all of it.
+  briefFor(request: Message) {
+    const { layers } = this.review.response;
+    const covered = new Set(request.review?.stack ?? [this.layerOf(request.anchor)?.id ?? -1]);
+    const mine = layers.filter(layer => covered.has(layer.id));
+    return {
+      layers: mine,
+      dismissed: mine[0] ? this.dismissedIn(mine[0].meta.repo) : [],
+      open: this.openFindings().filter(
+        m =>
+          m.review?.n !== request.review?.n && alike(m.by, request.by) && covered.has(this.layerOf(m.anchor)?.id ?? -1) && !this.leftOut(m),
+      ),
+    };
+  }
+
+  // What a review the server ran came back with: its findings, then its word on them as the answer to the request.
+  // layers are the ones it read, as they were then. A rebuild since is made up for: the findings are found again by the
+  // code they quote, and go to the session to be checked at the new head, as any open finding did at the rebuild.
+  finishReview(request: Message, { summary, findings }: { summary: string; findings: Judged[] }, layers: Layer[]) {
+    const read = new Map(layers.map(layer => [layer.id, layer.meta.headSha]));
+    const moved = layers.some(layer => this.review.layer(layer.id)?.meta.headSha !== layer.meta.headSha);
+    const placed = findings.map(({ code, line, ...finding }) => {
+      const layer = this.layerForFinding([...read.keys()], finding, line);
+      const quoted = code && line ? quotedLine(this.review, layer, finding.file, code, line) : undefined;
+      return { ...finding, layer, line: quoted ?? (moved || layer !== layers.at(-1)?.id ? undefined : line) };
+    });
+    const threads = this.addFindings(request.review?.n ?? 0, placed) ?? [];
+    for (const { anchor, review } of threads) {
+      if (review) {
+        review.seen = read.get(this.layerOf(anchor)?.id ?? -1);
+      }
+    }
+    const gone = findings.length - threads.length;
+    const lost =
+      gone > 0 ? `${gone} more can't be shown: the pull request ${gone === 1 ? "it is" : "they are"} on has left this review.` : "";
+    const word = summary || (findings.length ? "The findings are below." : "Nothing to report.");
+    this.answerReview(request, "answered", [word, lost].filter(Boolean).join("\n\n"));
+    if (moved) {
+      this.recheck();
+    }
+  }
+
+  // The server can't run this one after all, so the session is asked, as it is for a review it was always going to do.
+  handOver(request: Message) {
+    delete request.review?.background;
+    delete request.review?.pid;
+    request.status = "sent";
+    this.setState(request, "open");
+    this.deliver([this.reviewFrameFor(request)], [request.id]);
+    this.notify("messages");
+  }
+
+  // A review the server ran that came to nothing, with why.
+  failReview(request: Message, why: string) {
+    request.review = { n: 0, ...request.review, failed: true };
+    this.answerReview(request, "declined", why);
+  }
+
+  private answerReview(request: Message, state: "answered" | "declined", text: string) {
+    this.setState(request, state);
+    const answer = this.insert(
+      {
+        from: "claude",
+        ...(request.by && { by: request.by }),
+        kind: "chat",
+        text,
+        anchor: request.anchor,
+        replyTo: request.id,
+        status: "delivered",
+        state: "open",
+        resolved: false,
+        at: new Date().toISOString(),
+      },
+      request,
+    );
+    request.review = { n: 0, ...request.review, answer: answer.id };
+    this.notify("messages");
+  }
+
   private layerOf(anchor: Message["anchor"]) {
     return "layer" in anchor && anchor.layer !== undefined ? this.review.layer(anchor.layer) : undefined;
   }
 
   private reviewFrameFor(request: Message) {
+    const { stack } = this.review.response;
+    if (request.review?.security) {
+      const covered = new Set(request.review.stack ?? [this.layerOf(request.anchor)?.id ?? -1]);
+      const layers = this.review.response.layers.filter(layer => covered.has(layer.id));
+      const before = {
+        dismissed: layers[0] ? this.dismissedIn(layers[0].meta.repo) : [],
+        open: this.openFindings().filter(
+          m => m.review?.n !== request.review?.n && covered.has(this.layerOf(m.anchor)?.id ?? -1) && !this.leftOut(m),
+        ),
+      };
+      return securityReviewFrame(
+        request,
+        scopeOf(this.review),
+        layers.map(layer => layer.meta),
+        stack !== null,
+        this.options.repo,
+        before,
+      );
+    }
+    if (request.review?.stack && stack) {
+      const covered = new Set(request.review.stack);
+      const before = {
+        dismissed: this.dismissedIn(stack.repo),
+        open: this.openFindings().filter(
+          m => m.review?.n !== request.review?.n && covered.has(this.layerOf(m.anchor)?.id ?? -1) && !this.leftOut(m),
+        ),
+      };
+      const layers = this.review.response.layers.filter(layer => covered.has(layer.id)).map(layer => layer.meta);
+      return stackReviewFrame(request, scopeOf(this.review), layers, this.options.repo, before);
+    }
     const layer = this.layerOf(request.anchor);
     const target = layer?.meta.url ?? (layer?.meta.number ? `#${layer.meta.number}` : (layer?.meta.head ?? "the current branch"));
     const before = {
       dismissed: layer ? this.dismissedIn(layer.meta.repo) : [],
-      open: this.openFindings().filter(m => m.review?.n !== request.review?.n && this.layerOf(m.anchor) === layer),
+      // One rated noise or wrong is in the list above, not this one.
+      open: this.openFindings().filter(m => m.review?.n !== request.review?.n && this.layerOf(m.anchor) === layer && !this.leftOut(m)),
     };
     return reviewFrame(request, scopeOf(this.review), target, this.options.repo, before);
   }
 
-  // What the user called wrong or intended in earlier reviews of this repo, newest first, for the next review to leave out.
+  private leftOut = (finding: Message) => finding.review?.rating === "noise" || finding.review?.rating === "wrong";
+
+  // What the user called wrong or intended in earlier reviews of this repo, or rated noise or wrong, newest first, for
+  // the next review to leave out.
   private dismissedIn(repo: string) {
     return this.db
       .query<{ body: string }, [string, string, string]>(
         "select body from messages where substr(pr, 1, length(?) + 1) in (? || '#', ? || '@') " +
-          "and body ->> '$.review.dismissed' in ('false-positive', 'intentional') order by n desc limit 20",
+          "and (body ->> '$.review.dismissed' in ('false-positive', 'intentional') or body ->> '$.review.rating' in ('noise', 'wrong')) " +
+          "order by n desc limit 20",
       )
       .all(repo, repo, repo)
       .map(row => JSON.parse(row.body) as Message);
   }
 
-  // What the review found, each as a thread Claude starts on the line, the file or the PR it is about.
-  addFindings(n: number, findings: Finding[]): Message[] | null {
-    const request = this.messages.find(m => m.review?.n === n && m.from === "user" && !m.replyTo);
-    const layer = request && "layer" in request.anchor ? request.anchor.layer : undefined;
-    if (!request || layer === undefined) {
+  // Every finding of every review of this repo kept on this machine that has a rating, the user's or one what became
+  // of it gives, newest first.
+  private ratedIn(repo: string) {
+    // A finding in this review is read as it is now, which a save may not have written yet.
+    const here = new Map(this.messages.map(m => [m.id, m]));
+    return this.db
+      .query<{ n: number; body: string }, [string, string, string]>(
+        "select n, body from messages where substr(pr, 1, length(?) + 1) in (? || '#', ? || '@') " +
+          "and sender = 'claude' and reply_to is null and review is not null order by n desc",
+      )
+      .all(repo, repo, repo)
+      .map(row => here.get(`m${row.n}`) ?? { ...(JSON.parse(row.body) as Message), id: `m${row.n}` })
+      .flatMap(finding => {
+        const rated = ratingOf(finding);
+        return rated ? [{ finding, rated }] : [];
+      });
+  }
+
+  private missesWhere(where: string, ...params: string[]) {
+    return this.db
+      .query<{ body: string }, string[]>(`select body from misses where ${where} order by body ->> '$.at' desc`)
+      .all(...params)
+      .map(row => JSON.parse(row.body) as Miss);
+  }
+
+  // The repos of this review, each with how its findings were rated and how many lines its reviews missed, and the
+  // misses on this review's PRs, so the page can show which of its threads are marked.
+  feedback(): FeedbackResponse {
+    const { layers } = this.review.response;
+    const repos = [...new Set(layers.map(layer => layer.meta.repo))].map((repo): RepoFeedback => {
+      const ratings = Object.fromEntries(RATINGS.map(rating => [rating, 0])) as Record<Rating, number>;
+      for (const { rated } of this.ratedIn(repo)) {
+        ratings[rated.rating] += 1;
+      }
+      return { repo, ratings, misses: this.missesWhere("repo = ?", repo).length };
+    });
+    const prs = JSON.stringify(layers.map(layer => prKey(layer.meta)));
+    const misses = this.missesWhere("pr in (select value from json_each(?))", prs).map(miss => {
+      const layer = layers.find(l => prKey(l.meta) === miss.pr);
+      return layer ? { ...miss, layer: layer.id } : miss;
+    });
+    return { repos, misses };
+  }
+
+  // The user votes a finding up, or down with a tag for why, or takes the vote back; the thread notes it.
+  rateFinding(id: string, vote: RatingRequest) {
+    const thread = this.root(id);
+    if (thread?.from !== "claude" || !thread.review) {
       return null;
     }
-    // What earlier reviews of this PR read: a finding on a hunk they had too is one they missed.
-    const earlier = new Set(
-      this.messages.flatMap(m =>
-        m.from === "user" && m.review && m.review.n < n && this.layerOf(m.anchor)?.id === layer ? (m.review.sigs ?? []) : [],
-      ),
-    );
+    const { rating: _rating, ratingTag: _tag, ratingWhy: _why, ...rest } = thread.review;
+    if (vote.vote === "up") {
+      thread.review = { ...rest, rating: "useful" };
+      this.log(thread, "note", "Rated useful");
+    } else if (vote.vote === "down") {
+      const { tag, why } = vote;
+      thread.review = { ...rest, rating: DOWN_TAG[tag].rating, ratingTag: tag, ...(why && { ratingWhy: why }) };
+      this.log(thread, "note", `Rated ${DOWN_TAG[tag].text.toLowerCase()}${why ? `: ${why}` : ""}`);
+    } else {
+      thread.review = rest;
+      this.log(thread, "note", "Rating taken back");
+    }
+    this.notify("messages");
+    return thread;
+  }
+
+  // The user says a review missed what a thread of the page's flags on the code.
+  missThread(id: string): Miss | "not code" | "no review" | null {
+    const thread = this.root(id);
+    if (!thread || thread.from !== "user" || thread.review || thread.suggest) {
+      return null;
+    }
+    const layer = this.layerOf(thread.anchor);
+    const { anchor } = thread;
+    if (!layer || !anchor.path || !(anchor.kind === "line" || anchor.kind === "hunk" || anchor.kind === "file")) {
+      return "not code";
+    }
+    if (!wasReviewed(this.messages, layer.id)) {
+      return "no review";
+    }
+    return this.keepMiss({
+      source: thread.id,
+      repo: layer.meta.repo,
+      pr: prKey(layer.meta),
+      path: anchor.path,
+      line: anchor.kind === "line" ? anchor.line : null,
+      text: thread.text.slice(0, 2000),
+      author: thread.author?.login ?? null,
+      url: null,
+      at: new Date().toISOString(),
+    });
+  }
+
+  // The same for a review thread on GitHub, as the page shows it.
+  missGithub(
+    layerId: number,
+    github: { id: string; path: string; line: number | null; text: string; author: string | null; url: string | null },
+  ): Miss | "no review" | null {
+    const layer = this.review.layer(layerId);
+    if (!layer) {
+      return null;
+    }
+    if (!wasReviewed(this.messages, layer.id)) {
+      return "no review";
+    }
+    return this.keepMiss({
+      source: `gh:${github.id}`,
+      repo: layer.meta.repo,
+      pr: prKey(layer.meta),
+      path: github.path,
+      line: github.line,
+      text: github.text.slice(0, 2000),
+      author: github.author,
+      url: github.url,
+      at: new Date().toISOString(),
+    });
+  }
+
+  private keepMiss(miss: Miss) {
+    this.db
+      .query("insert into misses (source, repo, pr, body) values (?, ?, ?, ?) on conflict (source) do update set body = excluded.body")
+      .run(miss.source, miss.repo, miss.pr, JSON.stringify(miss));
+    this.notify("messages");
+    return miss;
+  }
+
+  unmiss(source: string) {
+    const gone = this.db.query("delete from misses where source = ?").run(source).changes > 0;
+    if (gone) {
+      this.notify("messages");
+    }
+    return gone;
+  }
+
+  // The user asks for REVIEW.md changes for the repo of one PR. The ask is a chat thread, so Claude's answer, with
+  // the pull request it opens, shows as any other thread does.
+  requestSuggestion(layerId: number): Message | "nothing" | null {
+    const anchor = resolveAnchor(this.review, { kind: "general", layer: layerId });
+    const repo = this.review.layer(layerId)?.meta.repo;
+    if (!anchor || !repo) {
+      return null;
+    }
+    if (this.ratedIn(repo).length === 0 && this.missesWhere("repo = ?", repo).length === 0) {
+      return "nothing";
+    }
+    const message = this.insert({
+      from: "user",
+      kind: "chat",
+      text: `Suggest changes to REVIEW.md for ${repo}, from how its reviews were rated and what they missed.`,
+      anchor,
+      status: "sent",
+      state: "open",
+      resolved: false,
+      suggest: { repo },
+      at: new Date().toISOString(),
+    });
+    this.deliver(this.suggestFramesFor(message, repo), [message.id]);
+    this.notify("messages");
+    return message;
+  }
+
+  private suggestFramesFor(message: Message, repo: string) {
+    return suggestFrames(message, repo, this.options.repo, this.ratedIn(repo), this.missesWhere("repo = ?", repo));
+  }
+
+  // What the review found, each as a thread Claude starts on the line, the file or the PR it is about.
+  // by and checked are for a review the server ran: who found it, when two reviewed, and what the check made of it. One
+  // it refuted is kept, archived, so the page can fold it away and the user can still bring it back.
+  addFindings(n: number, findings: (Finding & Pick<Judged, "by" | "checked">)[]): Message[] | null {
+    const request = this.messages.find(m => m.review?.n === n && m.from === "user" && !m.replyTo);
+    const covered =
+      request?.review?.stack ?? (request && "layer" in request.anchor && request.anchor.layer !== undefined ? [request.anchor.layer] : []);
+    if (!request || covered.length === 0) {
+      return null;
+    }
+    // What earlier reviews of the same kind read on each PR: a finding on a hunk they had too is one they missed.
+    const security = Boolean(request.review?.security);
+    const earlier = (layer: number) =>
+      new Set(
+        this.messages.flatMap(m =>
+          m.from === "user" &&
+          m.review &&
+          m.review.n < n &&
+          Boolean(m.review.security) === security &&
+          alike(m.by, request.by) &&
+          !cameToNothing(m) &&
+          covers(m, layer)
+            ? (m.review.sigs ?? [])
+            : [],
+        ),
+      );
     const sigOf = (anchor: Message["anchor"]) =>
       anchor.kind === "line"
         ? this.review
-            .layer(layer)
+            .layer(anchor.layer)
             ?.files.find(file => file.id === anchor.file)
             ?.hunks.find(hunk => hunk.id === anchor.hunk)?.sig
         : undefined;
     const threads = findings.flatMap(finding => {
       const line = Number.parseInt(String(finding.line ?? ""), 10);
+      const layer = this.layerForFinding(covered, finding, line > 0 ? line : undefined);
       const anchor = findingAnchor(this.review, layer, finding.file, line > 0 ? line : undefined);
       if (!anchor) {
         return [];
@@ -383,8 +807,10 @@ export class Store {
       // A finding the diff can't show on its line still says where it is.
       const where = anchor.kind === "line" ? "" : `${finding.file}${line > 0 ? `:${line}` : ""}: `;
       const sig = sigOf(anchor);
+      const by = finding.by ?? request.by;
       return this.insert({
         from: "claude",
+        ...(by && (request.by === "both" || by !== "claude") && { by }),
         kind: "chat",
         text: `${where}${finding.summary}${finding.failure_scenario ? `\n\n${finding.failure_scenario}` : ""}`,
         anchor,
@@ -397,13 +823,34 @@ export class Store {
           recommended: finding.recommended || undefined,
           patch: finding.patch?.trim() ? finding.patch : undefined,
           seen: this.layerOf(anchor)?.meta.headSha,
-          missed: (sig && earlier.has(sig)) || undefined,
+          missed: (sig && earlier(layer).has(sig)) || undefined,
+          ...(finding.checked && { checked: finding.checked }),
         },
+        ...(finding.checked?.verdict === "refuted" && { archived: true }),
         at: new Date().toISOString(),
       });
     });
     this.notify("messages");
     return threads;
+  }
+
+  // The layer a finding goes on: the one it names, when the review covered it; else, top first, one whose diff has
+  // the line, then one that changes the file; else the top layer, where it shows on the PR as a whole.
+  private layerForFinding(covered: number[], finding: Pick<Finding, "file" | "layer">, line?: number): number {
+    const named = Number.parseInt(String(finding.layer ?? "").replace(/^#/, ""), 10);
+    if (covered.includes(named)) {
+      return named;
+    }
+    const path = finding.file.replace(/^\.\//, "");
+    const files = [...covered].reverse().flatMap(id => {
+      const file = this.review.layer(id)?.files.find(f => f.path === path);
+      return file ? [{ id, file }] : [];
+    });
+    const onLine =
+      line === undefined
+        ? undefined
+        : files.find(({ file }) => file.hunks.some(hunk => hunk.lines.some(([kind, , number]) => kind !== "-" && number === line)));
+    return (onLine ?? files[0])?.id ?? covered.at(-1) ?? 0;
   }
 
   archiveReview(n: number) {
@@ -421,13 +868,14 @@ export class Store {
   }
 
   // The recommended findings of a review with no ask still waiting on them, sent to the session to fix in one go.
-  fixRecommended(n: number) {
+  fixRecommended(n: number, layer?: number) {
     if (!this.messages.some(m => m.review?.n === n && !m.replyTo)) {
       return null;
     }
     const findings = this.openFindings().filter(
       m =>
         m.review?.n === n &&
+        (layer === undefined || this.layerOf(m.anchor)?.id === layer) &&
         m.review.recommended &&
         fixable(
           m,
@@ -453,7 +901,7 @@ export class Store {
         ),
       );
       this.deliver(
-        fixFrames(findings, n, scopeOf(this.review)),
+        fixFrames(findings, n, scopeOf(this.review), this.branchRuleFor(findings)),
         asks.map(ask => ask.id),
       );
       this.notify("messages");
@@ -516,56 +964,34 @@ export class Store {
     return this.messages.filter(m => m.replyTo === root.id);
   }
 
-  // The owner asks for every note left open to be fixed, a guest's among them; they go to the session in one frame.
-  fixOpenNotes() {
-    const notes = this.messages
-      .filter(m => !m.replyTo && openNote(m, this.repliesTo(m)))
-      .sort(this.pageOrder())
-      .map(note => ({ note, last: this.repliesTo(note).findLast(m => m.from === "claude") }));
-    if (notes.length > 0) {
-      const at = new Date().toISOString();
-      const asks = notes.map(({ note }) =>
-        this.insert(
-          {
-            from: "user",
-            kind: "chat",
-            text: "Fix this.",
-            anchor: note.anchor,
-            replyTo: note.id,
-            status: "sent",
-            state: "open",
-            resolved: false,
-            at,
-          },
-          note,
-        ),
-      );
-      this.deliver(
-        fixNotesFrames(notes, scopeOf(this.review)),
-        asks.map(ask => ask.id),
-      );
-      this.notify("messages");
-    }
-    return notes.length;
-  }
-
   // The frames that ask the session for what one message of the user's wants.
   private framesFor(ask: Message) {
     if (ask.kind === "post") {
       return [];
     }
     const scope = scopeOf(this.review);
-    if (ask.batch !== undefined) {
-      return notesFrames([ask], ask.batch, scope, this.options.attachments);
+    if (ask.suggest && !ask.replyTo) {
+      return this.suggestFramesFor(ask, ask.suggest.repo);
     }
     return [
-      ask.review && !ask.replyTo ? this.reviewFrameFor(ask) : chatFrame(ask, scope, false, this.findingOf(ask), this.options.attachments),
+      ask.review && !ask.replyTo
+        ? this.reviewFrameFor(ask)
+        : chatFrame(
+            ask,
+            scope,
+            false,
+            this.findingOf(ask),
+            this.options.attachments,
+            this.branchRuleFor([this.findingOf(ask)]),
+            this.ranFor(ask),
+            this.askedBefore(ask),
+          ),
     ];
   }
 
   // A thread a session said it was working on and never settled is asked again: that session may be gone.
   private reoffer() {
-    const left = this.messages.filter(m => !m.replyTo && m.state === "working");
+    const left = this.messages.filter(m => !m.replyTo && m.state === "working" && !this.unfinished(m));
     for (const thread of left) {
       this.setState(thread, "open");
       this.log(thread, "note", "Offered again: the session working on it stopped listening");
@@ -579,73 +1005,54 @@ export class Store {
     }
   }
 
+  // A review the server took on and hasn't answered. The session may have said something on its thread meanwhile.
+  private unfinished({ from, review }: Message) {
+    return from === "user" && review?.background === true && review.answer === undefined;
+  }
+
+  // A follow-up on a review the server ran is on something the session never saw, so its frame quotes the answer.
+  private ranFor(message: Message) {
+    const request = message.replyTo ? this.find(message.replyTo) : undefined;
+    const answer = request?.review?.answer ? this.find(request.review.answer) : undefined;
+    return answer ? { by: reviewerName(answer), text: answer.text } : undefined;
+  }
+
+  // What the user answers when Claude's last word before theirs was a question: the thread's first message and that
+  // question, quoted in the frame, since the session that asked may be gone and an answer can be one word.
+  private askedBefore(message: Message) {
+    const root = message.replyTo ? this.find(message.replyTo) : undefined;
+    const said = root ? this.repliesTo(root).filter(m => m.kind !== "post") : [];
+    const question = said[said.indexOf(message) - 1];
+    return root && question?.from === "claude" && question.ask?.length ? { root, question } : undefined;
+  }
+
   // The review finding a follow-up is on, quoted in its frame.
   private findingOf(message: Message) {
     const thread = message.replyTo ? this.find(message.replyTo) : undefined;
     return thread?.from === "claude" && thread.review ? thread : undefined;
   }
 
-  editDraft(id: string, text: string, author: Author | null, mentions: number[] = []) {
-    const draft = this.messages.find(m => m.id === id && draftOf(m, author));
-    if (!draft) {
-      return null;
-    }
-    draft.text = text;
-    draft.mentions = mentions.length ? mentions : undefined;
-    draft.edited = new Date().toISOString();
-    this.notify("messages");
-    return draft;
-  }
-
   // Reviewed ticks for this review's PRs. They are kept by PR, so the same PR in another review shows them too.
-  // The owner's keys are stored bare; a guest's carry their id in front.
-  ticksFor(author: Author | null): string[] {
+  // Keys an older review kept for a guest carry the guest's id in front, so they match no scope and stay unread.
+  ticksFor(): string[] {
     const mine = this.tickScopes();
-    const prefix = this.tickPrefix(author);
     return this.db
       .query<{ key: string }, []>("select key from ticks")
       .all()
       .map(row => row.key)
-      .filter(key => key.startsWith(prefix))
-      .map(key => key.slice(prefix.length))
       .filter(key => mine.some(scope => key.startsWith(scope)));
   }
 
-  setTicks(keys: string[], done: boolean, author: Author | null) {
+  setTicks(keys: string[], done: boolean) {
     const mine = this.tickScopes();
-    const prefix = this.tickPrefix(author);
     const change = this.db.query(done ? "insert or ignore into ticks (key) values (?)" : "delete from ticks where key = ?");
     this.db.transaction(() => {
       for (const key of keys.filter(key => mine.some(scope => key.startsWith(scope)))) {
-        change.run(prefix + key);
+        change.run(key);
       }
     })();
     this.notify("ticks");
-    return this.ticksFor(author);
-  }
-
-  // Everyone else's ticks for this review's PRs, by who made them: null for the owner, else a guest's id.
-  ticksOfOthers(author: Author | null): { guest: number | null; keys: string[] }[] {
-    const mine = this.tickScopes();
-    const own = this.tickPrefix(author);
-    const by = new Map<string, string[]>();
-    for (const { key } of this.db.query<{ key: string }, []>("select key from ticks").all()) {
-      const prefix = /^g-?\d+:/.exec(key)?.[0] ?? "";
-      const bare = key.slice(prefix.length);
-      if (prefix !== own && mine.some(scope => bare.startsWith(scope))) {
-        by.set(prefix, [...(by.get(prefix) ?? []), bare]);
-      }
-    }
-    return [...by].map(([prefix, keys]) => ({ guest: prefix ? Number(prefix.slice(1, -1)) : null, keys }));
-  }
-
-  // A guest who has left is still named by what they wrote here.
-  authorOf(id: number) {
-    return this.messages.find(m => m.author?.id === id)?.author ?? null;
-  }
-
-  private tickPrefix(author: Author | null) {
-    return author?.role === "guest" ? `g${author.id}:` : "";
+    return this.ticksFor();
   }
 
   private tickScopes() {
@@ -653,24 +1060,19 @@ export class Store {
   }
 
   // The thread has been on the user's screen, so nothing in it so far is news to them.
-  markSeen(id: string, author: Author | null) {
+  markSeen(id: string) {
     const thread = this.root(id);
-    if (!thread || thread.status === "draft") {
+    if (!thread) {
       return null;
     }
-    const last = this.messages.findLast(m => m.id === thread.id || m.replyTo === thread.id)?.id;
-    if (author?.role === "guest") {
-      thread.seenBy = { ...thread.seenBy, [author.id]: last as string };
-    } else {
-      thread.seen = last;
-    }
+    thread.seen = this.messages.findLast(m => m.id === thread.id || m.replyTo === thread.id)?.id;
     this.notify("messages");
-    return this.viewFor(thread, author);
+    return thread;
   }
 
   setArchived(id: string, archived: boolean, reason?: DismissReason) {
     const thread = this.root(id);
-    if (!thread || thread.status === "draft") {
+    if (!thread) {
       return null;
     }
     thread.archived = archived || undefined;
@@ -684,33 +1086,6 @@ export class Store {
     return thread;
   }
 
-  deleteDraft(id: string, author: Author | null) {
-    const before = this.messages.length;
-    this.messages = this.messages.filter(m => !(m.id === id && draftOf(m, author)));
-    this.notify("messages");
-    return this.messages.length < before;
-  }
-
-  sendDrafts(author: Author | null) {
-    const drafts = this.messages.filter(m => draftOf(m, author)).sort(this.pageOrder());
-    if (drafts.length > 0) {
-      const last = this.db.query<{ batch: number | null }, []>("select max(body ->> '$.batch') as batch from messages").get();
-      const batch = (last?.batch ?? 0) + 1;
-      const at = new Date().toISOString();
-      for (const draft of drafts) {
-        draft.status = "sent";
-        draft.batch = batch;
-        draft.sentAt = at;
-      }
-      this.deliver(
-        notesFrames(drafts, batch, scopeOf(this.review), this.options.attachments),
-        drafts.map(d => d.id),
-      );
-      this.notify("messages");
-    }
-    return drafts.length;
-  }
-
   // Text adds Claude's message to the thread; a state (or the older resolved flag) says what it did with it.
   addReply(reply: Reply): { message: Message | null; thread: Message | null } | null {
     const parent = reply.replyTo ? this.root(reply.replyTo) : undefined;
@@ -719,7 +1094,9 @@ export class Store {
     }
     // A step that was tried is answered however it went; how it went is on the message.
     const given: NoteState | undefined = reply.state ?? (reply.tried && "answered");
-    const state = given ?? (reply.resolved === undefined ? undefined : reply.resolved ? "done" : "open");
+    const told = given ?? (reply.resolved === undefined ? undefined : reply.resolved ? "done" : "open");
+    // A question hands the thread back to the user, so one the session is working on is open again until they answer.
+    const state = reply.ask?.length && (told ?? parent?.state) === "working" ? "open" : told;
     const became = parent && state && parent.state !== state ? STATE_NOTES[state] : undefined;
     if (parent && state) {
       this.setState(parent, state);
@@ -729,7 +1106,7 @@ export class Store {
       message = this.insert(
         {
           from: "claude",
-          kind: parent?.kind === "note" ? "note" : "chat",
+          kind: "chat",
           text: reply.text,
           anchor: parent?.anchor ?? { kind: "general", label: null, detail: null, path: null, code: null, loc: null, match: null },
           replyTo: parent?.id,
@@ -756,25 +1133,6 @@ export class Store {
     }
     this.notify("messages");
     return { message, thread: parent ?? null };
-  }
-
-  markPosted(ids: string[], posted: NonNullable<Message["posted"]>, keep: boolean) {
-    for (const id of ids) {
-      const note = this.find(id);
-      if (note) {
-        note.posted = posted;
-      }
-    }
-    if (!keep) {
-      this.messages = this.messages.filter(m => !(ids.includes(m.id) && m.status === "draft"));
-    }
-    this.notify("messages");
-  }
-
-  // As the skill's page sends notes, in the order the page draws them; the page's own list and Copy notes agree.
-  private pageOrder() {
-    const order = noteOrder(this.review.response.layers);
-    return (a: Message, b: Message) => order(a.anchor, b.anchor) || Number(a.id.slice(1)) - Number(b.id.slice(1));
   }
 
   // Kept short: the last hundred are what a thread shows.
@@ -986,7 +1344,8 @@ export class Store {
         quiz.add(m.id);
       }
     }
-    this.messages = this.messages.filter(m => !quiz.has(m.id));
+    // So are notes: a draft never sent stays in the database, unread, and goes nowhere.
+    this.messages = this.messages.filter(m => !quiz.has(m.id) && (m.status as string) !== "draft");
     for (const message of this.messages) {
       this.written.set(message.id, JSON.stringify(message));
     }
@@ -1007,5 +1366,13 @@ export class Store {
       }
     }
     this.reoffer();
+    // A review the server was running went with the server that ran it, unless that is another dashboard, still up, that
+    // shares the database. A process id is used again in time, by this server too, so a live one only counts for as long
+    // as a review can run.
+    const running = ({ at, review }: Message) =>
+      review?.pid !== undefined && review.pid !== process.pid && alive(review.pid) && Date.now() - Date.parse(at) < REVIEW_LIMIT_MS;
+    for (const request of this.messages.filter(m => this.unfinished(m) && !running(m))) {
+      this.failReview(request, `The dashboard stopped before ${reviewerName(request)} finished. Ask again to run it.`);
+    }
   }
 }

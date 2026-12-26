@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { LinesTarget } from "shared/diagram";
 import type {
   AllowedRefs,
-  CiNotify,
   CommitsResponse,
   GithubLive,
   GithubRefResponse,
@@ -21,13 +20,12 @@ export const fetchGithub = (layer: number, fresh = false) =>
 export const useGithub = (layer: number, enabled: boolean) =>
   useQuery({ queryKey: ["github", layer], queryFn: () => fetchGithub(layer), enabled, staleTime: 10_000 });
 
-export const useCiNotify = () => useQuery({ queryKey: ["github", "notify"], queryFn: () => api.get("github/notify").json<CiNotify>() });
-
-export function useSetCiNotify() {
+// Marks the owner's own PR ready for review (draft false) or back to draft; the answer is the PR as GitHub has it now.
+export function useSetDraft(layer: number) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (on: boolean) => api.put("github/notify", { json: { on } }).json<CiNotify>(),
-    onSuccess: data => queryClient.setQueryData(["github", "notify"], data),
+    mutationFn: (draft: boolean) => api.post(`layers/${layer}/github/draft`, { json: { draft } }).json<GithubLive>(),
+    onSuccess: data => queryClient.setQueryData(["github", layer], data),
   });
 }
 

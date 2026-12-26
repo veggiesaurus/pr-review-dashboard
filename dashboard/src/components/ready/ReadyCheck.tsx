@@ -4,19 +4,18 @@ import type { Anchor } from "shared/messages";
 import type { Annotation, Tell } from "shared/payload";
 import { prKey, TICK_PREFIX } from "shared/ticks";
 import { AskClaude } from "src/components/chat/AskClaude";
-import { ReviewBlock, ReviewButton } from "src/components/chat/Review";
+import { ReviewBlock, ReviewButton, SecurityButton } from "src/components/chat/Review";
 import { Prose } from "src/components/links/Prose";
+import { ActionBlock, ActionButton } from "src/components/ready/Actions";
 import { TriedAnswer } from "src/components/ready/Tried";
 import { stepEvidence } from "src/components/ready/tries";
 import { Badge } from "src/components/ui/badge";
 import { Button } from "src/components/ui/button";
 import { BLOCK, BLOCK_LIST, BLOCK_TITLE, BLOCKS, Block, Summary, ToneDot } from "src/components/ui/disclosure";
-import { useMe } from "src/queries/me.query";
 import { errorText, useRequestTries } from "src/queries/messages.mutation";
 import { useMessages, useSession } from "src/queries/messages.query";
 import { useLayer } from "src/queries/review.query";
-import { useOthersTicks, useSetTicks, useTicks } from "src/queries/ticks.query";
-import { namesOf, reviewedBy, sectionTickKeys } from "src/store/ticks.store";
+import { useSetTicks, useTicks } from "src/queries/ticks.query";
 import { useViewStore } from "src/store/view.store";
 import { formatHash } from "src/utils/anchors";
 import { cn } from "src/utils/cn";
@@ -31,6 +30,8 @@ const ELSEWHERE_SHOWN = 12;
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
 const Muted = ({ children }: { children: ReactNode }) => <span className="text-muted-foreground">{children}</span>;
+// What the linked issue asks for, closed as a sentence, so the reason after it doesn't run on from it.
+const sentence = (text: string) => (/[.!?…]$/.test(text.trim()) ? text : `${text.trim()}.`);
 const StackNote = ({ note }: { note?: string }) => (note ? <Muted> {note}</Muted> : null);
 
 // A link and its Ask Claude button, kept on one line.
@@ -64,8 +65,6 @@ export function ReadyCheck({ layer }: { layer: number }) {
   const goTo = useViewStore(state => state.goTo);
   const ticked = useTicks();
   const setTicks = useSetTicks();
-  const others = useOthersTicks();
-  const role = useMe()?.role;
   const { data: messages = [] } = useMessages();
   const askTries = useRequestTries();
   // A request waits on the server while no session listens, and the page says so rather than that Claude is at work.
@@ -221,7 +220,7 @@ export function ReadyCheck({ layer }: { layer: number }) {
         {issueAsks.map((row, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: findings have no id and keep their order
           <li key={`i${index}`}>
-            <b className="font-semibold">Not in the diff:</b> {row.ask} <Muted>{row.why}</Muted>
+            <b className="font-semibold">Not in the diff:</b> {sentence(row.ask)} <Muted>{row.why}</Muted>
             <StackNote note={row.stack} />
             <AskClaude anchor={claim("issue", index)} className="ml-1 align-middle" />
           </li>
@@ -230,38 +229,14 @@ export function ReadyCheck({ layer }: { layer: number }) {
     );
   }
   if (risky.length) {
-    const guides = sections.flatMap((section, index) => (section.kind === "guide" ? [index] : []));
-    const ownerRead = guides.filter(index => reviewedBy(others, sectionTickKeys(shown, index)).some(by => by.role === "owner")).length;
     blocks.push(
-      <Block
-        key="risky"
-        tone="warn"
-        // A guest is here for a second look, so the block says where one counts and what the owner has already read.
-        title={role === "guest" ? "Where a second look matters" : "Read these closely"}
-        note={
-          role === "guest" && (
-            <p className="mt-1.5 text-sm text-muted-foreground">
-              The owner has reviewed {ownerRead} of {guides.length} sections. What they reviewed starts folded, apart from the sections
-              listed here.
-            </p>
-          )
-        }
-      >
-        {risky.map(({ section, index }) => {
-          const by = reviewedBy(others, sectionTickKeys(shown, index));
-          return (
-            <li key={index}>
-              {sectionLink(index + 1)}: {section.kind === "guide" && section.risk}
-              {by.length > 0 && (
-                <Muted>
-                  {" "}
-                  {namesOf(by)} {by.length === 1 ? "has" : "have"} reviewed it.
-                </Muted>
-              )}
-              <AskClaude anchor={{ kind: "section", layer, index }} className="ml-1 align-middle" />
-            </li>
-          );
-        })}
+      <Block key="risky" tone="warn" title="Read these closely">
+        {risky.map(({ section, index }) => (
+          <li key={index}>
+            {sectionLink(index + 1)}: {section.kind === "guide" && section.risk}
+            <AskClaude anchor={{ kind: "section", layer, index }} className="ml-1 align-middle" />
+          </li>
+        ))}
       </Block>,
     );
   }
@@ -281,7 +256,6 @@ export function ReadyCheck({ layer }: { layer: number }) {
         }
         title={`Try by hand (${shown.try.filter(step => ticked(tryKey(step))).length} of ${shown.try.length})`}
         note={
-          role === "owner" &&
           untried > 0 && (
             <p className="mt-1.5 flex flex-wrap items-center gap-2">
               <Button size="sm" variant="outline" disabled={askTries.isPending} onClick={() => askTries.mutate(layer)}>
@@ -373,11 +347,19 @@ export function ReadyCheck({ layer }: { layer: number }) {
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <h2 className="font-serif text-xl">Before you mark it ready</h2>
         <span className="flex flex-wrap items-center justify-end gap-2">
+          <ActionButton layer={layer} skill="run" />
+          <ActionButton layer={layer} skill="simplify" />
+          <SecurityButton layer={layer} />
           <ReviewButton layer={layer} />
         </span>
       </div>
       <div className={BLOCKS}>
         <ReviewBlock layer={layer} />
+        <ReviewBlock layer={layer} by="gemini" />
+        <ReviewBlock layer={layer} by="both" />
+        <ReviewBlock layer={layer} security />
+        <ActionBlock layer={layer} skill="simplify" />
+        <ActionBlock layer={layer} skill="run" />
         {blocks}
       </div>
       {!blocks.length && <p className="text-muted-foreground text-sm">Nothing more to settle than the chips above say.</p>}

@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  ChevronDown,
   CircleCheck,
   CircleDashed,
   CircleMinus,
@@ -9,9 +10,10 @@ import {
   LoaderCircle,
   type LucideIcon,
   RefreshCw,
+  Check as Tick,
   TriangleAlert,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { Check, CheckBucket, GithubLive, LivePr, Reviewer } from "shared/live";
 import { AskClaude } from "src/components/chat/AskClaude";
 import { plural } from "src/components/guide/visible";
@@ -19,10 +21,11 @@ import { GithubAvatar } from "src/components/links/Github";
 import { IssueSummary } from "src/components/links/Issue";
 import { Badge, type Tone } from "src/components/ui/badge";
 import { Button } from "src/components/ui/button";
-import { Switch } from "src/components/ui/switch";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "src/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "src/components/ui/tooltip";
-import { fetchGithub, useCiNotify, useGithub, useLinearIssue, useSetCiNotify } from "src/queries/live.query";
-import { useIsOwner } from "src/queries/me.query";
+import { fetchGithub, useGithub, useLinearIssue, useSetDraft } from "src/queries/live.query";
+import { useMe } from "src/queries/me.query";
+import { errorText } from "src/queries/messages.mutation";
 import { useLayer, useReview } from "src/queries/review.query";
 import { cn } from "src/utils/cn";
 import { ago, fullDate } from "src/utils/dates";
@@ -255,35 +258,67 @@ function LinearCard({ issueKey, enabled }: { issueKey: string; enabled: boolean 
   );
 }
 
-function NotifySwitch() {
-  const { data } = useCiNotify();
-  const set = useSetCiNotify();
+// The PR's state. On the user's own open PR it is a menu that moves it between open and draft, as its author may on
+// GitHub; the server checks again.
+function PrState({ layer, pr }: { layer: number; pr: LivePr }) {
+  const me = useMe();
+  const set = useSetDraft(layer);
+  const login = me?.person?.login;
+  const tone = pr.isDraft ? "neutral" : (STATE_TONES[pr.state] ?? "neutral");
+  const label = pr.isDraft ? "Draft" : pr.state.toLowerCase();
+  if (!login || pr.state !== "OPEN" || pr.author?.login.toLowerCase() !== login.toLowerCase()) {
+    return (
+      <Badge tone={tone} className="shrink-0">
+        {label}
+      </Badge>
+    );
+  }
+  const choices = [
+    { draft: false, label: "Open", hint: "Ready for review" },
+    { draft: true, label: "Draft", hint: "Not ready for review" },
+  ];
   return (
-    <div className="flex items-start gap-2.5 text-sm pointer-coarse:min-h-11">
-      <Switch
-        id="ci-notify"
-        checked={data?.on ?? false}
-        onCheckedChange={on => set.mutate(on)}
-        disabled={set.isPending}
-        className="mt-0.5"
-      />
-      <label htmlFor="ci-notify" className="cursor-pointer">
-        Tell Claude when checks finish or one fails
-        <span className="block text-muted-foreground text-xs">Each change wakes the Claude session with one message naming the check.</span>
-      </label>
-    </div>
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild disabled={set.isPending}>
+          <button
+            type="button"
+            className="shrink-0 cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 pointer-coarse:min-h-11"
+            aria-label={`${pr.isDraft ? "Draft" : "Open"}: change whether this pull request is ready for review`}
+            title="Change whether this pull request is ready for review"
+          >
+            <Badge tone={tone} className="hover:brightness-95">
+              {set.isPending ? (set.variables ? "Draft" : "open") : label}
+              {set.isPending ? <LoaderCircle className="motion-safe:animate-spin" /> : <ChevronDown />}
+            </Badge>
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          {choices.map(choice => (
+            <DropdownMenuItem key={choice.label} onSelect={() => choice.draft !== pr.isDraft && set.mutate(choice.draft)} className="gap-2">
+              <Tick className={cn("size-4 shrink-0", choice.draft !== pr.isDraft && "invisible")} />
+              <span className="grid">
+                {choice.label}
+                <span className="text-muted-foreground text-xs">{choice.hint}</span>
+              </span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {set.isError && <p className="basis-full text-danger text-xs">{errorText(set.error)}</p>}
+    </>
   );
 }
 
 export function LivePanel({ layer }: { layer: number }) {
   const queryClient = useQueryClient();
-  const owner = useIsOwner();
   const linear = useReview().data?.linear ?? false;
   const shown = useLayer(layer);
   const github = shown?.capabilities.github ?? false;
   const issueKeys = shown?.issueKeys ?? [];
   const { data: live, isPending } = useGithub(layer, github);
   const [refreshing, setRefreshing] = useState(false);
+  const heading = useId();
   const pr = live?.pr;
   const merge = pr ? mergeText(pr) : null;
 
@@ -302,33 +337,30 @@ export function LivePanel({ layer }: { layer: number }) {
         "grid gap-4 rounded-lg border bg-card p-4 shadow-xs",
         issueKeys.length > 0 && "sm:max-lg:grid-cols-2 sm:max-lg:gap-x-8",
       )}
-      aria-label="Live from GitHub and Linear"
+      aria-labelledby={heading}
     >
-      <div className="flex items-center gap-2 sm:max-lg:col-span-full">
-        <h2 className="min-w-0 flex-1 text-balance font-serif text-base leading-tight">
-          Live from GitHub{issueKeys.length > 0 ? " and Linear" : ""}
-        </h2>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {pr?.previews.map((preview, i) => (
-            <a
-              key={preview.url}
-              href={preview.url}
-              target="_blank"
-              rel="noreferrer"
-              title={preview.url}
-              className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 font-medium text-xs hover:bg-accent pointer-coarse:h-11",
-                i > 0 && "font-normal text-muted-foreground",
-              )}
-            >
-              <ExternalLink className="size-3.5" />
-              {i === 0 ? "Preview" : preview.label}
-            </a>
-          ))}
+      {/* The previews get a row of their own: beside the heading they left it a word a line in a narrow column. */}
+      <div className="grid gap-3 sm:max-lg:col-span-full">
+        <div className="flex items-center gap-2">
+          <h2 id={heading} className="min-w-0 flex-1 text-balance font-serif text-base leading-tight">
+            Live from GitHub{issueKeys.length > 0 ? " and Linear" : ""}
+          </h2>
+          {pr && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="shrink-0 text-muted-foreground text-xs">Checked {ago(live.at)}</span>
+              </TooltipTrigger>
+              <TooltipContent>
+                {fullDate(live.at)}. The server asks again every 20 seconds while checks run and every few minutes once they settle, only
+                while this page is open.
+              </TooltipContent>
+            </Tooltip>
+          )}
           {github && (
             <Button
               variant="ghost"
               size="icon"
+              className="shrink-0"
               onClick={refresh}
               disabled={refreshing}
               aria-label="Ask GitHub again"
@@ -338,6 +370,26 @@ export function LivePanel({ layer }: { layer: number }) {
             </Button>
           )}
         </div>
+        {pr && pr.previews.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {pr.previews.map((preview, i) => (
+              <a
+                key={preview.url}
+                href={preview.url}
+                target="_blank"
+                rel="noreferrer"
+                title={preview.url}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 font-medium text-xs hover:bg-accent pointer-coarse:h-11",
+                  i > 0 && "font-normal text-muted-foreground",
+                )}
+              >
+                <ExternalLink className="size-3.5" />
+                {i === 0 ? "Preview" : preview.label}
+              </a>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="grid min-w-0 content-start gap-4">
@@ -349,26 +401,12 @@ export function LivePanel({ layer }: { layer: number }) {
           <>
             <MovedNotice pr={pr} layer={layer} />
             {/* The branches are in the PR's facts just above, so only the state and how it merges are said here. */}
-            <div className="flex items-baseline gap-2 text-sm">
-              <Badge tone={pr.isDraft ? "neutral" : (STATE_TONES[pr.state] ?? "neutral")} className="shrink-0">
-                {pr.isDraft ? "Draft" : pr.state.toLowerCase()}
-              </Badge>
+            <div className="flex flex-wrap items-baseline gap-2 text-sm">
+              <PrState layer={layer} pr={pr} />
               {merge && <span className={cn("min-w-0 font-medium", merge.tone)}>{merge.text}</span>}
             </div>
             <Checks live={live} layer={layer} />
             <Reviewers pr={pr} />
-            <div className="grid gap-2 border-t pt-3">
-              {owner && <NotifySwitch />}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span className="w-fit text-muted-foreground text-xs">Checked {ago(live.at)}</span>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {fullDate(live.at)}. The server asks again every 20 seconds while checks run and every few minutes once they settle, only
-                  while this page is open.
-                </TooltipContent>
-              </Tooltip>
-            </div>
           </>
         )}
       </div>

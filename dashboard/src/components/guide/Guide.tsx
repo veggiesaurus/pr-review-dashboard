@@ -14,8 +14,7 @@ import { stepEvidence, stepsFor } from "src/components/ready/tries";
 import { DiagramCard } from "src/components/visualize/DiagramCard";
 import { useMessages } from "src/queries/messages.query";
 import { useLayer } from "src/queries/review.query";
-import { useOthersTicks } from "src/queries/ticks.query";
-import { namesOf, reviewedBy, sectionTickKeys, tickKey } from "src/store/ticks.store";
+import { tickKey } from "src/store/ticks.store";
 import { useViewStore } from "src/store/view.store";
 import { sectionElementId } from "src/utils/anchors";
 import { cn } from "src/utils/cn";
@@ -48,7 +47,6 @@ export function SectionText({
   files?: boolean;
 }) {
   const review = useLayer(layer);
-  const others = useOthersTicks();
   const { data: messages = [] } = useMessages();
   const { index, section, parts } = shown;
   if (!review) {
@@ -60,7 +58,6 @@ export function SectionText({
     step: review.try[at] ?? "",
     ...stepEvidence(messages, layer, at),
   }));
-  const reviewers = reviewedBy(others, sectionTickKeys(review, index));
   const files = indexLayer(review).files;
   const text = section.kind === "guide" ? section : { ...CLOSING[section.kind], risk: "" };
   return (
@@ -73,11 +70,6 @@ export function SectionText({
         )}
         <ReviewedTick layer={layer} section={index} />
         <AskClaude anchor={{ kind: "section", layer, index }} label="Ask Claude" />
-        {reviewers.length > 0 && (
-          <span className="basis-full">
-            {namesOf(reviewers)} {reviewers.length === 1 ? "has" : "have"} reviewed this
-          </span>
-        )}
       </div>
       {text.risk && (
         <p className="rounded-md border-warning border-l-2 bg-warning/10 px-3 py-2 text-sm">
@@ -128,14 +120,26 @@ export function SectionText({
 }
 
 // A section in the code column: a heading to mark where it starts, the diagrams that begin here, then its cards.
-function SectionView({ layer, shown, count, diagrams }: { layer: number; shown: ShownSection; count: number; diagrams: number[] }) {
+function SectionView({
+  layer,
+  shown,
+  count,
+  diagrams,
+  first,
+}: {
+  layer: number;
+  shown: ShownSection;
+  count: number;
+  diagrams: number[];
+  first: number | undefined;
+}) {
   const wide = useWide();
   const { index, section, parts } = shown;
   return (
     <section
       id={sectionElementId(layer, index)}
       data-section={index}
-      className={cn("grid scroll-mt-16 gap-4 py-6 first:pt-2", !wide && "border-b")}
+      className={cn("grid scroll-mt-[calc(var(--bar)+1rem)] gap-4 py-6 first:pt-2", !wide && "border-b")}
     >
       {/* Beside the outline, which already titles the section, the heading is only a divider. Without it, the line under
           the heading says the number. */}
@@ -152,7 +156,7 @@ function SectionView({ layer, shown, count, diagrams }: { layer: number; shown: 
       </h2>
       {!wide && <SectionText layer={layer} shown={shown} count={count} />}
       {diagrams.map(at => (
-        <DiagramCard key={at} layer={layer} index={at} />
+        <DiagramCard key={at} layer={layer} index={at} hint={at === first} />
       ))}
       {parts.map(part => (
         <FileCard key={part.id} layer={layer} file={part.id} hunkIds={part.hunks} section={index} />
@@ -183,16 +187,26 @@ export function Guide({ layer }: { layer: number }) {
     return null;
   }
   const count = shown.sections.filter(section => section.kind === "guide").length;
+  // How to explore a diagram is said once, under the first one drawn that has parts to explore.
+  const drawn = [...(homes.get("top") ?? []), ...sections.flatMap(section => homes.get(section.index) ?? [])];
+  const first = drawn.find(at => shown.diagrams[at]?.model);
   return (
     <div>
       {sections.length === 0 && <p className="py-6 text-muted-foreground text-sm">Nothing in the guide is in this part of the change.</p>}
       {(homes.get("top") ?? []).map(at => (
         <div key={at} className="pt-2 pb-4">
-          <DiagramCard layer={layer} index={at} />
+          <DiagramCard layer={layer} index={at} hint={at === first} />
         </div>
       ))}
       {sections.map(section => (
-        <SectionView key={section.index} layer={layer} shown={section} count={count} diagrams={homes.get(section.index) ?? []} />
+        <SectionView
+          key={section.index}
+          layer={layer}
+          shown={section}
+          count={count}
+          diagrams={homes.get(section.index) ?? []}
+          first={first}
+        />
       ))}
     </div>
   );
