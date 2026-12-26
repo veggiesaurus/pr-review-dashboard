@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import type { ReviewReport } from "../shared/messages";
-import { type Checked, REVIEWER_NAME, type Reviewer, SEVERITIES, VERDICTS } from "../shared/reviews";
+import { type Checked, REVIEWER_NAME, type Reviewer, SEVERITIES, VERDICTS, WORTHS } from "../shared/reviews";
 
 const prompt = readFileSync(join(import.meta.dirname, "prompts", "check-findings.md"), "utf8");
 
@@ -18,6 +18,7 @@ const answerSchema = z.object({
   id: z.string(),
   verdict: z.enum(VERDICTS),
   reason: z.string(),
+  worth: z.enum(WORTHS).describe("what to do about it; skip for a refuted one"),
   severity: z.enum(SEVERITIES).optional().describe("how bad a confirmed problem really is"),
   lines: z.array(z.string()).describe("file:line of the code that proves the verdict"),
 });
@@ -60,10 +61,11 @@ export function poolOf(found: Found[]) {
 // What only adds to an answer doesn't lose it when it can't be read.
 const looseAnswer = answerSchema.extend({
   lines: z.array(z.string()).catch([]),
+  worth: z.enum(WORTHS).optional().catch(undefined),
   severity: z.enum(SEVERITIES).optional().catch(undefined),
 });
 
-export type Check = z.infer<typeof schema>;
+export type Check = Omit<z.infer<typeof schema>, "answers"> & { answers: z.infer<typeof looseAnswer>[] };
 
 // Null when it answered for none of the findings; an answer that can't be read is left out and the rest are kept.
 export function fitCheck(raw: unknown): Check | null {
@@ -82,10 +84,11 @@ export function fitCheck(raw: unknown): Check | null {
 
 const UNANSWERED: Checked = { verdict: "unsure", why: "The check gave no answer for this one." };
 
-function checkedOf({ verdict, reason, lines }: Check["answers"][number]): Checked {
+function checkedOf({ verdict, reason, lines, worth }: Check["answers"][number]): Checked {
   const at = lines.map(line => line.replace(/[`\s]+/g, " ").trim()).filter(Boolean);
   return {
     verdict,
+    ...(worth && verdict !== "refuted" && { worth }),
     why: [
       reason.trim(),
       at
@@ -175,12 +178,16 @@ function lowered(finding: Found, answer?: Check["answers"][number]): Found {
     : finding;
 }
 
-// The worst first, and among equals what both reviewers found: in trials that was hardly ever wrong or trivial.
+// The worst first, then what is worth doing first, then what both reviewers found: in trials that was hardly ever wrong
+// or trivial.
 const bySeverity = (a: Judged, b: Judged) =>
-  rank(SEVERITIES, a.severity) - rank(SEVERITIES, b.severity) || Number(b.by === "both") - Number(a.by === "both");
+  rank(SEVERITIES, a.severity) - rank(SEVERITIES, b.severity) ||
+  rank(WORTHS, a.checked?.worth) - rank(WORTHS, b.checked?.worth) ||
+  Number(b.by === "both") - Number(a.by === "both");
 
 // One finding for each problem, the confirmed first and the worst first among them. A problem two findings tell of keeps
-// the words of the one that says it best among those that held up best, and the verdict on that one.
+// the words of the one that says it best among those that held up best, and the verdict on that one. It is worth as much
+// as the check said of any of them.
 export function judge(order: Found[], { answers, same }: Check): Judged[] {
   const given = order.map((_, i) => answers.find(a => a.id === `f${i + 1}`));
   const checks = given.map(answer => (answer ? checkedOf(answer) : UNANSWERED));
@@ -189,7 +196,8 @@ export function judge(order: Found[], { answers, same }: Check): Judged[] {
     .flatMap(group => mergesOf(group, order, checks))
     .flatMap(merge => {
       const held = merge.toSorted((a, b) => rank(VERDICTS, checks[a]?.verdict) - rank(VERDICTS, checks[b]?.verdict));
-      const checked = checks[held[0] ?? -1];
+      const worth = WORTHS.find(w => merge.some(i => checks[i]?.worth === w));
+      const checked = { ...(checks[held[0] ?? -1] ?? UNANSWERED), ...(worth && { worth }) };
       return oneOf(held.flatMap(i => found[i] ?? [])).map(finding => ({ ...finding, checked }));
     })
     .toSorted((a, b) => rank(VERDICTS, a.checked?.verdict) - rank(VERDICTS, b.checked?.verdict) || bySeverity(a, b));

@@ -199,8 +199,10 @@ function OpenThread({ id }: { id: string }) {
   );
 }
 
-// Which findings are folded away under the serious ones. One with no severity might be serious, so it isn't.
-const small = ({ root }: ClaudeThread) => ["medium", "low"].includes(root.review?.severity ?? "");
+// Which findings are folded away under the serious ones: those neither rated high nor called worth fixing before the
+// merge by the check. One with no severity might be serious, so it isn't.
+const small = ({ root }: ClaudeThread) =>
+  ["medium", "low"].includes(root.review?.severity ?? "") && root.review?.checked?.worth !== "before_merge";
 
 const NOTE = "mt-1.5 text-sm text-muted-foreground";
 

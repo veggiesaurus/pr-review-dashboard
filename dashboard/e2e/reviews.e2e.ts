@@ -62,10 +62,11 @@ test("Claude and Gemini together give one checked list, and hold up a review by 
   await expect(ready(page).getByText("Claude: Read: src/posts.ts")).toBeVisible();
   await expect(ready(page).getByText("Gemini: read_file: src/posts.ts")).toBeVisible();
   await expect(ready(page).getByRole("button", { name: "Review options" })).toBeDisabled();
-  await expect(ready(page).getByText("Claude and Gemini's review (2)")).toBeVisible();
-  await expect(ready(page).getByText("Confirmed", { exact: true }).filter({ visible: true })).toHaveCount(1);
-  // Only the serious one is in sight at first.
+  await expect(ready(page).getByText("Claude and Gemini's review (3)")).toBeVisible();
+  await expect(ready(page).getByText("Confirmed", { exact: true }).filter({ visible: true })).toHaveCount(2);
+  // In sight at first are the one rated high and the one the check would fix before the merge.
   await expect(ready(page).getByText("The redirect drops the query string")).toBeVisible();
+  await expect(ready(page).getByText("An old link with a trailing slash isn't matched")).toBeVisible();
   await expect(ready(page).getByText("The slug helper is imported twice")).toBeHidden();
   await ready(page).getByText("1 smaller problem", { exact: true }).click();
   await expect(ready(page).getByText("The slug helper is imported twice")).toBeVisible();

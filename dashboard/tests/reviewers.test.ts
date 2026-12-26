@@ -55,7 +55,9 @@ afterAll(() => {
 });
 
 function git(cwd: string, ...args: string[]) {
-  const result = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd });
+  const result = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], {
+    cwd,
+  });
   if (result.exitCode !== 0) {
     throw new Error(result.stderr.toString());
   }
@@ -615,6 +617,15 @@ test("the check's answer is taken for what it says, and nothing it leaves out is
     ["c.ts", "medium"],
   ]);
   expect(fitCheck({ answers: [{ ...answers[0], severity: "huge" }] })?.answers[0]?.severity).toBeUndefined();
+  // One problem two findings tell of is worth as much as either, a refuted one nothing, and what can't be read is left out.
+  const worths = ["later", "before_merge", "skip", "before_merge"] as const;
+  const valued = answers.map((answer, i) => ({ ...answer, worth: worths[i], verdict: i === 3 ? ("refuted" as const) : answer.verdict }));
+  expect(judge(order, { answers: valued, same: [["f1", "f2"]], summary: "" }).map(f => [f.file, f.checked?.worth])).toEqual([
+    ["a.ts", "before_merge"],
+    ["c.ts", "skip"],
+    ["d.ts", undefined],
+  ]);
+  expect(fitCheck({ answers: [{ ...answers[0], worth: "now" }] })?.answers[0]?.worth).toBeUndefined();
   // Among equals, what both found comes first.
   const alikes = order.map(f => ({ ...f, severity: "high" as const }));
   expect(judge(alikes, { answers, same: [["f3", "f4"]], summary: "" }).map(f => [f.file, f.by])).toEqual([

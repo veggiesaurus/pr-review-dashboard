@@ -1096,7 +1096,8 @@ try {
   // A rebuild at a new head sends the open finding back to Claude. An answer that it still holds settles nothing, so
   // the finding can still be fixed or dismissed; one Claude declines is no longer open.
   await page.keyboard.press("Escape");
-  const git = (...args) => spawnSync("git", ["-C", join(fx, "repo"), ...args], { encoding: "utf8" }).stdout.trim();
+  const git = (...args) =>
+    spawnSync("git", ["-C", join(fx, "repo"), "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).stdout.trim();
   git("commit", "-q", "--allow-empty", "-m", "an empty commit, for a new head");
   const newHead = git("rev-parse", "HEAD");
   const hunksFile = join(fx, "work", "hunks.json");
